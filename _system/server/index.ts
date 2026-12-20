@@ -1,3 +1,5 @@
+import { claimWorkbench } from './plugin/coordination.ts';
+import { attachPluginWriter } from './plugin/workbench.ts';
 import {registerReadingRoutes} from './workspace/reading';
 import {registerReadingProcessingRoutes} from './workspace/reading-processing';
 import {registerBilingualRoutes} from './workspace/bilingual';
@@ -40,13 +42,24 @@ import {registerKnowledgeGraphRoutes} from './workspace/knowledge-graph-routes.t
 import { registerWorkspaceRoutes } from './workspace/index';
 import { registerPresentationRoutes } from './presentations/index';
 
-export interface AppOptions { workspaceRoot?: string; buildService?: BuildService; watch?: boolean; exitOnShutdown?: boolean; ai?: AiOptions; desktop?: { revealFile:(filename:string)=>Promise<void>; restart:()=>Promise<void> } }
+export interface AppOptions { pluginOwner?: boolean; workspaceRoot?: string; buildService?: BuildService; watch?: boolean; exitOnShutdown?: boolean; ai?: AiOptions; desktop?: { revealFile:(filename:string)=>Promise<void>; restart:()=>Promise<void> } }
 const defaultRoot = fileURLToPath(new URL('../../', import.meta.url));
 const mimeTypes: Record<string,string> = { '.json': 'application/json; charset=utf-8', '.pdf': 'application/pdf', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.svg': 'image/svg+xml', '.webp': 'image/webp', '.tex': 'text/plain; charset=utf-8', '.bib': 'text/plain; charset=utf-8', '.md': 'text/plain; charset=utf-8' };
 export async function createApp(options: AppOptions = {}) {
   const workspaceRoot = path.resolve(options.workspaceRoot ?? process.env.WORKBENCH_ROOT ?? defaultRoot);
+  const owner = (options.pluginOwner ?? options.exitOnShutdown) ? await claimWorkbench(workspaceRoot) : undefined;
+  try {
+    return await assembleApp(options, workspaceRoot, owner);
+  } catch (error) {
+    await owner?.close();
+    throw error;
+  }
+}
+
+async function assembleApp(options:AppOptions, workspaceRoot:string, owner?:Awaited<ReturnType<typeof claimWorkbench>>) {
   await recoverPendingRestore(workspaceRoot);
   const app = Fastify({ logger: process.env.WORKBENCH_LOG === '1', bodyLimit: 5 * 1024 * 1024, requestTimeout: 0 });
+  if (owner) app.addHook('onClose', async () => owner.close());
   const clients = new Set<ServerResponse>();
   const emit = (event: WorkspaceEvent) => { const data = `data: ${JSON.stringify(event)}\n\n`; for (const client of clients) { try { client.write(data); } catch { clients.delete(client); } } };
   const builds = options.buildService ?? createBuildService({ workspaceRoot, emit });
@@ -76,7 +89,7 @@ export async function createApp(options: AppOptions = {}) {
   });
   await app.register(multipart, { limits: { fileSize: 50 * 1024 * 1024, files: 1 } });
   app.get('/api/health', async () => ({ ok: true, workspaceRoot, pid: process.pid,capabilities:{agentTasks:true,agentConversations:true,agentEventPurposes:true,chatLifecycle:true,modelConfigVersion:2,isolatedTranslation:true,academicWorkspace:true,presentations:true,researchProgressAmendment:true,researchInference:true,researchCalendar:true} }));
-  if (!options.desktop) registerDevSyncRoutes(app, workspaceRoot);
+  if (!options.desktop && process.env.ECHOPAPER_DEV_SYNC === '1') registerDevSyncRoutes(app, workspaceRoot);
   app.get('/api/settings', async () => ({ compiler: tectonicExecutable(), workspaceRoot }));
   let readingResource:((id:string)=>Promise<unknown>)|undefined;
   const registry=await registerAiRoutes(app, workspaceRoot, {...options.ai,validateResource:async id=>{if(!readingResource)throw new Error('资料服务尚未就绪');return readingResource(id);},onChanged:(purpose)=>{options.ai?.onChanged?.(purpose);emit({type:'ai.config.changed',projectId:'',purpose});}});
@@ -111,6 +124,7 @@ export async function createApp(options: AppOptions = {}) {
   await registerChatRoutes(app, workspaceRoot, emit,{conversationBusy:(projectId,conversationId)=>agents.conversationBusy(projectId,conversationId)});
   const backupState = await registerBackupRoutes(app, workspaceRoot, builds, emit,{agentsBusy:()=>readingProcessing.busy()||agents.busy()||workspace.busy()||presentations.busy()||literatureAnalysis.busy(),prepareAgentBackup:async()=>{await readingProcessing.checkpoint();await literatureAnalysis.checkpoint();await agents.checkpointForBackup();await workspace.checkpoint();await presentations.checkpoint();},afterWorkspaceRestore:async()=>{await readingProcessing.close(false);await workspace.close();await presentations.close();},restart:options.desktop?.restart});
   workspaceLocked = backupState.isLocked;
+  if (owner) attachPluginWriter(app, workspaceRoot, builds, owner, fileChanged);
   await registerProjectImportRoutes(app,workspaceRoot,emit);
   await registerSyncRoutes(app, workspaceRoot, builds);
   await registerConferenceRoutes(app, workspaceRoot);

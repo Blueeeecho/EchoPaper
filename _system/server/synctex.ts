@@ -5,7 +5,7 @@ import { promisify } from 'node:util';
 import type { FastifyInstance } from 'fastify';
 import type { BuildService } from '../shared/types.ts';
 import type { PdfSyncCapability, PdfSyncForward, PdfSyncInverse, PdfSyncLocation } from '../shared/sync-types.ts';
-import { contextWordCandidates, type SyncWordHint } from '../src/syncWords.ts';
+import { contextWordCandidates, type SyncWordHint } from '../shared/syncWords.ts';
 import { HttpError, assertNoSymlinks, registeredRoot, relativePath, projectId } from './security.ts';
 
 const unzip = promisify(gunzip);

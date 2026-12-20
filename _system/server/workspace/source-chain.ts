@@ -1,12 +1,12 @@
 import type {ResearchEntrySource,ResearchEntryVersion,ResearchSourceStatus} from '../../shared/research-entries';
 import {captureWorkTarget,type TargetContext} from './research-targets';
 /** Check recorded versions, so a newer version cannot conceal changes in originally cited inputs. */
-export async function checkSourceChain(context:TargetContext,entry:ResearchEntryVersion,entryId:string){
+export async function checkSourceChain(context:TargetContext,entry:ResearchEntryVersion,entryId:string,captureTarget:typeof captureWorkTarget=captureWorkTarget){
  let visited=0;const captures=new Map<string,Promise<ResearchEntrySource>>();
  async function inspect(source:ResearchEntrySource,stack:Set<string>,depth:number):Promise<ResearchSourceStatus>{
   if(++visited>1000||depth>24)return{state:'unavailable',message:'来源链超过核对范围，请分段复核。'};
   try{
-   const key=JSON.stringify(source.target);let capture=captures.get(key);if(!capture){capture=captureWorkTarget(context,source.target);captures.set(key,capture);}
+   const key=JSON.stringify(source.target);let capture=captures.get(key);if(!capture){capture=captureTarget(context,source.target);captures.set(key,capture);}
    const current=await capture,changed=current.fingerprint!==source.fingerprint,children:{source:ResearchEntrySource;status:ResearchSourceStatus}[]=[];
    if(source.target.kind==='research-entry'){
     const target=source.target,e=context.topic.workEntries!.find(e=>e.id===target.entryId)!,revision=source.version??e.revision,node=`${e.id}:${revision}`;

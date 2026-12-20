@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {randomUUID} from 'node:crypto';
-import { WORKBENCH_PORTS } from './graceful-stop.mjs';
+import { WORKBENCH_PORTS, sameWorkspacePath } from './graceful-stop.mjs';
 
 const defaultWorkspace = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const help = `EchoPaper 本地接口命令行（默认输出 JSON）
@@ -13,6 +13,7 @@ const help = `EchoPaper 本地接口命令行（默认输出 JSON）
 
 命令：
   help                                      查看用法
+  plugin help                               独立插件 CLI、配置和 stdio MCP
   status                                    检查当前工作区的本机服务
   projects                                  列出文章
   project <项目ID>                          读取单篇文章与配置版本 updatedAt
@@ -134,7 +135,7 @@ async function connect(config) {
   const candidates=[];
   if(config.port)candidates.push(config.port);
   else {try{const state=JSON.parse(await fs.readFile(path.join(config.workspace,'_system/runtime/instance.json'),'utf8'));if(Number.isSafeInteger(state.port)&&state.port>=1024&&state.port<=65535)candidates.push(state.port);}catch{}}
-  const probe=async port=>{try{const base=`http://127.0.0.1:${port}`,health=await request(base,'/api/health',Math.min(config.timeout,1200));if(health.ok&&health.workspaceRoot===config.workspace)return {base,health};if(config.port&&health.ok)throw new CliError('此端口属于其他工作区，已拒绝操作。','EWORKSPACE');}catch(error){if(error.code==='EWORKSPACE')throw error;}return null;};
+  const probe=async port=>{try{const base=`http://127.0.0.1:${port}`,health=await request(base,'/api/health',Math.min(config.timeout,1200));if(health.ok&&sameWorkspacePath(health.workspaceRoot, config.workspace))return {base,health};if(config.port&&health.ok)throw new CliError('此端口属于其他工作区，已拒绝操作。','EWORKSPACE');}catch(error){if(error.code==='EWORKSPACE')throw error;}return null;};
   for(const port of candidates){const found=await probe(port);if(found)return found;}
   if(!config.port){const ports=WORKBENCH_PORTS.filter(p=>!candidates.includes(p));const found=(await Promise.all(ports.map(probe))).find(Boolean);if(found)return found;}
   throw new CliError('未找到此工作区的 EchoPaper 服务，请先启动工作台。','EOFFLINE');
@@ -249,4 +250,9 @@ async function main(args) {
   }
   process.stdout.write(JSON.stringify(result,null,2)+'\n');
 }
-main(process.argv.slice(2)).catch(error=>{const known=error instanceof CliError;process.stderr.write(JSON.stringify({error:known?error.message:'CLI 操作失败。',code:known?error.code:'ECLI',...(known&&error.status?{status:error.status}:{}),...(known&&error.details?{details:error.details}:{})})+'\n');process.exitCode=known&&error.code==='EUSAGE'?2:1;});
+if (process.argv[2] === 'plugin') {
+  const { register } = await import('tsx/esm/api');
+  register();
+  process.argv.splice(2, 1);
+  await import('../server/plugin/main.ts');
+} else main(process.argv.slice(2)).catch(error=>{const known=error instanceof CliError;process.stderr.write(JSON.stringify({error:known?error.message:'CLI 操作失败。',code:known?error.code:'ECLI',...(known&&error.status?{status:error.status}:{}),...(known&&error.details?{details:error.details}:{})})+'\n');process.exitCode=known&&error.code==='EUSAGE'?2:1;});

@@ -5,7 +5,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { ChildProcess } from 'node:child_process';
 import type { Build, BuildService, BuildRequestOptions, EmitEvent, Submission } from '../shared/types.ts';
 import {withLock,withProjectMutation} from './storage';
-import { atomicJSON, contained, fingerprint, readProject, runCompiler, safeId, serviceError, snapshotSource, currentSourceFingerprint, targetSource, terminate } from './compile-utils.ts';
+import { atomicJSON, contained, fingerprint, readProject, runCompiler, safeId, serviceError, snapshotSource, sourceFiles, currentSourceFingerprint, targetSource, terminate } from './compile-utils.ts';
 import { DIAGNOSTICS_VERSION, dedupeDiagnostics, parseDiagnostics, placeholderDiagnostics } from './diagnostics.ts';
 import type { SourceFile } from './compile-utils.ts';
 import { createSubmissionArchive } from './submissions.ts';
@@ -13,12 +13,16 @@ import { createSubmissionArchive } from './submissions.ts';
 interface BuildRecord { build: Build; directory: string; main: string; prefix: string; targetMain?: string; child?: ChildProcess; controller?: AbortController; persist: Promise<void>; completion: ((build: Build) => void)[]; cancelled: boolean; diagnosticsVersion?: number; diagnosticsRefresh?: Promise<void>; logTrimmed?: boolean }
 const BOOT_LOG_CAP = 16384;
 type CurrentSource = Awaited<ReturnType<typeof currentBuildSource>>;
-export interface BuildServiceOptions { workspaceRoot: string; emit: EmitEvent; compilerPath?: string; timeoutMs?: number }
+export interface BuildServiceOptions { onlyProject?: string; workspaceRoot: string; emit: EmitEvent; compilerPath?: string; timeoutMs?: number }
 const terminal = (build: Build) => ['succeeded', 'failed', 'cancelled'].includes(build.status);
 const clone = <T>(value: T): T => structuredClone(value);
-export async function currentBuildSource(workspaceRoot:string,projectId:string,targetId:string):Promise<{sourceHash:string;targetMain:string}>{const source=await targetSource(workspaceRoot,projectId,targetId);return {sourceHash:await currentSourceFingerprint(source.sourceDirectory,source.main),targetMain:source.target.main};}
+export async function currentBuildSource(workspaceRoot:string, projectId:string, targetId:string, strict=false) {
+  const source=await targetSource(workspaceRoot,projectId,targetId);
+  const sourceHash=strict ? fingerprint(await sourceFiles(source.sourceDirectory,source.main,{strict})) : await currentSourceFingerprint(source.sourceDirectory,source.main);
+  return {sourceHash,targetMain:source.target.main};
+}
 
-export function createBuildService(options: BuildServiceOptions): BuildService {
+export function createBuildService(options: BuildServiceOptions): BuildService & { waitForCompletion(id: string): Promise<Build> } {
   const workspaceRoot = path.resolve(options.workspaceRoot);
   const compiler = options.compilerPath || tectonicExecutable();
   const timeoutMs = options.timeoutMs ?? 15 * 60 * 1000;
@@ -47,6 +51,7 @@ export function createBuildService(options: BuildServiceOptions): BuildService {
     await fs.mkdir(path.join(workspaceRoot, 'papers'), { recursive: true });
     for (const projectName of await fs.readdir(path.join(workspaceRoot, 'papers'))) {
       if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$/.test(projectName)) continue;
+      if (options.onlyProject && projectName !== options.onlyProject) continue;
       let projectDirectory: string;
       try { projectDirectory = (await readProject(workspaceRoot, projectName)).directory; } catch { continue; }
       const root = path.join(projectDirectory, 'build');
@@ -116,14 +121,14 @@ export function createBuildService(options: BuildServiceOptions): BuildService {
     })().finally(() => { record.diagnosticsRefresh = undefined; });
     return record.diagnosticsRefresh;
   }
-  function readCurrentSource(projectId: string, targetId: string): Promise<CurrentSource | undefined> {
-    return currentBuildSource(workspaceRoot, projectId, targetId).catch(() => undefined);
+  function readCurrentSource(projectId: string, targetId: string, strict=false): Promise<CurrentSource | undefined> {
+    return currentBuildSource(workspaceRoot, projectId, targetId, strict).catch(() => undefined);
   }
   async function refreshStaleness(record: BuildRecord, current?: Promise<CurrentSource | undefined>): Promise<Build> {
     await refreshDiagnostics(record);
     const result = clone(record.build);
     if (!result.sourceHash) return result;
-    const source = await (current ?? readCurrentSource(result.projectId, result.targetId));
+    const source = await (current ?? readCurrentSource(result.projectId, result.targetId, result.offline));
     result.stale = !source || source.sourceHash !== result.sourceHash ||
       (record.targetMain !== undefined && source.targetMain !== record.targetMain);
     return result;
@@ -145,7 +150,7 @@ export function createBuildService(options: BuildServiceOptions): BuildService {
       record.main = source.main;
       record.prefix = source.prefix;
       record.targetMain = source.target.main;
-      const frozen = await withProjectMutation(source.directory,()=>snapshotSource(source.sourceDirectory, path.join(record.directory, 'source'), source.main));
+      const frozen = await withProjectMutation(source.directory,()=>snapshotSource(source.sourceDirectory, path.join(record.directory, 'source'), source.main, record.build.offline));
       if(record.build.expectedSourceHash&&record.build.expectedSourceHash!==frozen.hash)throw serviceError('排队期间源码已变化，本构建未验证任务提交的版本。',409);
       record.build.sourceHash = frozen.hash;
       record.build.diagnostics = placeholderDiagnostics(frozen.files, source.main, source.prefix);
@@ -156,6 +161,8 @@ export function createBuildService(options: BuildServiceOptions): BuildService {
       record.controller = new AbortController();
       const result = await runCompiler({
         compiler, cwd: path.join(record.directory, 'source'), output: path.join(record.directory, 'artifacts'), main: source.main, timeoutMs, signal: record.controller.signal,
+        offline: record.build.offline,
+        resourceMirrorRoot: record.build.offline ? path.join(workspaceRoot, '_system', 'runtime', 'tectonic-bundles') : undefined,
         onSpawn: child => { record.child = child; if (record.cancelled) terminate(child); },
         onOutput: chunk => {
           record.build.log = (record.build.log + chunk).slice(-262144);
@@ -227,6 +234,7 @@ export function createBuildService(options: BuildServiceOptions): BuildService {
   async function request(projectId: string, targetId: string, requestOptions:BuildRequestOptions={}): Promise<Build> {
     return withLock(`build-request:${workspaceRoot}:${projectId}:${targetId}`,async()=>{
     await ready;
+    if (options.onlyProject && options.onlyProject !== projectId) throw serviceError('项目不在编译授权范围内', 403);
     if (closed) throw serviceError('编译服务已停止', 503);
     const { project, directory } = await readProject(workspaceRoot, projectId);
     if (!project.targets.some(target => target.id === targetId)) throw serviceError('编译目标不存在', 404);
@@ -234,7 +242,7 @@ export function createBuildService(options: BuildServiceOptions): BuildService {
     if(requestOptions.expectedSourceHash!==undefined&&!/^[a-f0-9]{64}$/.test(requestOptions.expectedSourceHash))throw serviceError('构建源码指纹无效。');
     if(requestOptions.idempotencyKey!==undefined&&(typeof requestOptions.idempotencyKey!=='string'||!requestOptions.idempotencyKey||requestOptions.idempotencyKey.length>240))throw serviceError('构建幂等键无效。');
     if(requestOptions.runId&&!requestOptions.idempotencyKey)throw serviceError('任务编译需要幂等键。');
-    if(requestOptions.idempotencyKey){const existing=[...records.values()].find(r=>r.build.projectId===projectId&&r.build.runId===requestOptions.runId&&r.build.idempotencyKey===requestOptions.idempotencyKey);if(existing){if(existing.build.targetId!==targetId||existing.build.expectedSourceHash!==requestOptions.expectedSourceHash||existing.build.expectedTargetMain!==requestOptions.expectedTargetMain)throw serviceError('同一幂等键不能用于不同源码或目标。',409);return clone(existing.build);}}
+    if(requestOptions.idempotencyKey){const existing=[...records.values()].find(r=>r.build.projectId===projectId&&r.build.runId===requestOptions.runId&&r.build.idempotencyKey===requestOptions.idempotencyKey);if(existing){if(existing.build.offline!==requestOptions.offline||existing.build.targetId!==targetId||existing.build.expectedSourceHash!==requestOptions.expectedSourceHash||existing.build.expectedTargetMain!==requestOptions.expectedTargetMain)throw serviceError('同一幂等键不能用于不同源码或目标。',409);return clone(existing.build);}}
     const pending = queue.map(id => records.get(id)!).find(record => !record.cancelled && record.build.projectId === projectId && record.build.targetId === targetId && !requestOptions.runId && !record.build.runId);
     if (pending) return clone(pending.build);
     const id = `b-${Date.now()}-${randomUUID().slice(0, 8)}`;
@@ -306,10 +314,11 @@ export function createBuildService(options: BuildServiceOptions): BuildService {
     return Promise.all(projectBuilds.map(record => {
       const {targetId, sourceHash} = record.build;
       if (!sourceHash) return refreshStaleness(record);
-      let source = sources.get(targetId);
+      const scope = (record.build.offline ? 'offline:' : 'normal:') + targetId;
+      let source = sources.get(scope);
       if (!source) {
-        source = readCurrentSource(projectId, targetId);
-        sources.set(targetId, source);
+        source = readCurrentSource(projectId, targetId, record.build.offline);
+        sources.set(scope, source);
       }
       return refreshStaleness(record, source);
     }));
@@ -369,5 +378,11 @@ export function createBuildService(options: BuildServiceOptions): BuildService {
     await Promise.allSettled([...exportsInFlight.values()]);
     await Promise.all([...records.values()].map(record => record.persist));
   }
-  return { request, cancel, get, list, artifact, createSubmission, listSubmissions, submissionArtifact, close };
+  async function waitForCompletion(id: string) {
+    await ready;
+    const record = records.get(id);
+    if (!record) throw serviceError('编译任务不存在', 404);
+    return waitFor(record);
+  }
+  return { request, cancel, get, list, artifact, createSubmission, listSubmissions, submissionArtifact, close, waitForCompletion };
 }

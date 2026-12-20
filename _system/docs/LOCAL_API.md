@@ -1,5 +1,7 @@
 # EchoPaper 本地 API 与 Codex 调用约定
 
+[独立 CLI 和 MCP 插件](PLUGIN.md) 支持无网页进程的只读检查、受控提案与显式编译。下面的 HTTP 接口供完整工作台使用。
+
 EchoPaper 网页、Codex 与命令行使用同一份 `papers/<项目ID>/` 稿件。此接口用于读取项目、带版本保存文本、查询会议来源、设置截止时间以及发起编译。它不另建主稿，不直接编辑 `build/` 或 `submissions/`。
 
 课题、目录连接、资料检索与整理、PPT 工程、生成任务及风格包新增接口见 [ACADEMIC_API.md](ACADEMIC_API.md)。命令入口保持 `node _system/scripts/echopaper.mjs help`，原有论文接口与显式编译约定继续有效。

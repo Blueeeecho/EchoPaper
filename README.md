@@ -4,6 +4,20 @@
 
 Research usually ends up scattered across too many places: PDFs in one app, translations in a browser tab, notes in Markdown files, manuscripts in a LaTeX editor, and group-meeting slides in PowerPoint. **EchoPaper** brings those pieces together into one ordinary local folder on your computer—open it in your browser, work directly on your own files, and keep everything on disk without cloud lock-in.
 
+## Use EchoPaper from your coding agent
+
+The [portable plugin](_system/plugin/README.md) provides a local CLI and an MCP server for Codex, Antigravity, T3 Code and Orca. It works without the web workbench or a second model account. It starts read-only. You can grant reviewed edits and offline Tectonic builds separately.
+
+Try the synthetic paper from a clean source checkout with Node.js 22.13+ in a POSIX shell or PowerShell.
+
+```sh
+npm --prefix _system ci
+npm --prefix _system run build:plugin
+node _system/release-plugin/echopaper/dist/cli.mjs project DEMO --workspace "$PWD"
+```
+
+The build outputs `_system/release-plugin/echopaper.zip`. Unpack it on the execution host, then use the [host setup instructions](_system/plugin/README.md). The [plugin workflow](.github/workflows/plugin.yml) also packages the portable ZIP as the `echopaper-plugin` artifact. The desktop installer is a separate distribution.
+
 ## What you can do with it
 
 - **Read papers without losing context**: Connect your local paper folders to browse titles, translated Chinese titles, venues/years, and keywords at a glance, search across originals and translations, and read PDFs side-by-side with translations and Markdown notes.

@@ -4,6 +4,20 @@
 
 平时做科研，文献常年躺在不同的软件和浏览器标签页里：读 PDF 用一个工具、翻译复制去网页、笔记散在零碎的 Markdown 里、写论文再切回 LaTeX 编辑器，到组会前还要重头拼一份 PPT。**EchoPaper** 想做的事情很简单——把这一整条研究链路放进电脑里的同一个本地文件夹，浏览器打开就能用，所有稿件、资料和缓存都踏实留在你自己硬盘上，没有任何云端绑定。
 
+## 在编程助手中使用 EchoPaper
+
+[独立插件](_system/docs/PLUGIN.md) 给 Codex、Antigravity、T3 Code 和 Orca 提供同一套 CLI 与 MCP 工具。日常查稿无需启动网页或配置第二套模型。默认只读，改稿和离线编译分别授权。
+
+在干净源码仓库的根目录使用 Node.js 22.13 以上版本，可以通过终端或 PowerShell 试读合成样例。
+
+```sh
+npm --prefix _system ci
+npm --prefix _system run build:plugin
+node _system/release-plugin/echopaper/dist/cli.mjs project DEMO --workspace "$PWD"
+```
+
+生成的 `_system/release-plugin/echopaper.zip` 可直接解压到执行主机。[插件检查流程](.github/workflows/plugin.yml) 也会生成名为 `echopaper-plugin` 的构建产物。[接入指南](_system/docs/PLUGIN.md) 包含宿主设置、权限与撤销说明。
+
 ## 日常可以这样用
 
 - **读文献**：连上你本机的论文目录后，列表会整齐列出英文原题、中文译题、发表会议或期刊年份与关键词，支持同时搜索原文和译文；点开就能连续看 PDF、对照双语译文、划词翻译并随手写阅读笔记。

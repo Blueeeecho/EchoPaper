@@ -1,6 +1,12 @@
 # Public source checkout: only reviewed top-level entries are eligible.
 /*
 !/.gitignore
+!/.github/
+/.github/*
+!/.github/workflows/
+/.github/workflows/*
+!/.github/workflows/windows-paths.yml
+!/.github/workflows/plugin.yml
 !/AGENTS.md
 !/README.md
 !/README.zh-CN.md
@@ -30,6 +36,7 @@
 !/_system/tests/
 !/_system/scripts/
 !/_system/docs/
+!/_system/plugin/
 !/_system/native/
 /_system/src/qa/
 /_system/tests/fixtures/

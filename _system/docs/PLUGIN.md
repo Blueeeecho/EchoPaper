@@ -1,0 +1,78 @@
+# EchoPaper 独立插件
+
+插件让宿主提供对话、模型和工具授权。EchoPaper 读取现有工作区，负责文件版本、引用检查、证据来源、提案和编译。插件不需要浏览器、常驻 HTTP 服务、Git 仓库、模型密钥或另行安装 npm 依赖。运行时使用 Node.js 22.13 以上版本，建议使用 Node 22 或 24。使用 SQLite 时，Node 22 可能将实验性功能提示写到标准错误。
+
+## 在宿主上运行
+
+有插件 ZIP 时，解压到能长期保留的目录，在包含 `plugin.json` 的目录执行下列命令。将路径替换成执行主机的绝对路径。在 Windows 上也可以使用 `C:/Research/EchoPaper` 这样的路径。
+
+```sh
+node dist/cli.mjs projects --workspace "/absolute/path/to/EchoPaper"
+node dist/cli.mjs bind --workspace "/absolute/path/to/EchoPaper" --project DEMO
+node dist/cli.mjs project DEMO
+node dist/cli.mjs file read DEMO manuscript/main.tex
+node dist/cli.mjs references audit DEMO --offline
+node dist/cli.mjs config
+```
+
+`DEMO` 是公开仓库的合成样例。自己的论文请换成对应项目 ID。也可以直接绑定 `/absolute/path/to/EchoPaper/papers/ID`。绑定工作区根目录时，省略 `--project` 会允许访问其中所有可见项目。工具参数不接受工作区路径。远程或容器宿主需要能访问同一个工作区和 Node 可执行文件。
+
+| 宿主 | 启用方法 |
+|---|---|
+| Codex | 加载包含 `plugin.json`、`mcp.json` 和 `skills/` 的插件目录，或用下面的 MCP 命令 |
+| Antigravity | 使用插件目录或将 `config` 输出的服务条目合入 MCP 配置 |
+| T3 Code | 在 Settings → Tools 中按 `hosts/t3-code.settings.json` 注册服务，已有下层 Agent 注册时保留一份 |
+| Orca | 使用 `orca-plugin.json` 或在 Settings → MCP servers 中注册，选择允许访问的项目与 Agent |
+
+```sh
+codex mcp add echopaper -- node "/absolute/path/to/echopaper/dist/cli.mjs" mcp --profile default
+```
+
+T3 Code 与 Orca 模板依赖 PATH 中的 `echopaper`。可以在解压目录执行 `npm link`，也可以直接复制 `config` 生成的 Node 和 CLI 绝对路径。配置只合并 `mcpServers.echopaper`，保留其他服务。技能可从 `skills/echopaper` 单独加载。重新打开会话，调用 `paper_context`，核对项目 ID 和主文件。宿主可能把返回内容发给模型，选择项目前请确认授权范围。
+
+## 工作区与权限
+
+默认绑定文件为 `~/.config/echopaper/profiles/default.json`。`--profile NAME` 选择其他绑定，`ECHOPAPER_CONFIG_DIR` 可指定绝对配置目录。配置保留在执行主机。要临时使用，给命令加 `--workspace`，不写入配置。不要公开 `config` 的输出。更改绑定后重启对应 MCP 会话。
+
+```sh
+node dist/cli.mjs profile
+node dist/cli.mjs bind --workspace "/absolute/path/to/EchoPaper" --project DEMO --allow-write --allow-build --expected-hash PROFILE_HASH
+node dist/cli.mjs tools
+```
+
+替换已存在的绑定时，`PROFILE_HASH` 来自上一步的 `profile`。重新指定完整权限，省略的权限自动关闭。需要新建独立绑定时使用新的 `--profile` 名称，首次创建省略预期哈希。已有绑定不能通过给 `mcp` 或 `call` 追加授权参数来提升权限。
+
+| 开关 | 工具 | 约定 |
+|---|---|---|
+| 默认只读 | `paper_context`、`paper_read`、`paper_search` | 读取配置中的目标、整文件哈希和行号。指定单篇绑定时，空上下文请求直接返回该篇 |
+| 默认只读 | `citation_audit`、`evidence_trace`、`build_status` | 离线检查本地引用、证据状态和构建产物。未找到证据不能直接推导出结论错误 |
+| `--allow-write` | `change_preview`、`change_inspect`、`change_apply`、`change_undo` | 允许持久化单文件提案、检查差异、应用及撤销。写入不会触发编译 |
+| `--allow-build` | `build_start` | 仅允许已有 Tectonic 显式编译配置中的目标。缺少缓存时返回失败诊断 |
+
+## 如何复核改动
+
+1. 用 `paper_read` 获取整文件的 SHA-256。文本上限 3 MiB，每次最多返回 400 行和约 24,000 个字符。分段读取时核对同一哈希、行号和 `truncated`。内容不全时停止整文件替换。
+2. `change_preview` 接受 `projectId`、`path`、`expectedHash` 和完整的 `content`，新文件的 `expectedHash` 用 JSON 的 `null`。允许修改正文、笔记和回复信中的指定文本格式。不要修改模板、生成文件、项目设置或工作台内部记录。
+3. 检查返回的差异。跨会话可用 `projectId` 与 `changeId` 调用 `change_inspect`。确认差异完整并获得授权后，再使用同一组 ID 和 `confirmHash` 调用 `change_apply`。撤销时使用相同参数调用 `change_undo`。摘要只标识提案内容，人工审批需由宿主执行。收到 409 时先重读和比较，保留作者改动。
+4. 项目内的 `.workbench/plugin-changes/` 保存前后快照和日志，按内容去重。目前无自动清理，需排除在公开仓库与分享包之外。操作中断后，下次写入会核对进行中的记录与磁盘状态。程序不会擅自回写旧内容。
+
+CLI 和 MCP 使用相同的参数。执行 `node dist/cli.mjs tools` 查看结构，使用 `node dist/cli.mjs call TOOL --input request.json` 调用任一已授权工具，或将 JSON 通过 `--input -` 传入。
+
+## 编译与工作台共存
+
+编译时使用 `paper_context` 的目标 `id` 和 `sourceHash` 作为 `targetId` 与 `expectedSourceHash`。可提供稳定的 `requestId` 复用同一次请求。终端可用 `node dist/cli.mjs compile DEMO main --wait`，默认先读取当前指纹。结果中的 PDF 路径相对单篇目录。检查 `status`、`stale` 和诊断，编译成功不能证明符合投稿要求。
+
+独立写入或编译会在 `_system/runtime/` 短暂持有工作区锁。独立编译等到作业结束，较长任务可使用 CLI 的等待模式。新版工作台运行时，写操作交由本地工作台检查编辑状态，编译可先返回任务编号，再用 `build_status` 查询。旧工作台运行时先保存未提交编辑并重启到新版。外部 IDE 未保存的缓冲区、宿主直接写盘和绕过插件的脚本不受这套协调机制保护。多个主机同时写同一网络目录不在支持范围内。
+
+## 源码构建
+
+在包含 `_system` 的干净仓库根目录运行以下命令。已有开发环境可跳过依赖安装。
+
+```sh
+npm --prefix _system ci
+npm --prefix _system run test:plugin
+npm --prefix _system run build:plugin
+node _system/scripts/echopaper.mjs plugin help
+```
+
+输出为 `_system/release-plugin/echopaper/` 和同级 `echopaper.zip`。已有产物被手工修改时构建会停止，使用 `-- --out-dir /absolute/path/to/output` 写入新位置。完整工作台继续使用[原有接口](LOCAL_API.md)。开发同步接口只在显式设置 `ECHOPAPER_DEV_SYNC=1` 的开发环境中注册。
