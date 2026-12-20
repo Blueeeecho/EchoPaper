@@ -13,6 +13,10 @@ const help = `echopaper • local research workspace
   profile                                 Inspect a saved binding and its hash
   config                                  Print a local stdio MCP server entry
   mcp                                     Start stdio transport
+  ui [--section NAME] [--file PATH] [--no-open] [--port PORT | --start]
+      Open the original workbench. Only use --start with a trusted checkout.
+      Workspace: home, topics, experiments, results, papers, library, progress, presentations
+      Paper: writing, reviews, submissions, history, settings, backups
   tools                                   List available tools and input schemas
   projects | project ID                   Inspect papers and configured targets
   file read ID PATH | search ID TEXT      Read a text file or find source lines
@@ -48,12 +52,15 @@ async function main() {
     allowPositionals:true, options:{
       help:{type:'boolean',short:'h'},profile:{type:'string'},workspace:{type:'string'},project:{type:'string'},
       'allow-write':{type:'boolean'},'allow-build':{type:'boolean'},'expected-hash':{type:'string'},
-      offline:{type:'boolean'},wait:{type:'boolean'},input:{type:'string'},
+      section:{type:'string'},file:{type:'string'},'no-open':{type:'boolean'},start:{type:'boolean'},
+      port:{type:'string'},offline:{type:'boolean'},wait:{type:'boolean'},input:{type:'string'},
     }
   });
   if (v.help || !cmd || cmd==='help') { process.stdout.write(help); return; }
   const count=(n:number)=>{if(args.length!==n) usage('Incorrect number of arguments for '+cmd+'.');};
   const profile=v.profile??'default';
+  if (cmd!=='ui' && [v.port,v.section,v.file,v['no-open'],v.start].some(x=>x!==undefined)) usage('Unexpected workbench option.');
+  if (v.port!==undefined && !/^[0-9]{1,5}$/.test(v.port)) usage('Invalid workbench port.');
   if (v['expected-hash']!==undefined && !['bind','compile'].includes(cmd)) usage('Unexpected --expected-hash.');
   if (v.input!==undefined && cmd!=='call') usage('--input requires call.');
   if (v.offline && cmd!=='references') usage('Only references audit accepts --offline. Compiles are always offline.');
@@ -77,6 +84,12 @@ async function main() {
         '--workspace',binding.workspace,...(binding.project?['--project',binding.project]:[]),
         ...(binding.allowBuild?['--allow-build']:[]),...(binding.allowWrite?['--allow-write']:[])];
       return {mcpServers:{echopaper:{command:process.execPath,args:[...run,'mcp',...selection]}}};
+    }
+    case 'ui': {
+      count(0);
+      const {openWorkbench}=await import('./ui.ts');
+      return openWorkbench(binding,{port:v.port===undefined?undefined:Number(v.port),section:v.section,
+        file:v.file,start:v.start,noOpen:v['no-open']});
     }
     case 'mcp': count(0);return serveMcp(listTools(binding),invoke);
     case 'tools': count(0);return listTools(binding);

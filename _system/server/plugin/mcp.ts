@@ -150,7 +150,7 @@ export async function serveMcp(tools: Tool[], invoke: (name: string, args: unkno
         return errorReply(-32602, 'Expected protocolVersion, capabilities, and clientInfo', id);
       }
       protocol = PROTOCOL_VERSIONS.includes(params.protocolVersion) ? params.protocolVersion : PROTOCOL_VERSIONS[0];
-      return resultReply(id, { protocolVersion: protocol, capabilities: { tools: {} }, serverInfo: { name: 'echopaper', version: '0.1.0' } });
+      return resultReply(id, { protocolVersion: protocol, capabilities: { tools: {} }, serverInfo: { name: 'echopaper', version: '0.2.0' } });
     }
     if (!initialized) return errorReply(-32002, 'Initialize the MCP session first', id);
     if (method === 'tools/list') return resultReply(id, { tools });

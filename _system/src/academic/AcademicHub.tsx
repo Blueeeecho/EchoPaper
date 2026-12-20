@@ -1,3 +1,4 @@
+import {pluginMode} from '../workbenchMode';
 import {lazy,Suspense,useCallback,useEffect,useRef,useState,type MouseEvent} from 'react';
 import {ArrowUpRight,BookOpen,ChevronRight,Files,FolderKanban,Home,LoaderCircle,Presentation,Search,Settings2,ShieldCheck,X,Archive,RefreshCw,FlaskConical,ChartNoAxesCombined,NotebookPen,PanelLeftClose,PanelLeftOpen} from 'lucide-react';
 import {modelSettingsTarget,type ModelSettingsTarget} from '../modelSettings';
@@ -20,6 +21,7 @@ const Topics=lazy(()=>import('./Topics'));
 const Library=lazy(()=>import('./Library'));
 const Presentations=lazy(()=>import('./Presentations'));
 const ResearchNotebook=lazy(()=>import('./ResearchNotebook'));
+const settingsLabel=pluginMode?'翻译与 OCR':'设置与模型';
 const ModelSettings=lazy(()=>import('../components/ModelSettings'));
 const Backups=lazy(()=>import('../components/Backups'));
 const compactNavigationQuery='(max-width: 1120px)';
@@ -164,7 +166,7 @@ export default function AcademicHub(){
   })}</nav>
   <footer>
    <button type="button" disabled={backupGuardPending} onClick={()=>void openBackups()} aria-label="备份与恢复" title="备份与恢复"><Archive size={17}/><span>备份与恢复</span></button>
-   <button type="button" onClick={()=>setSettings(true)} aria-label="设置与模型" title="设置与模型"><Settings2 size={17}/><span>设置与模型</span></button>
+   <button type="button" onClick={()=>setSettings(true)} aria-label={settingsLabel} title={settingsLabel}><Settings2 size={17}/><span>{settingsLabel}</span></button>
    <div><i className={loadError?'offline':''}/>{loadError?'部分数据读取失败':'本地工作空间'}<ShieldCheck size={13}/></div>
   </footer>
  </aside>
@@ -191,8 +193,8 @@ export default function AcademicHub(){
  </Suspense>
  </ViewBoundary>
  </main>
- {settings&&<ViewBoundary fallback={<HubDialog title="设置与模型" onClose={()=>setSettings(false)}><p className="academic-form" role="alert">设置暂时无法打开，请刷新工作台后重试。</p></HubDialog>}>
-  <Suspense fallback={<HubDialog title="设置与模型" onClose={()=>setSettings(false)}><p className="academic-form" role="status">正在打开设置…</p></HubDialog>}>
+ {settings&&<ViewBoundary fallback={<HubDialog title={settingsLabel} onClose={()=>setSettings(false)}><p className="academic-form" role="alert">设置暂时无法打开，请刷新工作台后重试。</p></HubDialog>}>
+  <Suspense fallback={<HubDialog title={settingsLabel} onClose={()=>setSettings(false)}><p className="academic-form" role="status">正在打开设置…</p></HubDialog>}>
    <ModelSettings initialTab={settingsTarget.tab} initialOcrEngine={settingsTarget.ocrEngine} onClose={()=>setSettings(false)}/>
   </Suspense>
  </ViewBoundary>}

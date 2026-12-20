@@ -74,6 +74,8 @@ async function writeLicenses(root, inputs) {
     const segments = input.split('/');
     const modulesIndex = segments.lastIndexOf('node_modules');
     if (modulesIndex < 0) {
+      // Only the route encoder and existing local instance discovery cross the server boundary.
+      if (['scripts/graceful-stop.mjs', 'src/academic/navigation.ts'].includes(input)) continue;
       if (!['server', 'shared'].includes(segments[0])) throw new Error(`Unexpected bundle input: ${input}`);
       continue;
     }

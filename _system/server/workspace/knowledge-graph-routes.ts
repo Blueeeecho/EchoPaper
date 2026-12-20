@@ -31,6 +31,7 @@ import {
 import type {ReadingTextBlock} from './reading-search';
 
 export interface KnowledgeGraphRouteOptions {
+ externalHarness?:boolean;
  registry?:ProviderRegistry;
  fetch?:typeof fetch;
 }
@@ -460,7 +461,7 @@ export function registerKnowledgeGraphRoutes(
   const [analysisArticles,aiStore,assistantModel]=await Promise.all([
    analysisStore.read(topicId).then(file=>file.document.articles).catch(()=>[] as ArticleAnalysis[]),
    readAiStore(topicId),
-   resolveAssistantModel(),
+   options.externalHarness?undefined:resolveAssistantModel(),
   ]);
   const analysisByResource=new Map(analysisArticles.map(article=>[article.resourceId,article]));
 
@@ -511,6 +512,8 @@ export function registerKnowledgeGraphRoutes(
   return buildTopicGraph(request.params.id,()=>reply.raw.destroyed);
  });
 
+ // The graph still uses source text and previously saved extractions.
+ if(options.externalHarness)return;
  app.post<{
   Params:{id:string};
   Body?:{resourceIds?:string[];force?:boolean;model?:string};

@@ -6,7 +6,7 @@ Research usually ends up scattered across too many places: PDFs in one app, tran
 
 ## Use EchoPaper from your coding agent
 
-The [portable plugin](_system/plugin/README.md) provides a local CLI and an MCP server for Codex, Antigravity, T3 Code and Orca. It works without the web workbench or a second model account. It starts read-only. You can grant reviewed edits and offline Tectonic builds separately.
+The [portable plugin](_system/plugin/README.md) provides a local CLI and an MCP server for Codex, Antigravity, T3 Code and Orca. It works without the web workbench or a second model account. It starts read-only. You can grant reviewed edits and offline Tectonic builds separately. Open the original workbench with `node _system/scripts/echopaper.mjs plugin ui --workspace "$PWD" --section papers`. The command reuses the running application and its existing local port.
 
 Try the synthetic paper from a clean source checkout with Node.js 22.13+ in a POSIX shell or PowerShell.
 
@@ -23,7 +23,7 @@ The build outputs `_system/release-plugin/echopaper.zip`. Unpack it on the execu
 - **Read papers without losing context**: Connect your local paper folders to browse titles, translated Chinese titles, venues/years, and keywords at a glance, search across originals and translations, and read PDFs side-by-side with translations and Markdown notes.
 - **Keep each research topic straight**: Track milestones, daily todos, experiment notes, and explore an interactive map showing how the papers in a topic connect to one another.
 - **Write and revise LaTeX in one place**: Edit manuscripts with Tectonic PDF preview, jump back and forth between source lines and the PDF, leave highlights or sticky notes on pages, manage point-by-point reviewer responses, and bundle clean submission archives.
-- **Get AI help and draft slides**: Plug in your own OpenAI-compatible model to discuss papers or polish drafts (proposed edits always pause for your review before touching a file), and turn papers or notes into editable `.pptx` slides when a group meeting is coming up.
+- **Prepare a talk** with the slide editor and export an editable `.pptx`. You can copy an outline or slide revision task to your coding agent.
 
 ## Quick start
 
@@ -45,12 +45,12 @@ cd EchoPaper
 ```sh
 npm --prefix _system ci --no-audit --no-fund
 npm --prefix _system run build
-node _system/scripts/control.mjs start
+node _system/scripts/control.mjs start --plugin
 ```
 
 Reading, notes, local search and LaTeX editing don't need an API key. To compile LaTeX, install **Tectonic** (set `TECTONIC_PATH` if it isn't found) and the template's fonts. The first build may need to download a TeX bundle; offline builds need cached assets or a trusted local Tectonic resource bundle. Set `TECTONIC_BUNDLE_PATH` to the absolute path of a compatible directory, ZIP or TTB before starting EchoPaper. If it is set, EchoPaper uses that bundle without retrying the default network bundle. The HZAU slide template requires **LiSu (隶书)** and **Times New Roman** and does not silently replace them. If setup fails, run `npm --prefix _system run doctor` after installing npm dependencies.
 
-For AI chat, document translation, or OCR parsing, add your own endpoint and key in **Settings**. Credentials stay in macOS Keychain or Windows Credential Manager, not in the repository.
+The source launchers use the original workbench in plugin mode. Your host handles chat and model selection. Translation and OCR have their own settings. To use the standalone assistant, save and stop the workbench first, then run `node _system/scripts/control.mjs start`. See the [mode and host guide](_system/plugin/README.md).
 
 ## More
 

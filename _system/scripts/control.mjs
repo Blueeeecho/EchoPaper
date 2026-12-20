@@ -10,6 +10,7 @@ if (nodeMajor < 22 || (nodeMajor === 22 && nodeMinor < 13) || nodeMajor > 26) {
   process.exit(1);
 }
 
+if (process.argv.includes('--plugin')) process.env.ECHOPAPER_EXTERNAL_HARNESS = '1';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const system = path.join(root, '_system');
 const runtime = path.join(system, 'runtime');
@@ -59,7 +60,7 @@ async function distStale() {
   return Math.max(...sourceTimes) > indexStat.mtimeMs;
 }
 function openBrowser(port) {
-  const url = `http://127.0.0.1:${port}`;
+  const url = `http://127.0.0.1:${port}` + (process.env.ECHOPAPER_EXTERNAL_HARNESS === '1' ? '/?plugin=1' : '');
   if (!process.argv.includes('--no-open')) {
     const child = process.platform === 'win32'
       ? spawn('cmd', ['/c', 'start', '', url], { stdio: 'ignore', windowsHide: true })
@@ -76,11 +77,17 @@ function runNpm(args) {
   return spawnSync('npm', args, { cwd: system, stdio: 'inherit' });
 }
 async function dependenciesReady() {
-  for (const dependency of ['tsx', '@langchain/langgraph', '@langchain/langgraph-checkpoint-sqlite', 'better-sqlite3']) {
+  const external = process.env.ECHOPAPER_EXTERNAL_HARNESS === '1';
+  const required = ['tsx', 'fastify', 'better-sqlite3'];
+  if (!external) required.push('@langchain/langgraph', '@langchain/langgraph-checkpoint-sqlite');
+  for (const dependency of required) {
     try { await fs.access(path.join(system, 'node_modules', dependency)); }
     catch { return false; }
   }
-  const probe = spawnSync(process.execPath, ['--input-type=module', '-e', "import { checkAgentRuntime } from './scripts/agent-runtime.mjs'; checkAgentRuntime();"], { cwd: system, stdio: 'ignore' });
+  const check = external
+    ? "import Database from 'better-sqlite3'; new Database(':memory:').close();"
+    : "import { checkAgentRuntime } from './scripts/agent-runtime.mjs'; checkAgentRuntime();";
+  const probe = spawnSync(process.execPath, ['--input-type=module', '-e', check], { cwd: system, stdio: 'ignore' });
   return probe.status === 0;
 }
 async function start() {
@@ -91,7 +98,7 @@ async function start() {
     console.log('正在安装当前平台依赖（首次运行或跨系统迁移需要联网）…');
     const installed = runNpm(['ci', '--no-audit', '--no-fund']);
     if (installed.status !== 0) throw new Error('依赖安装失败，详见上方输出。');
-    if (!await dependenciesReady()) throw new Error('依赖已安装，但 AI 任务的 SQLite 运行时仍不可用。请运行诊断查看详情。');
+    if (!await dependenciesReady()) throw new Error('依赖已安装，但工作台运行环境仍不可用。请运行诊断查看详情。');
   }
   if (await distStale()) {
     const built = runNpm(['run', 'build']);

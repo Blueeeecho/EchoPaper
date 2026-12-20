@@ -27,14 +27,12 @@ import { createDirectory, document, listFiles, renameDocument, saveDocument, sea
 import { checkpoint, diff, history, restore } from './history.ts';
 import { createReview, listReviews, updateReview } from './reviews.ts';
 import { registerAiRoutes, type AiOptions } from './ai.ts';
-import {registerAgentRoutes} from './agents/routes';
 import {registerEditorSessionRoutes} from './agents/editor-barrier';
 import {withProjectMutation} from './storage';
 import { registerAnnotationRoutes } from './annotations.ts';
 import { registerReferenceRoutes } from './references.ts';
 import { registerCompareRoutes } from './compare.ts';
 import { registerBackupRoutes, recoverPendingRestore } from './backups.ts';
-import { registerChatRoutes } from './chats.ts';
 import { registerSyncRoutes } from './synctex.ts';
 import { registerConferenceRoutes } from './conferences.ts';
 import {registerAnalysisRoutes} from './workspace/analysis-routes.ts';
@@ -42,7 +40,7 @@ import {registerKnowledgeGraphRoutes} from './workspace/knowledge-graph-routes.t
 import { registerWorkspaceRoutes } from './workspace/index';
 import { registerPresentationRoutes } from './presentations/index';
 
-export interface AppOptions { pluginOwner?: boolean; workspaceRoot?: string; buildService?: BuildService; watch?: boolean; exitOnShutdown?: boolean; ai?: AiOptions; desktop?: { revealFile:(filename:string)=>Promise<void>; restart:()=>Promise<void> } }
+export interface AppOptions { externalHarness?: boolean; pluginOwner?: boolean; workspaceRoot?: string; buildService?: BuildService; watch?: boolean; exitOnShutdown?: boolean; ai?: AiOptions; desktop?: { revealFile:(filename:string)=>Promise<void>; restart:()=>Promise<void> } }
 const defaultRoot = fileURLToPath(new URL('../../', import.meta.url));
 const mimeTypes: Record<string,string> = { '.json': 'application/json; charset=utf-8', '.pdf': 'application/pdf', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.svg': 'image/svg+xml', '.webp': 'image/webp', '.tex': 'text/plain; charset=utf-8', '.bib': 'text/plain; charset=utf-8', '.md': 'text/plain; charset=utf-8' };
 export async function createApp(options: AppOptions = {}) {
@@ -57,6 +55,8 @@ export async function createApp(options: AppOptions = {}) {
 }
 
 async function assembleApp(options:AppOptions, workspaceRoot:string, owner?:Awaited<ReturnType<typeof claimWorkbench>>) {
+  const externalHarness = options.externalHarness ?? (process.env.ECHOPAPER_EXTERNAL_HARNESS === '1');
+  const ai = {...options.ai, externalHarness};
   await recoverPendingRestore(workspaceRoot);
   const app = Fastify({ logger: process.env.WORKBENCH_LOG === '1', bodyLimit: 5 * 1024 * 1024, requestTimeout: 0 });
   if (owner) app.addHook('onClose', async () => owner.close());
@@ -88,13 +88,13 @@ async function assembleApp(options:AppOptions, workspaceRoot:string, owner?:Awai
     if (request.url.startsWith('/api/')) reply.header('Cache-Control','no-store');
   });
   await app.register(multipart, { limits: { fileSize: 50 * 1024 * 1024, files: 1 } });
-  app.get('/api/health', async () => ({ ok: true, workspaceRoot, pid: process.pid,capabilities:{agentTasks:true,agentConversations:true,agentEventPurposes:true,chatLifecycle:true,modelConfigVersion:2,isolatedTranslation:true,academicWorkspace:true,presentations:true,researchProgressAmendment:true,researchInference:true,researchCalendar:true} }));
-  if (!options.desktop && process.env.ECHOPAPER_DEV_SYNC === '1') registerDevSyncRoutes(app, workspaceRoot);
+  app.get('/api/health', async () => ({ ok: true, workspaceRoot, pid: process.pid,capabilities:{externalHarness,agentTasks:!externalHarness,agentConversations:!externalHarness,agentEventPurposes:!externalHarness,chatLifecycle:!externalHarness,...(!externalHarness ? {modelConfigVersion:2} : {}),isolatedTranslation:true,academicWorkspace:true,presentations:true,researchProgressAmendment:true,researchInference:!externalHarness,researchCalendar:true} }));
+  if (!externalHarness && !options.desktop && process.env.ECHOPAPER_DEV_SYNC === '1') registerDevSyncRoutes(app, workspaceRoot);
   app.get('/api/settings', async () => ({ compiler: tectonicExecutable(), workspaceRoot }));
   let readingResource:((id:string)=>Promise<unknown>)|undefined;
-  const registry=await registerAiRoutes(app, workspaceRoot, {...options.ai,validateResource:async id=>{if(!readingResource)throw new Error('资料服务尚未就绪');return readingResource(id);},onChanged:(purpose)=>{options.ai?.onChanged?.(purpose);emit({type:'ai.config.changed',projectId:'',purpose});}});
+  const registry=await registerAiRoutes(app, workspaceRoot, {...ai,validateResource:async id=>{if(!readingResource)throw new Error('资料服务尚未就绪');return readingResource(id);},onChanged:(purpose)=>{options.ai?.onChanged?.(purpose);emit({type:'ai.config.changed',projectId:'',purpose});}});
   registerEditorSessionRoutes(app,workspaceRoot,emit);
-  const agents=await registerAgentRoutes(app,workspaceRoot,{registry,builds,emit,ai:options.ai});
+  const agents=externalHarness ? undefined : await (await import('./agents/routes')).registerAgentRoutes(app,workspaceRoot,{registry,builds,emit,ai:options.ai});
   const workspace=await registerWorkspaceRoutes(app,workspaceRoot,{watch:options.watch,onEvent:emit} as {watch?:boolean;onEvent?:(event:WorkspaceEvent)=>void});
   readingResource=workspace.resourceFile;
   registerReadingRoutes(app,workspaceRoot,workspace);
@@ -105,11 +105,11 @@ async function assembleApp(options:AppOptions, workspaceRoot:string, owner?:Awai
     )).text,
   });
   registerTopicNotebookRoutes(app,workspaceRoot,async id=>(await workspace.overview()).topics.some(t=>t.id===id));
-  registerResearchInferenceRoutes(app,workspaceRoot,registry,workspace,options.ai);
-  const literatureAnalysis=registerAnalysisRoutes(app,workspaceRoot,{workspace,registry,ai:options.ai});
-  registerKnowledgeGraphRoutes(app,workspaceRoot,workspace);
+  if (!externalHarness) registerResearchInferenceRoutes(app,workspaceRoot,registry,workspace,options.ai);
+  const literatureAnalysis=registerAnalysisRoutes(app,workspaceRoot,{workspace,registry,ai});
+  registerKnowledgeGraphRoutes(app,workspaceRoot,workspace,{externalHarness});
   app.addHook('onClose',async()=>{literatureAnalysis.close();});
-  const presentations=await registerPresentationRoutes(app,workspaceRoot,{registry,ai:options.ai,resourceFile:workspace.resourceFile});
+  const presentations=await registerPresentationRoutes(app,workspaceRoot,{registry,ai,resourceFile:workspace.resourceFile});
   app.post<{Params:{id:string}}>('/api/workspace/resources/:id/reveal',async request=>{
     const resource=await workspace.resourceFile(request.params.id);
     if (options.desktop) await options.desktop.revealFile(resource.filename);
@@ -121,8 +121,11 @@ async function assembleApp(options:AppOptions, workspaceRoot:string, owner?:Awai
   await registerAnnotationRoutes(app, workspaceRoot, builds, emit);
   await registerReferenceRoutes(app, workspaceRoot);
   await registerCompareRoutes(app, workspaceRoot, builds);
-  await registerChatRoutes(app, workspaceRoot, emit,{conversationBusy:(projectId,conversationId)=>agents.conversationBusy(projectId,conversationId)});
-  const backupState = await registerBackupRoutes(app, workspaceRoot, builds, emit,{agentsBusy:()=>readingProcessing.busy()||agents.busy()||workspace.busy()||presentations.busy()||literatureAnalysis.busy(),prepareAgentBackup:async()=>{await readingProcessing.checkpoint();await literatureAnalysis.checkpoint();await agents.checkpointForBackup();await workspace.checkpoint();await presentations.checkpoint();},afterWorkspaceRestore:async()=>{await readingProcessing.close(false);await workspace.close();await presentations.close();},restart:options.desktop?.restart});
+  if (agents) {
+    const {registerChatRoutes}=await import('./chats.ts');
+    await registerChatRoutes(app, workspaceRoot, emit,{conversationBusy:(projectId,conversationId)=>agents.conversationBusy(projectId,conversationId)});
+  }
+  const backupState = await registerBackupRoutes(app, workspaceRoot, builds, emit,{agentsBusy:()=>readingProcessing.busy()||agents?.busy()||workspace.busy()||presentations.busy()||literatureAnalysis.busy(),prepareAgentBackup:async()=>{await readingProcessing.checkpoint();await literatureAnalysis.checkpoint();await agents?.checkpointForBackup();await workspace.checkpoint();await presentations.checkpoint();},afterWorkspaceRestore:async()=>{await readingProcessing.close(false);await workspace.close();await presentations.close();},restart:options.desktop?.restart});
   workspaceLocked = backupState.isLocked;
   if (owner) attachPluginWriter(app, workspaceRoot, builds, owner, fileChanged);
   await registerProjectImportRoutes(app,workspaceRoot,emit);
@@ -196,7 +199,13 @@ async function assembleApp(options:AppOptions, workspaceRoot:string, owner?:Awai
   const index=path.join(dist,'index.html');
   async function sendIndex(reply:FastifyReply) {
     if(await fs.stat(index).then(s=>s.isFile()).catch(()=>false)){
-      return reply.header('Cache-Control','no-store').type('text/html; charset=utf-8').send(createReadStream(index));
+      reply.header('Cache-Control','no-store').type('text/html; charset=utf-8');
+      if (!externalHarness) return reply.send(createReadStream(index));
+      const html=await fs.readFile(index,'utf8');
+      const marker='<meta name="echopaper-harness" content="external">';
+      return reply.send(/<head\b[^>]*>/i.test(html)
+        ? html.replace(/<head\b[^>]*>/i, head => head + marker)
+        : marker + html);
     }
     return reply.code(503).type('text/plain; charset=utf-8').send('网页尚未构建。请在 _system 中运行 npm run build。');
   }
@@ -226,7 +235,7 @@ async function assembleApp(options:AppOptions, workspaceRoot:string, owner?:Awai
     },
   });
   app.addHook('preClose',async()=>{ for(const client of clients) client.end(); clients.clear(); await watcher?.close(); });
-  app.addHook('onClose',async()=>{ await presentations.close();await workspace.close();await agents.close(); await builds.close(); });
+  app.addHook('onClose',async()=>{ await presentations.close();await workspace.close();await agents?.close(); await builds.close(); });
   return app;
 }
 const invoked = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);

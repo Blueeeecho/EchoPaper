@@ -2,6 +2,35 @@
 
 插件让宿主提供对话、模型和工具授权。EchoPaper 读取现有工作区，负责文件版本、引用检查、证据来源、提案和编译。插件不需要浏览器、常驻 HTTP 服务、Git 仓库、模型密钥或另行安装 npm 依赖。运行时使用 Node.js 22.13 以上版本，建议使用 Node 22 或 24。使用 SQLite 时，Node 22 可能将实验性功能提示写到标准错误。
 
+## 打开原工作台
+
+插件和原工作台共用同一个工作区。宿主通过标准输入输出调用工具，无需启动网页。需要看论文、PDF、会议倒计时、文献、实验记录或汇报时，`ui` 会打开这台机器上已安装的 EchoPaper 工作台。页面、导航、编辑权限和科研功能由该工作台提供。插件 ZIP 不包含另一套页面，也不另开端口。
+
+```sh
+node dist/cli.mjs ui --section papers
+node dist/cli.mjs ui --workspace "/absolute/path/to/EchoPaper" --project DEMO --file manuscript/main.tex
+node dist/cli.mjs ui --section library --no-open
+```
+
+未指定页面时，工作区绑定进入总览，单篇绑定进入该论文的写作页。用 `--section` 指定下列入口。
+
+| 范围 | 入口 |
+|---|---|
+| 工作区 | `home`、`topics`、`experiments`、`results`、`papers`、`library`、`progress`、`presentations` |
+| 单篇论文 | `writing`、`reviews`、`submissions`、`history`、`settings`、`backups` |
+
+`--file` 可在写作页定位插件可读的论文文本。只取链接时加 `--no-open`。命令会通过本机回环地址核实工作区和工作台能力，`--port 4173` 可限定检查某个端口。工作台未运行时，请先打开原应用。在可信源码目录中也可显式使用 `ui --start` 调用该目录的启动脚本，首次启动可能安装依赖、构建网页并启动本机服务。`--port` 和 `--start` 不能同时使用。
+
+打开工作台和启动服务仅由 CLI 提供。宿主获准的读写范围只适用于插件工具，浏览器中的用户仍按原工作台权限操作。
+
+### 插件模式与独立模式
+
+源码目录的 macOS 和 Windows 双击脚本默认用插件模式打开原工作台。终端可运行 `node _system/scripts/control.mjs start --plugin`。工作台保留原导航、论文编辑、编译与 PDF、审稿、版本、资料库、研究记录、备份和演示导出。设置中单独保留翻译与 OCR。已有文献分析和知识图谱仍可读取。需要宿主协助时，点击复制检索词、分析、问答、建图、大纲或单页改写任务，再选择要粘贴的会话。复制只生成任务文本，宿主需要有权访问相关材料，结果不会自动写回。
+
+从关闭状态以插件模式启动时，后端不加载内置 Agent 运行时，不注册通用聊天、角色与模型管理、上下文压缩和依赖助手的生成接口。旧对话和配置保留在原处。需要独立模式时，先保存编辑、等待任务完成，用停止脚本退出，再运行 `node _system/scripts/control.mjs start`。
+
+两种入口都复用当前工作区已有进程。`?plugin=1` 控制新版网页显示，不能改变一个已运行服务的能力。要核实后台是否处于插件模式，查看 `/api/health` 中的 `capabilities.externalHarness` 是否为 `true`。旧工作台需要更新到支持此模式的版本。切换模式时，保存工作并正常停止旧服务后再启动。
+
 ## 在宿主上运行
 
 有插件 ZIP 时，解压到能长期保留的目录，在包含 `plugin.json` 的目录执行下列命令。将路径替换成执行主机的绝对路径。在 Windows 上也可以使用 `C:/Research/EchoPaper` 这样的路径。

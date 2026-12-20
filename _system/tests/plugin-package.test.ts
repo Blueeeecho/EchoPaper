@@ -60,6 +60,8 @@ test('builds a standalone CLI, manifests, and a distributable ZIP', async t => {
   }
   assert.equal((zip.file('dist/cli.mjs')!.unixPermissions as number) & 0o111, 0o111);
   assert.ok(zip.file('licenses/index.json'));
+  assert.ok(!names.some(name => name.startsWith('ui/') || name.includes('pdfjs-dist')));
+  assert.match(help.stdout, /original workbench/);
 
   const rebuilt = buildPlugin(output);
   assert.equal(rebuilt.status, 0, `${rebuilt.error ?? ''}\n${rebuilt.stderr}`);

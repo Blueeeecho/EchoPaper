@@ -1,50 +1,50 @@
 /* Shared palette for the shell and reader; keep legacy component aliases here. */
 :root {
   --bg-canvas: #faf9f5;
-  --bg-sidebar: #f6f4ee;
-  --bg-surface: #fff;
-  --bg-subtle: #f1f0ec;
-  --bg-recessed: #e9e8e3;
-  --border-subtle: #edeae3;
-  --border-default: #e4e2dc;
-  --border-strong: #d3d0c8;
-  --text-primary: #1d2127;
-  --text-secondary: #555b64;
-  --text-muted: #666d76;
-  --accent: #2b5a8c;
-  --accent-hover: #224a75;
-  --accent-text: #1f4772;
+  --bg-sidebar: #f1eee7;
+  --bg-surface: #ffffff;
+  --bg-subtle: #f3f0e8;
+  --bg-recessed: #e8e4da;
+  --border-subtle: #e2ddd3;
+  --border-default: #d5cfc3;
+  --border-strong: #b8b1a2;
+  --text-primary: #181b20;
+  --text-secondary: #484e56;
+  --text-muted: #5c626a;
+  --accent: #214d78;
+  --accent-hover: #183b5e;
+  --accent-text: #193d61;
   --accent-tint: #ebf1f8;
-  --accent-tint-strong: #dbe6f2;
-  --accent-border: #b7cde5;
+  --accent-tint-strong: #d6e3f2;
+  --accent-border: #bfd2e6;
 
-  --ok: #2f7a55;
-  --ok-tint: #e8f3ec;
-  --ok-border: #bcd9c8;
-  --warn: #a8670f;
-  --warn-tint: #fbf1e1;
-  --warn-border: #e7c992;
-  --danger: #b4402b;
-  --danger-tint: #fbeae6;
-  --danger-border: #e9b9ad;
+  --ok: #236644;
+  --ok-tint: #e9f4ee;
+  --ok-border: #bddbc9;
+  --warn: #864f07;
+  --warn-tint: #fbf2e1;
+  --warn-border: #e4cca0;
+  --danger: #a13422;
+  --danger-tint: #fcece9;
+  --danger-border: #e6bcb4;
 
   --font-sans: system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
   --font-serif: "Times New Roman", "Songti SC", "SimSun", serif;
   --font-mono: "SF Mono", ui-monospace, Menlo, Consolas, monospace;
   --text-base: 14px;
   --text-sm: 13px;
-  --radius-sm: 6px;
-  --radius-md: 8px;
-  --radius-lg: 12px;
-  --focus-ring: 0 0 0 3px rgba(43, 90, 140, .18);
-  --shadow-overlay: 0 8px 28px rgba(20, 24, 31, .14), 0 1px 3px rgba(20, 24, 31, .08);
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --focus-ring: 0 0 0 3px rgba(36, 79, 122, 0.18);
+  --shadow-overlay: 0 10px 28px rgba(20, 24, 31, 0.14), 0 2px 6px rgba(20, 24, 31, 0.07);
 
   --ep-bg: var(--bg-canvas);
   --ep-surface: var(--bg-surface);
   --ep-surface-2: var(--bg-subtle);
   --ep-surface-3: var(--bg-recessed);
-  --ep-border: var(--border-default);
-  --ep-border-strong: var(--border-strong);
+  --ep-border: var(--border-subtle);
+  --ep-border-strong: var(--border-default);
   --ep-text: var(--text-primary);
   --ep-text-2: var(--text-secondary);
   --ep-text-3: var(--text-muted);
@@ -52,7 +52,7 @@
   --ep-accent-hover: var(--accent-hover);
   --ep-accent-text: var(--accent-text);
   --ep-accent-soft: var(--accent-tint);
-  --ep-accent-soft-2: var(--accent-tint-strong);
+  --ep-accent-soft-2: var(--accent-border);
   --ep-warning: var(--warn);
   --ep-warning-soft: var(--warn-tint);
   --ep-danger: var(--danger);
@@ -62,7 +62,7 @@
   --ep-radius-sm: var(--radius-sm);
   --ep-radius: var(--radius-md);
   --ep-radius-lg: var(--radius-lg);
-  --ep-shadow-sm: 0 1px 2px rgba(20, 24, 31, .05);
+  --ep-shadow-sm: none;
   --ep-shadow-pop: var(--shadow-overlay);
   --ep-ring: var(--focus-ring);
 
@@ -73,8 +73,8 @@
   --r-text: var(--text-primary);
   --r-text-2: var(--text-secondary);
   --r-text-3: var(--text-muted);
-  --r-border: var(--border-default);
-  --r-border-strong: var(--border-strong);
+  --r-border: var(--border-subtle);
+  --r-border-strong: var(--border-default);
   --r-accent: var(--accent);
   --r-accent-hover: var(--accent-hover);
   --r-accent-soft: var(--accent-tint);
@@ -84,11 +84,11 @@
 
   --ink: var(--text-primary);
   --muted: var(--text-secondary);
-  --line: var(--border-default);
+  --line: var(--border-subtle);
   --accent-strong: var(--accent-hover);
   --surface: var(--bg-surface);
   --surface-muted: var(--bg-subtle);
-  --surface-blue: var(--accent-tint);
+  --surface-blue: var(--bg-subtle);
   --sidebar: var(--bg-sidebar);
   --serif: var(--font-serif);
   --warning: var(--warn);

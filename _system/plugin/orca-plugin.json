@@ -3,7 +3,7 @@
   "execution": "declarative",
   "id": "echopaper",
   "name": "EchoPaper",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "engines": { "orca": ">=1.4.276" },
   "contributes": {
     "mcpServers": [

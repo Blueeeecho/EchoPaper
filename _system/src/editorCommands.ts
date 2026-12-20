@@ -21,7 +21,7 @@ export function sourceDoubleClickLine(view: {state:EditorState;composing:boolean
  const pos=view.posAtCoords({x:event.clientX,y:event.clientY});
  return pos===null?undefined:view.state.doc.lineAt(pos).number;
 }
-interface EditorActions { isTex:()=>boolean;save:()=>void;compile:()=>void;aiEdit:()=>void;locatePdf:(line?:number,hint?:SyncWordHint)=>void;help:()=>void }
+interface EditorActions { isTex:()=>boolean;save:()=>void;compile:()=>void;aiEdit?:()=>void;locatePdf:(line?:number,hint?:SyncWordHint)=>void;help:()=>void }
 export function editorCommands(actions: EditorActions) {
  const wrap=(command:'textbf'|'textit')=>(view:EditorView)=>{
   if(!actions.isTex()||view.composing||view.state.readOnly)return false;
@@ -40,7 +40,7 @@ export function editorCommands(actions: EditorActions) {
   {key:'Escape',run:view=>!view.composing&&closeCompletion(view)},
   {key:'Enter',run:view=>!view.composing&&!view.state.readOnly&&acceptCompletion(view)},
   {key:'Tab',run:view=>{if(view.composing||view.state.readOnly)return false;if(completionStatus(view.state)==='active'&&acceptCompletion(view))return true;if(hasNextSnippetField(view.state)){const moved=nextSnippetField(view);if(moved&&actions.isTex())startCompletion(view);return moved;}return indentMore(view);},shift:view=>{if(view.composing||view.state.readOnly)return false;return hasPrevSnippetField(view.state)?prevSnippetField(view):indentLess(view);}},
-  {key:'Mod-Alt-e',run:action(actions.aiEdit)},
+  ...(actions.aiEdit ? [{key:'Mod-Alt-e',run:action(actions.aiEdit)}] : []),
   {key:'Mod-Alt-l',run:action(actions.locatePdf)},
   {key:'F1',run:action(actions.help)},
  ])),EditorView.domEventHandlers({dblclick(event,view){

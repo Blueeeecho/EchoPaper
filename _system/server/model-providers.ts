@@ -55,20 +55,35 @@ export function normalizeRegistry(raw:any,legacyDefault?:unknown,options:{allowM
 }
 export function modelReferences(data:ModelRegistry,modelId:string):string[]{return[...(data.assistant.modelIds.includes(modelId)?['AI 助手']:[]),...data.assistant.roles.filter(role=>role.modelId===modelId).map(role=>'角色：'+role.name),...data.translations.filter(source=>source.modelId===modelId).map(source=>'翻译：'+source.label)];}
 interface CredentialStore{read:(provider:ModelProvider)=>Promise<string>;write:(provider:ModelProvider,key:string)=>Promise<void>}
-export interface ProviderOptions{onChanged?:(purpose?:ModelConfigPurpose)=>void;scheduler?:ModelScheduler;getKey?:()=>Promise<string>;credentials?:CredentialStore;fetch?:typeof fetch}
+export interface ProviderOptions{translationOnly?:boolean;onChanged?:(purpose?:ModelConfigPurpose)=>void;scheduler?:ModelScheduler;getKey?:()=>Promise<string>;credentials?:CredentialStore;fetch?:typeof fetch}
 export function createProviderRegistry(workspaceRoot:string,options:ProviderOptions={}){
  const credentialCache=new Map<string,string>();
  const scheduler=options.scheduler??createModelScheduler();
  const legacy=(p:ModelProvider)=>!isTranslationService(p)&&p.id===DEFAULT_PROVIDER.id&&p.baseUrl===DEFAULT_PROVIDER.baseUrl;
  async function legacySettings(){const filename=await assertNoSymlinks(workspaceRoot,'_system/runtime/ai-settings.json',true);try{if((await fs.stat(filename)).size>65536)throw new HttpError(413,'旧 AI 设置超过迁移上限。');return JSON.parse(await fs.readFile(filename,'utf8'));}catch(error){if(error instanceof HttpError)throw error;return null;}}
- async function read(){
+ async function readAll(){
   const filename=await assertNoSymlinks(workspaceRoot,registryPath,true);let raw:string;
   try{if((await fs.stat(filename)).size>2*1024*1024)throw new HttpError(413,'模型服务配置过大。');raw=await fs.readFile(filename,'utf8');}
   catch(error:any){if(error.code!=='ENOENT')throw error;const settings=await legacySettings(),selected=DEFAULT_MODELS.find(m=>m.id===settings?.defaultModel);const data:ModelRegistry={version:2,providers:[{...DEFAULT_PROVIDER}],models:structuredClone(DEFAULT_MODELS),assistant:{...emptyAssistant(),modelIds:settings?DEFAULT_MODELS.map(m=>m.id):[],defaultModelId:selected?.id??null},translations:[],translationLayout:'stack'};return{data,revision:hash('initial:'+JSON.stringify(data)),exists:false};}
   try{const parsed=JSON.parse(raw),settings=parsed.version===1?await legacySettings():null,data=normalizeRegistry(parsed,settings?.defaultModel,{allowMissingCoordinator:true}),warnings=data.assistant.roles.some(role=>role.id==='coordinator'&&role.enabled)?[]:['主助手缺失或停用，请在助手设置中恢复或启用；模型选择不会自动更改。'];return{data,revision:hash(parsed.version===1?raw+'\0legacy-default:'+JSON.stringify(settings?.defaultModel??null):raw),exists:true,warnings};}
   catch{throw new HttpError(409,'本机模型服务配置损坏，原文件已保留，请检查或恢复备份。');}
  }
+ // Keep the stored assistant settings available to standalone mode while exposing only translation in this mode.
+ async function read(){
+  const snapshot=await readAll();
+  if(!options.translationOnly)return snapshot;
+  const {data,revision,exists}=snapshot;
+  const providers=data.providers.filter(isTranslationService);
+  return {revision,exists,data:{
+   ...data,
+   providers,
+   models:data.models.filter(model=>providers.some(provider=>provider.id===model.providerId)),
+   translations:data.translations.filter(source=>isDedicatedTranslationSource(data,source)),
+   assistant:{...emptyAssistant(),roles:[]},
+  }};
+ }
  async function getKey(provider:ModelProvider){
+  if(options.translationOnly&&!isTranslationService(provider))throw new HttpError(403,'外部宿主模式仅管理专用翻译服务。');
   if(provider.auth==='none')return'';
   const cacheId=provider.id+'@'+provider.baseUrl;
   const cached=credentialCache.get(cacheId);
@@ -86,14 +101,48 @@ export function createProviderRegistry(workspaceRoot:string,options:ProviderOpti
   const assistantFingerprint=hash(JSON.stringify([data.assistant,models.filter(m=>data.assistant.modelIds.includes(m.id))]));
   return{...data,revision,translationFingerprint,assistantFingerprint,providers,models,...('warnings'in snapshot&&snapshot.warnings?.length?{warnings:snapshot.warnings}:{})};
  }
- async function save(expected:unknown,change:(data:ModelRegistry)=>Promise<ModelRegistry>|ModelRegistry,purpose:ModelConfigPurpose='connections'){return withLock(`providers:${workspaceRoot}`,async()=>{const{data,revision}=await read();if(expected!==revision)throw new HttpError(409,'模型配置已被其他窗口修改，请重新载入后比较；当前表单仍保留。');const next=normalizeRegistry(await change(data));
+ async function save(expected:unknown,change:(data:ModelRegistry)=>Promise<ModelRegistry>|ModelRegistry,purpose:ModelConfigPurpose='connections'){return withLock(`providers:${workspaceRoot}`,async()=>{const{data,revision}=await readAll();if(expected!==revision)throw new HttpError(409,'模型配置已被其他窗口修改，请重新载入后比较；当前表单仍保留。');const next=normalizeRegistry(await change(data),undefined,{allowMissingCoordinator:options.translationOnly});
   for(const source of next.translations){
    if(isDedicatedTranslationSource(next,source))continue;
    const previous=data.translations.find(item=>item.id===source.id&&item.modelId===source.modelId);
    if(!previous||isDedicatedTranslationSource(data,previous)||source.enabled&&!previous.enabled)throw new HttpError(400,'翻译来源只能绑定翻译服务，不能添加或启用助手模型。');
   }
   await assertNoSymlinks(workspaceRoot,registryPath,true);await fs.mkdir(path.join(workspaceRoot,'_system/runtime'),{recursive:true});await atomicWrite(path.join(workspaceRoot,registryPath),JSON.stringify(next,null,2)+'\n');await fs.chmod(path.join(workspaceRoot,registryPath),0o600);options.onChanged?.(purpose);return publicConfig();});}
- async function saveProvider(expected:unknown,provider:any,models:any,key?:unknown){if(!Array.isArray(models)||models.some(m=>m?.providerId!==provider?.id))throw new HttpError(400,'请提供此服务的有效模型列表。');return save(expected,async data=>{const previous=data.providers.find(item=>item.id===provider?.id);if(previous&&isTranslationService(previous)!==isTranslationService(provider))throw new HttpError(400,'不能把已有连接改成另一种用途；请在对应设置中添加新连接。');for(const removed of data.models.filter(m=>m.providerId===provider?.id&&!models.some((next:any)=>next?.id===m.id))){const references=modelReferences(data,removed.id);if(references.length)throw new HttpError(400,'模型仍被以下用途引用：'+references.join('、'));}const next=normalizeRegistry({...data,providers:previous?data.providers.map(p=>p.id===provider.id?{...provider,updatedAt:new Date().toISOString()}:p):[...data.providers,{...provider,updatedAt:new Date().toISOString()}],models:[...data.models.filter(m=>m.providerId!==provider?.id),...models]});const p=next.providers.find(p=>p.id===provider.id)!;if(key!==undefined){if(typeof key!=='string'||!key.trim()||key.length>8192||/[\x00-\x1f]/.test(key))throw new HttpError(400,'API 密钥格式无效。');if(p.auth!=='bearer')throw new HttpError(400,'本地无认证服务无需填写密钥。');await(options.credentials?.write(p,key.trim())??writeKeychain(p.id,p.baseUrl,key.trim()));credentialCache.set(p.id+'@'+p.baseUrl,key.trim());}return next;});}
+ async function saveProvider(expected:unknown,provider:any,models:any,key?:unknown){
+  if(!Array.isArray(models)||models.some(m=>m?.providerId!==provider?.id)){
+   throw new HttpError(400,'请提供此服务的有效模型列表。');
+  }
+  return save(expected,async data=>{
+   const previous=data.providers.find(item=>item.id===provider?.id);
+   if(options.translationOnly&&(!TRANSLATION_SERVICES.some(service=>service.kind===provider?.kind)||(previous&&!isTranslationService(previous)))){
+    throw new HttpError(403,'外部宿主模式仅管理专用翻译服务。');
+   }
+   if(previous&&isTranslationService(previous)!==isTranslationService(provider)){
+    throw new HttpError(400,'不能把已有连接改成另一种用途；请在对应设置中添加新连接。');
+   }
+   const removedModels=data.models.filter(model=>model.providerId===provider?.id&&!models.some(next=>next?.id===model.id));
+   for(const removed of removedModels){
+    const references=modelReferences(data,removed.id);
+    if(references.length)throw new HttpError(400,'模型仍被以下用途引用：'+references.join('、'));
+   }
+   const savedProvider={...provider,updatedAt:new Date().toISOString()};
+   const next=normalizeRegistry({
+    ...data,
+    providers:previous?data.providers.map(item=>item.id===provider.id?savedProvider:item):[...data.providers,savedProvider],
+    models:[...data.models.filter(model=>model.providerId!==provider?.id),...models],
+   },undefined,{allowMissingCoordinator:options.translationOnly});
+   if(key!==undefined){
+    const providerToSave=next.providers.find(item=>item.id===provider.id)!;
+    if(typeof key!=='string'||!key.trim()||key.length>8192||/[\x00-\x1f]/.test(key)){
+     throw new HttpError(400,'API 密钥格式无效。');
+    }
+    if(providerToSave.auth!=='bearer')throw new HttpError(400,'本地无认证服务无需填写密钥。');
+    await (options.credentials?.write(providerToSave,key.trim())??writeKeychain(providerToSave.id,providerToSave.baseUrl,key.trim()));
+    credentialCache.set(providerToSave.id+'@'+providerToSave.baseUrl,key.trim());
+   }
+   return next;
+  });
+ }
  return{read,getKey,publicConfig,save,saveProvider,scheduler};
 }
 export type ProviderRegistry=ReturnType<typeof createProviderRegistry>;
@@ -101,11 +150,17 @@ export async function registerProviderRoutes(app:FastifyInstance,registry:Provid
  const upstream=options.fetch??fetch;
  app.get('/api/ai/providers',()=>registry.publicConfig());
  app.post<{Params:{id:string};Body:{expectedRevision:string;provider:ModelProvider;models:ProviderModel[];key?:string}}>('/api/ai/providers/:id',async request=>{if(request.body?.provider?.id!==request.params.id)throw new HttpError(400,'服务编号不一致。');return registry.saveProvider(request.body.expectedRevision,request.body.provider,request.body.models,request.body.key);});
- app.put<{Body:{expectedRevision:string;sources:TranslationSource[];layout:'stack'|'columns'}}>('/api/ai/translations',async request=>registry.save(request.body?.expectedRevision,data=>({...data,translations:request.body?.sources,translationLayout:request.body?.layout}),'translation'));
- app.put<{Body:{expectedRevision:string;assistant:AssistantSettings}}>('/api/ai/assistant',async request=>registry.save(request.body?.expectedRevision,data=>({...data,assistant:request.body?.assistant}),'assistant'));
- app.delete<{Params:{id:string};Body:{expectedRevision:string}}>('/api/ai/providers/:id',async request=>registry.save(request.body?.expectedRevision,data=>{const provider=data.providers.find(p=>p.id===request.params.id);if(!provider)throw new HttpError(404,'服务不存在。');const references=data.models.filter(m=>m.providerId===provider.id).flatMap(m=>modelReferences(data,m.id));if(references.length)throw new HttpError(400,'连接仍被以下用途引用：'+[...new Set(references)].join('、'));return{...data,providers:data.providers.filter(p=>p.id!==provider.id),models:data.models.filter(m=>m.providerId!==provider.id)};}));
+ app.put<{Body:{expectedRevision:string;sources:TranslationSource[];layout:'stack'|'columns'}}>('/api/ai/translations',async request=>registry.save(request.body?.expectedRevision,data=>{
+  const {sources,layout}=request.body??{};
+  if(!options.translationOnly)return {...data,translations:sources,translationLayout:layout};
+  if(!Array.isArray(sources)||sources.some(source=>!source||!isDedicatedTranslationSource(data,source)))throw new HttpError(400,'翻译来源只能绑定专用翻译服务。');
+  const historicalSources=data.translations.filter(source=>!isDedicatedTranslationSource(data,source));
+  return {...data,translations:[...historicalSources,...sources],translationLayout:layout};
+ },'translation'));
+ if(!options.translationOnly)app.put<{Body:{expectedRevision:string;assistant:AssistantSettings}}>('/api/ai/assistant',async request=>registry.save(request.body?.expectedRevision,data=>({...data,assistant:request.body?.assistant}),'assistant'));
+ app.delete<{Params:{id:string};Body:{expectedRevision:string}}>('/api/ai/providers/:id',async request=>registry.save(request.body?.expectedRevision,data=>{const provider=data.providers.find(p=>p.id===request.params.id);if(!provider||(options.translationOnly&&!isTranslationService(provider)))throw new HttpError(404,'服务不存在。');const references=data.models.filter(m=>m.providerId===provider.id).flatMap(m=>modelReferences(data,m.id));if(references.length)throw new HttpError(400,'连接仍被以下用途引用：'+[...new Set(references)].join('、'));return{...data,providers:data.providers.filter(p=>p.id!==provider.id),models:data.models.filter(m=>m.providerId!==provider.id)};}));
  async function resolved(providerId:string){const{data}=await registry.read();const provider=data.providers.find(p=>p.id===providerId);if(!provider)throw new HttpError(404,'服务不存在。');const key=await registry.getKey(provider);if(provider.auth==='bearer'&&!key)throw new HttpError(503,'此 API 地址还没有配置密钥。',{error:'此 API 地址还没有配置密钥，请先保存 API Key。'});return{data,provider,key};}
  async function checked(response:Response,key:string){if(!response.ok){const body=await response.json().catch(()=>({}));const message=String(body.error?.message??body.base_resp?.status_msg??`HTTP ${response.status}`).replaceAll(key||'\0','[REDACTED]').replace(/sk-[A-Za-z0-9_-]{15,}/g,'[REDACTED]');throw new HttpError(502,`服务返回 ${response.status}：${message.slice(0,300)}`,{error:`服务返回 ${response.status}：${message.slice(0,300)}`});}return response;}
- app.post<{Params:{id:string}}>('/api/ai/providers/:id/models',async request=>{const{provider,key}=await resolved(request.params.id);if(isTranslationService(provider))throw new HttpError(400,'专用翻译服务无需读取聊天模型列表。');try{const response=await checked(await upstream(provider.baseUrl+'/models',{headers:key?{Authorization:`Bearer ${key}`}:{},redirect:'error',signal:AbortSignal.timeout(20000)}),key);const body=await response.json();if(!Array.isArray(body.data))throw new HttpError(502,'服务未提供标准模型列表，请手动添加模型 ID。',{error:'服务未提供标准模型列表，请手动添加模型 ID。'});return{models:body.data.slice(0,500).filter((m:any)=>typeof m.id==='string').map((m:any)=>({id:m.id,contextWindow:Number.isSafeInteger(m.context_length)?m.context_length:undefined}))};}catch(error){const message=String((error as Error).message).replaceAll(key||'\0','[REDACTED]').replace(/sk-[A-Za-z0-9_-]{15,}/g,'[REDACTED]');throw new HttpError(502,message.slice(0,400),{error:message.slice(0,400)});}});
+ if(!options.translationOnly)app.post<{Params:{id:string}}>('/api/ai/providers/:id/models',async request=>{const{provider,key}=await resolved(request.params.id);if(isTranslationService(provider))throw new HttpError(400,'专用翻译服务无需读取聊天模型列表。');try{const response=await checked(await upstream(provider.baseUrl+'/models',{headers:key?{Authorization:`Bearer ${key}`}:{},redirect:'error',signal:AbortSignal.timeout(20000)}),key);const body=await response.json();if(!Array.isArray(body.data))throw new HttpError(502,'服务未提供标准模型列表，请手动添加模型 ID。',{error:'服务未提供标准模型列表，请手动添加模型 ID。'});return{models:body.data.slice(0,500).filter((m:any)=>typeof m.id==='string').map((m:any)=>({id:m.id,contextWindow:Number.isSafeInteger(m.context_length)?m.context_length:undefined}))};}catch(error){const message=String((error as Error).message).replaceAll(key||'\0','[REDACTED]').replace(/sk-[A-Za-z0-9_-]{15,}/g,'[REDACTED]');throw new HttpError(502,message.slice(0,400),{error:message.slice(0,400)});}});
  app.post<{Params:{id:string};Body:{modelId:string}}>('/api/ai/providers/:id/test',async request=>{const{data,provider,key}=await resolved(request.params.id);const model=data.models.find(m=>m.id===request.body?.modelId&&m.providerId===provider.id);if(!model)throw new HttpError(400,'请先保存一个可测试的模型。');const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),60000);try{if(isTranslationService(provider)){const text=await translateWithService(provider,model,key,{text:'Evidence supports this conclusion.',target:'zh-CN',source:'pdf',sourceLanguage:'en'},controller.signal,upstream);return{ok:true,model:model.model,message:'翻译接口连接正常',translation:text};}const response=await checked(await upstream(provider.baseUrl+'/chat/completions',{method:'POST',headers:{'Content-Type':'application/json',...(key?{Authorization:`Bearer ${key}`}:{})},redirect:'error',signal:controller.signal,body:JSON.stringify({model:model.model,messages:[{role:'user',content:'Connection test. Reply only: OK'}],stream:true,...(provider.kind==='minimax'?{reasoning_split:true}:{}),...(model.reasoning!=='none'?{reasoning_effort:'low'}:{})})}),key);const result=await readCompletion(response,model.model,()=>{});if(result.finishReason!=='stop')throw new HttpError(502,'服务没有完整结束测试回复。');return{ok:true,model:result.model,message:'连接与模型调用正常'};}catch(error){const message=String((error as Error).message).replaceAll(key||'\0','[REDACTED]').replace(/sk-[A-Za-z0-9_-]{15,}/g,'[REDACTED]');throw new HttpError(502,message.slice(0,400),{error:message.slice(0,400)});}finally{clearTimeout(timeout);controller.abort();}});
 }

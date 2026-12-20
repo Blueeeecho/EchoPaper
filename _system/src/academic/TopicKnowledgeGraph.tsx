@@ -1,3 +1,4 @@
+import {pluginMode} from '../workbenchMode';
 import {useCallback,useEffect,useMemo,useRef,useState} from 'react';
 import {ArrowUpRight,RefreshCw,Sparkles,X} from 'lucide-react';
 import {
@@ -86,7 +87,18 @@ export default function TopicKnowledgeGraph({topicId,revision}:{topicId:string;r
   evidenceTrigger.current?.focus();
  }
 
+ async function copyGraphTask(){
+  const task=[
+   '请为 EchoPaper 课题 '+topicId+' 整理可以回溯到原文的文献关系。',
+   ...papers.filter(paper=>paper.textSource).map(paper=>'- '+paper.title+'（资料 ID '+paper.resourceId+'）'),
+   '标注每条关系的论文和 PDF 页码，附上原文引句，保留需进一步核验的关系。'
+  ].join('\n');
+  try{await navigator.clipboard.writeText(task);setExtractError('');setExtractNotice('任务已复制，可粘贴到宿主会话。');}
+  catch{setExtractError('剪贴板不可用，请在宿主中指定课题和文献。');}
+ }
+
  async function runAiExtract(force=false){
+  if(pluginMode)return;
   setExtracting(true);
   setExtractError('');
   setExtractNotice('');
@@ -117,10 +129,10 @@ export default function TopicKnowledgeGraph({topicId,revision}:{topicId:string;r
   <header className="lit-heading">
    <div>
     <h3>知识关系图</h3>
-    <p>融合本地原文抽取、已核验文献分析与 AI 深度建图，每条方法/问题/模型/基准/指标关系均可溯源至 PDF 页码。</p>
+    <p>{pluginMode?'根据本地原文和已保存的分析构建关系图，可回到 PDF 页码核对证据。':'融合本地原文抽取、已核验文献分析与 AI 深度建图，每条方法/问题/模型/基准/指标关系均可溯源至 PDF 页码。'}</p>
    </div>
    <div className="lit-knowledge-actions">
-    <button
+    {pluginMode?<button type="button" className="academic-primary lit-kg-ai-btn" disabled={loading||stats.available===0} onClick={()=>void copyGraphTask()}>复制建图任务给宿主</button>:<button
      type="button"
      className="academic-primary lit-kg-ai-btn"
      disabled={loading||extracting||stats.available===0}
@@ -129,7 +141,7 @@ export default function TopicKnowledgeGraph({topicId,revision}:{topicId:string;r
     >
      <Sparkles size={14}/>
      {extracting?'正在 AI 深度建图…':stats.aiExtracted>0&&stats.aiExtracted>=stats.available?'重新 AI 深度建图':'AI 深度建图'}
-    </button>
+    </button>}
     <button
      type="button"
      className="academic-secondary"
@@ -214,7 +226,7 @@ export default function TopicKnowledgeGraph({topicId,revision}:{topicId:string;r
     {!papers.length
      ?'课题暂无关联 PDF。'
      :stats.available
-      ?'现有全文中暂未识别到显式关系，可点击右上角「AI 深度建图」从摘要、方法与实验章节深度构建。'
+      ?pluginMode?'现有全文中暂未识别到显式关系。可复制建图任务，请宿主从摘要、方法和实验章节提取关系。':'现有全文中暂未识别到显式关系，可点击右上角「AI 深度建图」从摘要、方法与实验章节深度构建。'
       :'请在文献阅读器中完成 OCR 或双语处理，再更新图谱。'}
    </div>}
 

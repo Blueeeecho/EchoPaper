@@ -15,7 +15,7 @@ export const sameWorkspacePath = (a, b) => {
 
 export async function probeWorkspacePort(port, workspaceRoot, { timeoutMs = 1000, request = fetch } = {}) {
   try {
-    const response = await request(`http://127.0.0.1:${port}/api/health`, { signal: AbortSignal.timeout(timeoutMs) });
+    const response = await request(`http://127.0.0.1:${port}/api/health`, { redirect: 'error', signal: AbortSignal.timeout(timeoutMs) });
     if (!response.ok) return null;
     const data = await response.json();
     return data?.ok && sameWorkspacePath(data.workspaceRoot, workspaceRoot) ? { port, health: data } : null;

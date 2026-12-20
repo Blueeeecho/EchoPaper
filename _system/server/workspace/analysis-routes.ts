@@ -13,10 +13,13 @@ import {createAnalysisStore,readAnalysisPdf,analysisPrompt,parseArticleAnalysis}
 import {questionEvidence} from './literature-question.ts';
 
 export function registerAnalysisRoutes(app:FastifyInstance,workspaceRoot:string,options:{workspace:WorkspaceService;registry:ProviderRegistry;ai?:AiOptions}){
- const store=createAnalysisStore(workspaceRoot),gateway=createAgentModelGateway(options.registry,options.ai),active=new Map<string,{controller:AbortController;resourceId:string;filename:string;startedAt:string;phase:'extracting'|'reading'|'saving'}>(),maintenance=workspaceMaintenance(workspaceRoot);
+ const store=createAnalysisStore(workspaceRoot),active=new Map<string,{controller:AbortController;resourceId:string;filename:string;startedAt:string;phase:'extracting'|'reading'|'saving'}>(),maintenance=workspaceMaintenance(workspaceRoot);
  async function topic(id:string){const overview=await options.workspace.overview(),result=overview.topics.find(t=>t.id===id);if(!result)throw new HttpError(404,'课题不存在。');return result;}
  app.get<{Params:{id:string}}>('/api/workspace/topics/:id/analysis',async request=>{await topic(request.params.id);return store.read(request.params.id);});
  app.get<{Params:{id:string}}>('/api/workspace/topics/:id/analysis/status',async request=>{await topic(request.params.id);const state=active.get(request.params.id);return state?{running:true,resourceId:state.resourceId,filename:state.filename,startedAt:state.startedAt,phase:state.phase}:{running:false};});
+ const lifecycle={busy:()=>active.size>0,close:()=>{for(const state of active.values())state.controller.abort();},checkpoint:async()=>{if(active.size)throw new HttpError(409,'文献阅读正在进行，请结束后备份。');}};
+ if(options.ai?.externalHarness)return lifecycle;
+ const gateway=createAgentModelGateway(options.registry,options.ai);
  app.post<{Params:{id:string};Body:{resourceId:string;sourceHash:string;expectedHash:string|null;focus?:string;model?:string;forceReanalyze?:boolean}}>('/api/workspace/topics/:id/analysis',async(request,reply)=>{
   maintenance.assertAvailable();const id=request.params.id,body=request.body;
   if(!body||typeof body.resourceId!=='string'||!body.resourceId||typeof body.sourceHash!=='string'||!/^[a-f0-9]{64}$/.test(body.sourceHash)||!(body.expectedHash===null||typeof body.expectedHash==='string'&&/^[a-f0-9]{64}$/.test(body.expectedHash)))throw new HttpError(400,'阅读需要文献及当前内容版本。');
@@ -78,5 +81,5 @@ export function registerAnalysisRoutes(app:FastifyInstance,workspaceRoot:string,
    return{...result,path:relative};
   }finally{active.delete(id);reply.raw.removeListener('close',disconnect);}
  });
- return{busy:()=>active.size>0,close:()=>{for(const state of active.values())state.controller.abort();},checkpoint:async()=>{if(active.size)throw new HttpError(409,'文献阅读正在进行，请结束后备份。');}};
+ return lifecycle;
 }
