@@ -23,7 +23,8 @@ The build outputs `_system/release-plugin/echopaper.zip`. Unpack it on the execu
 - **Read papers without losing context**: Connect your local paper folders to browse titles, translated Chinese titles, venues/years, and keywords at a glance, search across originals and translations, and read PDFs side-by-side with translations and Markdown notes.
 - **Keep each research topic straight**: Track milestones, daily todos, experiment notes, and explore an interactive map showing how the papers in a topic connect to one another.
 - **Write and revise LaTeX in one place**: Edit manuscripts with Tectonic PDF preview, jump back and forth between source lines and the PDF, leave highlights or sticky notes on pages, manage point-by-point reviewer responses, and bundle clean submission archives.
-- **Prepare a talk** with the slide editor and export an editable `.pptx`. You can copy an outline or slide revision task to your coding agent.
+- **Prepare a talk** with the slide editor and export an editable `.pptx`. Review an outline or slide revision request and send it directly to your host.
+- **Ask your host to review a manuscript** from 研究 → 交给宿主审阅. Choose an existing Codex session, start a task with T3 Code or Orca, or open an Antigravity draft on macOS. See the [supported actions and setup](_system/plugin/README.md#send-a-research-request-to-your-host).
 
 ## Quick start
 

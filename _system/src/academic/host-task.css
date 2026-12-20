@@ -1,0 +1,6 @@
+.academic-dialog .ep-host-task select { width:100%; min-width:0; text-overflow:ellipsis; }
+.ep-host-task p { color:var(--text-secondary); line-height:1.6; font-size:13px; margin:0 0 10px; }
+.ep-host-task p svg { vertical-align:middle; color:var(--accent); }
+.ep-host-task p.ep-host-task-label { color:var(--text-muted); font-size:12px; margin-bottom:7px; }
+.ep-host-task pre { white-space:pre-wrap; overflow-wrap:anywhere; max-height:33dvh; overflow:auto; margin:0 0 14px; padding:12px 14px; border-radius:var(--radius-sm); border:1px solid var(--border-subtle); background:var(--bg-canvas); color:var(--text-primary); font:13px/1.65 var(--font-sans); }
+.ep-host-task [role=alert] { color:var(--danger); }

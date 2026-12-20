@@ -20,7 +20,17 @@ Run `node dist/cli.mjs ui --section papers` to open the paper list on this machi
 - Add `--no-open` to print the verified URL. Use `--port 4173` to check only that port.
 - If the workbench is closed, launch EchoPaper or use `ui --start` only with a trusted source checkout. This runs its local startup script, which may install dependencies and build the web app. Choose either `--start` or `--port`. MCP tools cannot launch the workbench.
 
-The source launchers for macOS and Windows start in plugin mode. You can also use `node _system/scripts/control.mjs start --plugin` from the workspace root. The browser keeps the original research workbench, including editing, PDF, review, evidence, translation, OCR and presentation export. General chat, agent tasks and assistant model settings stay with the host. Selected research actions copy task instructions to the clipboard for you to paste in the host. They do not automatically send materials or import results.
+The source launchers for macOS and Windows start in plugin mode. You can also use `node _system/scripts/control.mjs start --plugin` from the workspace root. The browser keeps the original research workbench, including editing, PDF, review, evidence, translation, OCR and presentation export. General chat, agent tasks and assistant model settings stay with the host.
+
+### Send a research request to your host
+
+Use **研究 → 交给宿主审阅** on a saved manuscript, or choose a host action for search terms, paper analysis, questions, graph extraction, outlines or slide revisions. Review the text and destination, then confirm. A manuscript review references the saved path, version and optional line range. The workbench does not attach the manuscript. Your host handles execution, permissions, history and replies. EchoPaper does not automatically import the answer.
+
+- **Codex** lists recent interactive sessions for this workspace through the local [app-server](https://developers.openai.com/codex/app-server/). It rechecks the session before using [`codex queue`](https://github.com/openai/codex/blob/main/codex-rs/cli/src/main.rs) with `--resume`. A queue receipt confirms submission. Open the session if it does not resume.
+- **[T3 Code](https://github.com/pingdotgg/t3code/blob/main/docs/user/cli.md)** starts a new thread in the registered project. **[Orca](https://orca.dev/docs/cli/reference)** launches Codex for the workspace. Both require compatible local CLIs and host setup.
+- **[Antigravity](https://antigravity.google/press/)** on macOS opens a prefilled draft. Check the workspace and send it inside Antigravity.
+
+These controls require an updated plugin-mode workbench. They are available in the local UI only. The server validates a single-use confirmation for up to five minutes. The host's own file permissions can extend beyond the MCP binding. Some hosts receive text in local command arguments or a desktop link, so keep secrets out of requests.
 
 A new plugin-mode process reports `capabilities.externalHarness: true` at `/api/health`. Opening `?plugin=1` on an existing server selects the browser interface only. The launcher never replaces a running server. To switch modes, save your work, let active tasks finish and stop EchoPaper normally. Use `node _system/scripts/control.mjs start` without the flag to access the standalone assistant and previously saved conversations.
 

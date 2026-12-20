@@ -1,4 +1,5 @@
 import { claimWorkbench } from './plugin/coordination.ts';
+import { registerHostHandoff } from './plugin/host-handoff.ts';
 import { attachPluginWriter } from './plugin/workbench.ts';
 import {registerReadingRoutes} from './workspace/reading';
 import {registerReadingProcessingRoutes} from './workspace/reading-processing';
@@ -93,6 +94,7 @@ async function assembleApp(options:AppOptions, workspaceRoot:string, owner?:Awai
   app.get('/api/settings', async () => ({ compiler: tectonicExecutable(), workspaceRoot }));
   let readingResource:((id:string)=>Promise<unknown>)|undefined;
   const registry=await registerAiRoutes(app, workspaceRoot, {...ai,validateResource:async id=>{if(!readingResource)throw new Error('资料服务尚未就绪');return readingResource(id);},onChanged:(purpose)=>{options.ai?.onChanged?.(purpose);emit({type:'ai.config.changed',projectId:'',purpose});}});
+  if (externalHarness) registerHostHandoff(app,workspaceRoot);
   registerEditorSessionRoutes(app,workspaceRoot,emit);
   const agents=externalHarness ? undefined : await (await import('./agents/routes')).registerAgentRoutes(app,workspaceRoot,{registry,builds,emit,ai:options.ai});
   const workspace=await registerWorkspaceRoutes(app,workspaceRoot,{watch:options.watch,onEvent:emit} as {watch?:boolean;onEvent?:(event:WorkspaceEvent)=>void});

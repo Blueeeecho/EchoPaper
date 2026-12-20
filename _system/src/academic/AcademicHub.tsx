@@ -9,6 +9,7 @@ import {api,ApiError} from '../api';
 import {useToasts} from '../useToasts';
 import {academicPath,academicRoute,type AcademicRoute} from './navigation';
 import HubDialog from './HubDialog';
+import HostTaskDialog from './HostTaskDialog';
 import ResearchLaunch from './ResearchLaunch';
 import ViewBoundary from './ViewBoundary';
 import {readSession,writeSession} from '../workspaceSession';
@@ -193,6 +194,7 @@ export default function AcademicHub(){
  </Suspense>
  </ViewBoundary>
  </main>
+ {pluginMode&&<HostTaskDialog/>}
  {settings&&<ViewBoundary fallback={<HubDialog title={settingsLabel} onClose={()=>setSettings(false)}><p className="academic-form" role="alert">设置暂时无法打开，请刷新工作台后重试。</p></HubDialog>}>
   <Suspense fallback={<HubDialog title={settingsLabel} onClose={()=>setSettings(false)}><p className="academic-form" role="status">正在打开设置…</p></HubDialog>}>
    <ModelSettings initialTab={settingsTarget.tab} initialOcrEngine={settingsTarget.ocrEngine} onClose={()=>setSettings(false)}/>

@@ -1,3 +1,4 @@
+import { requestHostTask } from '../hostHandoff';
 import {pluginMode} from '../workbenchMode';
 import {useEffect,useId,useState} from 'react';
 import {Download,Search,Files,WandSparkles} from 'lucide-react';
@@ -24,15 +25,17 @@ export default function TopicLiterature({topic,overview,onRefresh,onError,starre
   return()=>controller.abort();
  },[topic.id,topic.revision,topic.resourceIds.join(','),retry]);
  useEffect(()=>{if(importer.busy)setWorkspaceView('collect');},[importer.busy]);
-  async function copySearchTask() {
+  function handOffSearch() {
     const question=query.trim();
     if(!question)return;
-    try{
-      await navigator.clipboard.writeText('请为以下研究问题整理贴近领域术语的英文文献检索词。返回可以直接粘贴到 EchoPaper 的查询词，并避免把尚待验证的假设当作事实。\n研究问题：'+question);
-      setMessage('检索任务已复制，可粘贴到宿主会话。');
-    }catch{
-      onError('剪贴板不可用，请在宿主中粘贴研究问题。');
-    }
+    const task=[
+      '请为以下问题整理可在 EchoPaper 中使用的英文文献检索词。',
+      '课题：'+topic.title+'（'+topic.id+'）',
+      '检索来源：arXiv',
+      '研究问题：'+question,
+      '按概念整理关键词和可用同义词。区分检索建议与已有证据。如果列举论文，仅引用可核验的来源。将建议回复到本会话。'
+    ].join('\n');
+    requestHostTask({kind:'search',text:task});
   }
 
  async function search(model:boolean){if(!query.trim())return;setBusy(true);setMessage('');setResults([]);setSearched(false);try{let keywords=query.trim();if(model&&!pluginMode){setMessage('模型正在整理检索词…');const result=await api<{query:string}>('/api/workspace/literature/query',json('POST',{question:query}));keywords=result.query;}setMessage(`检索词：${keywords}`);const result=await api<{papers:Paper[]}>(`/api/workspace/literature?q=${encodeURIComponent(keywords)}`);setResults(result.papers);setSearched(true);}catch(e:any){onError(e.message);}finally{setBusy(false);}}
@@ -84,7 +87,7 @@ export default function TopicLiterature({topic,overview,onRefresh,onError,starre
   {notes.length>0?<ReferenceList topicId={topic.id} files={notes} onOpen={openNote} variant="notes"/>:<div className="topic-literature-empty"><Files size={26}/><strong>还没有笔记或整理文档</strong><p>阅读时写的笔记保存在每篇文献的阅读器中；Markdown 笔记、AI 分析报告和 .bib 等关联到本课题后会出现在这里。</p></div>}
  </div>
  <div hidden={workspaceView!=='search'} className="topic-literature-search-pane">
-  <form className="topic-literature-search" onSubmit={e=>{e.preventDefault();void search(false);}}><textarea id="literature-query" aria-label="检索问题或关键词" rows={2} maxLength={3000} value={query} onChange={e=>setQuery(e.target.value)} placeholder="输入研究问题，或英文关键词"/><div><button className="academic-secondary" disabled={busy||importer.busy||!query.trim()}><Search size={14}/>关键词检索</button>{pluginMode?<button type="button" className="academic-primary" disabled={busy||importer.busy||!query.trim()} onClick={()=>void copySearchTask()}>复制检索任务给宿主</button>:<button type="button" className="academic-primary" disabled={busy||importer.busy||!query.trim()} onClick={()=>void search(true)}>模型辅助检索</button>}<small>来源 arXiv{!pluginMode&&' · 模型只整理检索词，文献信息来自实际检索'}</small></div></form>
+  <form className="topic-literature-search" onSubmit={e=>{e.preventDefault();void search(false);}}><textarea id="literature-query" aria-label="检索问题或关键词" rows={2} maxLength={3000} value={query} onChange={e=>setQuery(e.target.value)} placeholder="输入研究问题，或英文关键词"/><div><button className="academic-secondary" disabled={busy||importer.busy||!query.trim()}><Search size={14}/>关键词检索</button>{pluginMode?<button type="button" className="academic-primary" disabled={busy||importer.busy||!query.trim()} onClick={handOffSearch}>交给宿主整理检索词</button>:<button type="button" className="academic-primary" disabled={busy||importer.busy||!query.trim()} onClick={()=>void search(true)}>模型辅助检索</button>}<small>来源 arXiv{!pluginMode&&' · 模型只整理检索词，文献信息来自实际检索'}</small></div></form>
   {searched&&!results.length&&<p className="topic-rail-empty">没有找到匹配文章，请换一组关键词。</p>}
   <div className="topic-literature-results">{results.map(p=><article key={p.id}><a href={p.url} target="_blank" rel="noreferrer"><strong>{p.title}</strong></a><small>{p.authors.slice(0,6).join(', ')}{p.authors.length>6?' 等':''} · {p.published.slice(0,10)} · arXiv:{p.id}</small><p>{p.summary}</p><button className="academic-secondary" disabled={busy||importer.busy} onClick={()=>void download(p)}><Download size={14}/>存入参考文献</button></article>)}</div>
  </div>

@@ -25,11 +25,24 @@ node dist/cli.mjs ui --section library --no-open
 
 ### 插件模式与独立模式
 
-源码目录的 macOS 和 Windows 双击脚本默认用插件模式打开原工作台。终端可运行 `node _system/scripts/control.mjs start --plugin`。工作台保留原导航、论文编辑、编译与 PDF、审稿、版本、资料库、研究记录、备份和演示导出。设置中单独保留翻译与 OCR。已有文献分析和知识图谱仍可读取。需要宿主协助时，点击复制检索词、分析、问答、建图、大纲或单页改写任务，再选择要粘贴的会话。复制只生成任务文本，宿主需要有权访问相关材料，结果不会自动写回。
+源码目录的 macOS 和 Windows 双击脚本默认用插件模式打开原工作台。终端可运行 `node _system/scripts/control.mjs start --plugin`。工作台保留原导航、论文编辑、编译与 PDF、审稿、版本、资料库、研究记录、备份和演示导出。设置中单独保留翻译与 OCR。已有文献分析和知识图谱仍可读取。
 
 从关闭状态以插件模式启动时，后端不加载内置 Agent 运行时，不注册通用聊天、角色与模型管理、上下文压缩和依赖助手的生成接口。旧对话和配置保留在原处。需要独立模式时，先保存编辑、等待任务完成，用停止脚本退出，再运行 `node _system/scripts/control.mjs start`。
 
 两种入口都复用当前工作区已有进程。`?plugin=1` 控制新版网页显示，不能改变一个已运行服务的能力。要核实后台是否处于插件模式，查看 `/api/health` 中的 `capabilities.externalHarness` 是否为 `true`。旧工作台需要更新到支持此模式的版本。切换模式时，保存工作并正常停止旧服务后再启动。
+
+### 把科研任务交给宿主
+
+在写作页保存稿件，选择「研究 → 交给宿主审阅」。如有选区，审阅请求会标明行号。任务引用已保存的文件路径和版本，不附稿件正文。整理检索词、文献分析、文献问答、建图、拟定汇报大纲和单页改写也可从原位置发起。查看任务内容，选择会话或宿主，确认后再发送。
+
+| 宿主 | 确认后的操作 |
+|---|---|
+| [Codex](https://developers.openai.com/codex/app-server/) | 列出本工作区最近的交互会话，发送前复核工作区和会话，通过 [`codex queue`](https://github.com/openai/codex/blob/main/codex-rs/cli/src/main.rs) 入队并尝试恢复会话。入队后若未开始执行，请打开对应会话。 |
+| [T3 Code](https://github.com/pingdotgg/t3code/blob/main/docs/user/cli.md) | 在已关联的项目中新建会话。 |
+| [Orca](https://orca.dev/docs/cli/reference) | 在当前工作区启动 Codex。 |
+| [Antigravity](https://antigravity.google/press/) | 在 macOS 打开预填草稿，需在宿主内核对工作区并发送。 |
+
+请先安装并配置相应的应用或兼容的命令行工具。此功能需要新版插件模式工作台，仅从本机网页发起，不向 MCP 暴露发送工具。确认凭据五分钟内有效，仅可使用一次。部分宿主通过本机进程参数或应用链接接收文字，请勿放入密钥。执行、审批、历史和回复都由宿主处理。宿主自己的文件访问权限可能超出 MCP 绑定范围。工作台只显示投递结果，不自动写回。
 
 ## 在宿主上运行
 
