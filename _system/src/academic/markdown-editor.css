@@ -22,6 +22,19 @@
 .markdown-editor .markdown-live-quote{border-left:3px solid var(--ep-border-strong,#c4d2e1);margin-left:18px;padding-left:12px;color:var(--ep-text-2,#576270)}
 .markdown-live-bullet{color:var(--ep-text-2,#576270)}
 .markdown-live-widget.block{padding:8px 18px;overflow-x:auto;cursor:text}
+/* Paragraph controls stay outside the horizontally scrollable table. */
+.note-table-paragraphs { display:flex; align-items:center; flex-wrap:wrap; gap:3px; }
+.note-grid-tools .note-table-paragraphs { margin-inline-start:auto; }
+.markdown-live-widget > .note-table-paragraphs { margin-bottom:6px; }
+#root .academic-app .note-table-paragraphs button {
+ appearance:none; min-height:25px; padding:3px 6px; border:0; border-radius:4px;
+ font:500 12px/1.45 var(--ep-font); background:transparent; color:var(--ep-text-2,#4b5563);
+ box-shadow:none; white-space:nowrap; cursor:pointer;
+}
+#root .academic-app .note-table-paragraphs button:is(:hover,:focus-visible) {
+ background:var(--ep-accent-soft,#edf3f9); color:var(--ep-accent-text,#214d78);
+}
+.markdown-editor .cm-content[contenteditable=false] .note-table-paragraphs { display:none; }
 .markdown-live-widget.inline,.markdown-live-widget.inline p{display:inline;margin:0;padding:0}
 .markdown-live-widget :is(h1,h2,h3,h4){line-height:1.5;margin:10px 0;font-weight:650}
 .markdown-live-widget h1{font-size:22px}.markdown-live-widget h2{font-size:19px}

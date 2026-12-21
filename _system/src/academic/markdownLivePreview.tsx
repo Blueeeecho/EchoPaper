@@ -1,3 +1,4 @@
+import {addParagraphButtons,tableGapClicks} from './tableParagraph';
 import {useLayoutEffect} from 'react';
 import {createRoot,type Root} from 'react-dom/client';
 import {EditorSelection,StateEffect,StateField,type EditorState,type Range} from '@codemirror/state';
@@ -37,21 +38,26 @@ function renderFastDom(dom:HTMLElement,text:string,block:boolean):boolean{
 }
 
 class MarkdownWidget extends WidgetType{
- constructor(readonly text:string,readonly from:number,readonly block:boolean){super();}
+ constructor(readonly text:string,readonly from:number,readonly block:boolean,readonly table=false){super();}
  // Ignore `from` so typing above a widget reuses its DOM node instead of remounting React/KaTeX on every keystroke.
- eq(other:MarkdownWidget){return this.text===other.text&&this.block===other.block;}
+ eq(other:MarkdownWidget){return this.text===other.text&&this.block===other.block&&this.table===other.table;}
  toDOM(view:EditorView){
   const dom=document.createElement(this.block?'div':'span');
   dom.className=`markdown-live-widget research-note-markdown ${this.block?'block':'inline'}`;
   dom.addEventListener('mousedown',event=>{
-   if((event.target as Element).closest('a'))return;
+   if((event.target as Element).closest('a,button'))return;
    event.preventDefault();
    const pos=view.posAtDOM(dom);
    view.dispatch({selection:EditorSelection.cursor(pos),scrollIntoView:true});
    view.focus();
   });
-  if(!renderFastDom(dom,this.text,this.block)){
-   const root=createRoot(dom);roots.set(dom,root);
+  let host=dom;
+  if(this.table){
+   addParagraphButtons(view,dom,dom,()=>this.text);
+   host=document.createElement('div');dom.append(host);
+  }
+  if(!renderFastDom(host,this.text,this.block)){
+   const root=createRoot(host);roots.set(dom,root);
    root.render(<RenderedBlock text={this.text} view={view}/>);
   }
   return dom;
@@ -104,7 +110,7 @@ function markdownPlan(state:EditorState):MarkdownPlan{
   }
   if(['Table','HorizontalRule','SetextHeading1','SetextHeading2'].includes(name)){
    protectedRanges.push({from:node.from,to:node.to});
-   change(node.from,node.to,[replace(node.from,node.to,new MarkdownWidget(state.sliceDoc(node.from,node.to),node.from,true),true)]);
+   change(node.from,node.to,[replace(node.from,node.to,new MarkdownWidget(state.sliceDoc(node.from,node.to),node.from,true,name==='Table'&&node.node.parent?.name==='Document'),true)]);
    return false;
   }
   if(name==='Link'){
@@ -213,7 +219,7 @@ export const liveMarkdown=StateField.define<DecorationSet>({
  update:(_value,transaction)=>transaction.state.field(liveMarkdownState).decorations,
  provide:field=>EditorView.decorations.from(field),
 });
-export const liveMarkdownExtensions=[focusState,liveMarkdownState,liveMarkdown,EditorView.domEventHandlers({
+export const liveMarkdownExtensions=[tableGapClicks,focusState,liveMarkdownState,liveMarkdown,EditorView.domEventHandlers({
  focus:(_event,view)=>{view.dispatch({effects:markdownFocus.of(true)});return false;},
  blur:(_event,view)=>{view.dispatch({effects:markdownFocus.of(false)});return false;},
 })];
