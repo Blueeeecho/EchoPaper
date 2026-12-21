@@ -25,7 +25,7 @@ export default function ResearchNotes({topicId,section,onGuardChange,onRefresh,o
  const [pendingDelete,setPendingDelete]=useState<PendingDelete|undefined>(()=>{try{return readPendingDelete();}catch{return undefined;}}),[lastDeleted,setLastDeleted]=useState<ResearchNoteTrashEntry>(),[comparison,setComparison]=useState<ResearchNoteDocument>();
  const pendingDeleteRef=useRef<PendingDelete|undefined>(pendingDelete);
  const isTopicNote=section==='ideation';
- const [listCollapsed,setListCollapsed]=useState(()=>!isTopicNote||globalThis.matchMedia?.('(max-width:650px)').matches===true);
+ const [listCollapsed,setListCollapsed]=useState(()=>isTopicNote&&globalThis.matchMedia?.('(max-width:650px)').matches===true);
  const label=isTopicNote?'笔记':'记录';
  const listId=useId(),trashId=useId();
  const openList=useRef<HTMLButtonElement>(null),closeList=useRef<HTMLButtonElement>(null);
@@ -90,12 +90,9 @@ export default function ResearchNotes({topicId,section,onGuardChange,onRefresh,o
  useEffect(()=>{void loadList();},[endpoint]);
  useEffect(()=>{if(openRequest)void select(openRequest.noteId);},[openRequest]);
  async function select(noteId:string){
-  if(actionInFlight.current||pendingDeleteRef.current)return;
-  if(noteId!==document?.id){
-   if(editorGuard.current&&!await editorGuard.current())return;
-   await loadNote(noteId);
-  }
-  if(!isTopicNote)setListCollapsed(true);
+  if(actionInFlight.current||pendingDeleteRef.current||noteId===document?.id)return;
+  if(editorGuard.current&&!await editorGuard.current())return;
+  await loadNote(noteId);
  }
  async function create(){
   if(loading||actionInFlight.current||pendingDeleteRef.current)return;
@@ -110,7 +107,6 @@ export default function ResearchNotes({topicId,section,onGuardChange,onRefresh,o
    const value=await api<ResearchNoteDocument>(endpoint,{...json('POST',{...input,expectedHash:null}),timeoutMs:30000});
    pendingCreate.current=undefined;try{sessionStorage.removeItem(pendingKey);}catch{/* The confirmed document is available in the list. */}if(!alive.current)return;
    request.current++;listRequest.current++;remember(value.id);setNotes(previous=>[value,...previous.filter(note=>note.id!==value.id)]);showDocument(value);setLoading(false);
-   if(!isTopicNote)setListCollapsed(true);
    void onRefresh().catch(()=>{if(alive.current)setError('记录已创建，工作台索引暂未刷新。');});
   }catch(e:any){if(alive.current)setError(`${e.message} 再次点击新建会核对同一次请求。`);}
   finally{actionInFlight.current=false;if(alive.current)setCreating(false);}
@@ -171,7 +167,6 @@ export default function ResearchNotes({topicId,section,onGuardChange,onRefresh,o
    catch(error){const entries=await refreshTrash();if(entries.find(item=>item.id===entry.id)?.status!=='undone')throw error;value=await api<ResearchNoteDocument>(`${endpoint}/${encodeURIComponent(entry.noteId)}`,{timeoutMs:30000});}
    if(!alive.current)return;
    request.current++;listRequest.current++;remember(value.id);setNotes(previous=>[value,...previous.filter(item=>item.id!==value.id)]);showDocument(value);setLoading(false);
-   if(!isTopicNote)setListCollapsed(true);
    setTrash(previous=>previous.map(item=>item.id===entry.id?{...item,status:'undone',undoable:false}:item));setLastDeleted(previous=>previous?.id===entry.id?undefined:previous);setNotice('笔记已恢复。');
    void onRefresh().catch(()=>{if(alive.current)setError('笔记已恢复，工作台索引暂未刷新。');});
   }catch(error:any){if(alive.current)setError(`恢复结果需要核对。${error.message}`);}
