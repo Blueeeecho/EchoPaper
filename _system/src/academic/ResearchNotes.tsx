@@ -471,7 +471,7 @@ function NoteEditor({initial,onEvidence,endpoint,draftKey,onSaved,onGuardChange,
   </header>}
   {error&&<div className="research-notes-error" role="alert"><p>{error}</p><button type="button" className="academic-secondary" onClick={download}>下载草稿</button>{conflict?<><button type="button" className="academic-secondary" onClick={useDisk}>使用磁盘版本</button><button type="button" className="academic-primary" onClick={merge}>保存合并内容</button></>:<button type="button" className="academic-primary" disabled={saving} onClick={()=>void flush()}>重试保存</button>}</div>}
   {draftWarning&&<div className="research-notes-warning" role="status">{draftWarning}{damagedDraft!==undefined&&<button type="button" className="academic-secondary" onClick={()=>downloadText('window-draft-recovery.json',damagedDraft)}>下载原始窗口草稿</button>}</div>}
-  <div className="research-notes-editor" onKeyDown={handleEditorKeyDown}>
+  <div className="research-notes-editor" data-note-layout={draftKey} onKeyDown={handleEditorKeyDown}>
    {content&&!content.trim()&&<p className="research-notes-blank-hint" aria-hidden="true">直接开始记录…</p>}
    <ResearchTextEditor textSelectionRef={selection} assistantToolbar={assistantToolbar} autoFocus={!initial.legacy&&!initial.content} aria-label={editorLabel} readOnly={readOnly} spellCheck={false} maxLength={100000} value={content} onChange={edit} placeholder="直接开始记录…"/>
   </div>

@@ -1,0 +1,42 @@
+/* Keep wide tables scrollable inside the note. Leave a hit area at the last two edges. */
+.markdown-editor .note-size-scroll {
+  position: relative; min-width: 0; width: 100%; max-width: 100%; contain: inline-size;
+  overflow: auto; padding: 1px 6px 6px 1px;
+}
+#root .academic-app .note-size-scroll table.note-sized-columns {
+  table-layout: fixed; min-width: 0; max-width: none;
+}
+#root .academic-app .note-size-scroll .note-sized-columns :is(th, td) {
+  min-width: 0; max-width: none; overflow-wrap: anywhere;
+}
+#root .academic-app .note-size-scroll .note-grid-field { overflow-wrap: anywhere; }
+#root .academic-app .note-size-scroll .note-sized-columns :is(.note-grid-field, .note-grid-preview) {
+  padding-inline: clamp(4px, 22% - 11px, 12px);
+}
+#root .academic-app .note-size-scroll .note-sized-row :is(.note-grid-field, .note-grid-preview) {
+  min-height: 0; padding-block: 2px;
+}
+#root .academic-app .research-note-markdown .note-size-scroll .note-sized-row :is(th, td) {
+  padding-block: 2px; vertical-align: middle;
+}
+@supports not (field-sizing: content) {
+  #root .academic-app .note-size-scroll textarea.note-grid-field { overflow: auto; }
+}
+.note-size-layer { position: absolute; pointer-events: none; z-index: 2; }
+.note-size-edge {
+  position: absolute; touch-action: none; pointer-events: auto;
+  user-select: none; -webkit-user-select: none;
+}
+.note-size-layer .note-size-edge:focus-visible { outline-color: transparent; outline-offset: -2px; }
+.note-size-edge[aria-orientation=vertical] {
+  inset-block: 0; width: 10px; margin-left: -5px; cursor: col-resize;
+}
+.note-size-edge[aria-orientation=horizontal] {
+  inset-inline: 0; height: 10px; margin-top: -5px; cursor: row-resize;
+}
+.note-size-edge.at-corner { cursor: nwse-resize; }
+.note-size-edge:is(:hover, :focus-visible, .dragging)::after {
+  content: ""; position: absolute; inset: 0 4px; background: var(--ep-accent, #245587);
+}
+.note-size-edge[aria-orientation=horizontal]::after { inset: 4px 0; }
+#root .academic-app .note-table-paragraphs button:disabled { color: var(--ep-text-3); opacity: .55; cursor: default; }

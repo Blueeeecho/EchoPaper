@@ -1,3 +1,4 @@
+@import './table-sizing.css';
 .markdown-editor{min-width:0;flex:1;cursor:text}
 .markdown-editor .cm-editor{background:transparent;color:var(--ep-text,#27313a);font-size:14px}
 .markdown-editor .cm-editor.cm-focused{outline:none}

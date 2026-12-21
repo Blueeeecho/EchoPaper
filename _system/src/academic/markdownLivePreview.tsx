@@ -1,3 +1,4 @@
+import {attachTableSizing} from './tableSizing';
 import {addParagraphButtons,tableGapClicks} from './tableParagraph';
 import {useLayoutEffect} from 'react';
 import {createRoot,type Root} from 'react-dom/client';
@@ -11,8 +12,13 @@ export const markdownFocus=StateEffect.define<boolean>();
 const roots=new WeakMap<HTMLElement,Root>();
 const inlineStyles:Record<string,string>={StrongEmphasis:'markdown-live-strong',Emphasis:'markdown-live-em',Strikethrough:'markdown-live-strike',InlineCode:'markdown-live-code'};
 
-function RenderedBlock({text,view}:{text:string;view:EditorView}){
- useLayoutEffect(()=>{view.requestMeasure();},[text,view]);
+function RenderedBlock({text,view,host,slot}:{text:string;view:EditorView;host:HTMLElement;slot:number}){
+ useLayoutEffect(()=>{
+  const table=slot>=0?host.querySelector('table'):null;
+  const sizing=table?attachTableSizing(view,table,slot):undefined;
+  view.requestMeasure();
+  return ()=>sizing?.destroy();
+ },[text,view,host,slot]);
  return <AiMarkdown text={text}/>;
 }
 
@@ -38,27 +44,27 @@ function renderFastDom(dom:HTMLElement,text:string,block:boolean):boolean{
 }
 
 class MarkdownWidget extends WidgetType{
- constructor(readonly text:string,readonly from:number,readonly block:boolean,readonly table=false){super();}
+ constructor(readonly text:string,readonly from:number,readonly block:boolean,readonly slot=-1){super();}
  // Ignore `from` so typing above a widget reuses its DOM node instead of remounting React/KaTeX on every keystroke.
- eq(other:MarkdownWidget){return this.text===other.text&&this.block===other.block&&this.table===other.table;}
+ eq(other:MarkdownWidget){return this.text===other.text&&this.block===other.block&&this.slot===other.slot;}
  toDOM(view:EditorView){
   const dom=document.createElement(this.block?'div':'span');
   dom.className=`markdown-live-widget research-note-markdown ${this.block?'block':'inline'}`;
   dom.addEventListener('mousedown',event=>{
-   if((event.target as Element).closest('a,button'))return;
+   if((event.target as Element).closest('a,button,.note-size-edge'))return;
    event.preventDefault();
    const pos=view.posAtDOM(dom);
    view.dispatch({selection:EditorSelection.cursor(pos),scrollIntoView:true});
    view.focus();
   });
   let host=dom;
-  if(this.table){
+  if(this.slot>=0){
    addParagraphButtons(view,dom,dom,()=>this.text);
    host=document.createElement('div');dom.append(host);
   }
   if(!renderFastDom(host,this.text,this.block)){
    const root=createRoot(host);roots.set(dom,root);
-   root.render(<RenderedBlock text={this.text} view={view}/>);
+   root.render(<RenderedBlock text={this.text} view={view} host={host} slot={this.slot}/>);
   }
   return dom;
  }
@@ -75,6 +81,7 @@ class BulletWidget extends WidgetType{
 type SwitchingRange={from:number;to:number;inactive:Range<Decoration>[];active:Range<Decoration>[]};
 type MarkdownPlan={baseline:DecorationSet;switches:SwitchingRange[];maxEnd:number[]};
 function markdownPlan(state:EditorState):MarkdownPlan{
+ let tableSlot=0;
  const ranges:Range<Decoration>[]=[];
  const switches:SwitchingRange[]=[];
  function change(from:number,to:number,inactive:Range<Decoration>[],active:Range<Decoration>[]=[]){
@@ -110,7 +117,7 @@ function markdownPlan(state:EditorState):MarkdownPlan{
   }
   if(['Table','HorizontalRule','SetextHeading1','SetextHeading2'].includes(name)){
    protectedRanges.push({from:node.from,to:node.to});
-   change(node.from,node.to,[replace(node.from,node.to,new MarkdownWidget(state.sliceDoc(node.from,node.to),node.from,true,name==='Table'&&node.node.parent?.name==='Document'),true)]);
+   change(node.from,node.to,[replace(node.from,node.to,new MarkdownWidget(state.sliceDoc(node.from,node.to),node.from,true,name==='Table'&&node.node.parent?.name==='Document'?tableSlot++:-1),true)]);
    return false;
   }
   if(name==='Link'){
