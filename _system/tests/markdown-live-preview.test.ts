@@ -70,11 +70,41 @@ test('code and images stay safe and are never treated as formula input',()=>{
  const content='```txt\n$x$\n```\n\n![原图](https://example.test/tracker.png)\n\n真正的公式 $x^2$';
  const state=stateFor(content);
  const widgets=decorations(state).filter(item=>item.spec.widget).map(item=>item.spec.widget.text);
- assert.ok(widgets.includes('```txt\n$x$\n```'));
+ assert.ok(!widgets.includes('```txt\n$x$\n```'));
+ assert.ok(decorations(state).some(item=>item.spec.class==='markdown-live-code-line'));
  assert.ok(widgets.includes('![原图](https://example.test/tracker.png)'));
  assert.ok(widgets.includes('$x^2$'));
  assert.ok(!widgets.includes('$x$'));
  assert.equal(state.doc.toString(),content);
+});
+
+test('code stays selectable before focus and during forward and backward drags',()=>{
+ for(const code of ['```text\nFirst word.\n下一句。\n```','    First word.\n    下一句。','~~~\nFirst word.\n下一句。']){
+  const doc='Heading\n\n'+code,from=doc.indexOf('word'),to=doc.indexOf('句')+1;
+  let state=stateFor(doc);
+  for(const focused of [false,true,false]){
+   state=state.update({effects:markdownFocus.of(focused),selection:focused?{anchor:from,head:to}:{anchor:to,head:from}}).state;
+   state.field(liveMarkdown).between(from,to,(a,b,d)=>{
+    assert.ok(!d.spec.widget && (a===b||d.spec.class),'code content must not be replaced');
+   });
+   assert.equal(state.sliceDoc(state.selection.main.from,state.selection.main.to),doc.slice(from,to));
+   assert.equal(state.doc.toString(),doc);
+  }
+ }
+});
+
+test('double-click and drag keep inline markers fixed until keyboard navigation',()=>{
+ const doc='Intro\n\n**`First`** and `second` in the same paragraph.',from=doc.indexOf('second');
+ let state=stateFor(doc).update({effects:markdownFocus.of(true)}).state;
+ const before=state.field(liveMarkdown);
+ for(const head of [from,from+6]){
+  state=state.update({selection:{anchor:from,head},userEvent:'select.pointer'}).state;
+  assert.equal(state.field(liveMarkdown),before);
+ }
+ assert.equal(state.sliceDoc(state.selection.main.from,state.selection.main.to),'second');
+ state=state.update({selection:{anchor:from+2},userEvent:'select'}).state;
+ assert.notEqual(state.field(liveMarkdown),before);
+ assert.equal(state.doc.toString(),doc);
 });
 
 test('focus, selection and content changes update decoration state without changing stored Markdown',()=>{

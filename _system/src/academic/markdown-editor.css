@@ -17,6 +17,8 @@
 .markdown-editor .markdown-live-widget a,.markdown-live-link{color:var(--ep-accent,#2b5a8c);text-decoration:underline;text-underline-offset:3px}
 .markdown-live-code{font-family:var(--ep-mono,monospace);font-size:.92em;background:var(--ep-surface-2,#f3f4f6);border-radius:3px}
 .markdown-editor .markdown-live-code-line{font-family:var(--ep-mono,monospace);font-size:13px;background:var(--ep-surface-2,#f3f4f6);text-align:start;text-align-last:auto}
+.markdown-editor .markdown-live-code-line.code-first{border-start-start-radius:6px;border-start-end-radius:6px}
+.markdown-editor .markdown-live-code-line.code-last{border-end-start-radius:6px;border-end-end-radius:6px}
 .markdown-editor .markdown-live-quote{border-left:3px solid var(--ep-border-strong,#c4d2e1);margin-left:18px;padding-left:12px;color:var(--ep-text-2,#576270)}
 .markdown-live-bullet{color:var(--ep-text-2,#576270)}
 .markdown-live-widget.block{padding:8px 18px;overflow-x:auto;cursor:text}
@@ -29,7 +31,15 @@
 .markdown-live-widget :is(th,td){border:1px solid var(--ep-border,#dce1e7);padding:7px 10px;text-align:left;overflow-wrap:anywhere}
 .markdown-live-widget th{font-weight:600;background:var(--ep-surface-2,#f3f4f6)}
 .markdown-live-widget .katex-display{margin:8px 0;overflow-x:auto;overflow-y:hidden}
+/* CodeMirror normally paints selection behind the text. Code and highlight
+   backgrounds are opaque, so blend the selection above them, below the caret. */
+.markdown-editor .cm-selectionLayer {
+ z-index:1!important;
+ pointer-events:none;
+ mix-blend-mode:multiply;
+}
 .markdown-editor .cm-selectionBackground{background:#d8e6f7!important}
+.markdown-editor .cm-focused .cm-selectionBackground{background:#bfdaff!important}
 .markdown-editor .cm-cursor{border-left-color:var(--ep-accent,#2b5a8c)}
 .research-text-editor:has(>.markdown-editor){border:1px solid var(--ep-border,#dce1e7);border-radius:6px;background:var(--ep-surface,#fff);overflow:hidden}
 .research-text-editor>.note-assistant{flex:none}

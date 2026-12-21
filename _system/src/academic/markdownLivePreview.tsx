@@ -85,16 +85,26 @@ function markdownPlan(state:EditorState):MarkdownPlan{
  const protectedAt=(from:number,to:number)=>protectedRanges.some(range=>from<range.to&&to>range.from);
  syntaxTree(state).iterate({enter(node){
   const name=node.name;
-  if(['Table','FencedCode','CodeBlock','HorizontalRule','SetextHeading1','SetextHeading2'].includes(name)){
+  if(name==='FencedCode'||name==='CodeBlock'){
    protectedRanges.push({from:node.from,to:node.to});
-   const active:Range<Decoration>[]=[];
-   if(name==='FencedCode'||name==='CodeBlock'){
-    for(let line=state.doc.lineAt(node.from);line.from<=node.to;){
-     active.push(Decoration.line({class:'markdown-live-code-line'}).range(line.from));
-     if(line.number===state.doc.lines)break;line=state.doc.line(line.number+1);
-    }
+   // Keep the body in the editor on the first pointer down. A block widget
+   // would consume that event and move the text as the drag starts.
+   const first=state.doc.lineAt(node.from),last=state.doc.lineAt(node.to);
+   for(let i=first.number;i<=last.number;i++){
+    const edge=(i===first.number?' code-first':'')+(i===last.number?' code-last':'');
+    ranges.push(Decoration.line({class:'markdown-live-code-line'+edge}).range(state.doc.line(i).from));
    }
-   change(node.from,node.to,[replace(node.from,node.to,new MarkdownWidget(state.sliceDoc(node.from,node.to),node.from,true),true)],active);
+   if(name==='FencedCode'&&node.node.parent?.name==='Document'){
+    // Reserve the same rows for the delimiters when showing their source.
+    const fences=[replace(node.from,first.to)];
+    if(last.number>first.number&&node.node.lastChild?.name==='CodeMark')fences.push(replace(last.from,node.to));
+    change(node.from,node.to,fences);
+   }
+   return false;
+  }
+  if(['Table','HorizontalRule','SetextHeading1','SetextHeading2'].includes(name)){
+   protectedRanges.push({from:node.from,to:node.to});
+   change(node.from,node.to,[replace(node.from,node.to,new MarkdownWidget(state.sliceDoc(node.from,node.to),node.from,true),true)]);
    return false;
   }
   if(name==='Link'){
@@ -191,6 +201,9 @@ const liveMarkdownState=StateField.define<MarkdownRender>({
  update:(value,transaction)=>{
   const focused=transaction.state.field(focusState);
   if(transaction.docChanged||syntaxTree(transaction.startState)!==syntaxTree(transaction.state))return markdownRender(transaction.state,focused);
+  // Revealing inline markers on the first click can move the next word
+  // under the mouse. Let keyboard navigation and edits expose source.
+  if(transaction.isUserEvent('select.pointer'))return value;
   if(transaction.selection||transaction.effects.some(effect=>effect.is(markdownFocus)))return withSelection(value,transaction.state,focused);
   return value;
  },
