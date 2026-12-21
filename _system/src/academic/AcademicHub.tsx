@@ -1,6 +1,6 @@
 import {pluginMode} from '../workbenchMode';
 import {lazy,Suspense,useCallback,useEffect,useRef,useState,type MouseEvent} from 'react';
-import {ArrowUpRight,BookOpen,ChevronRight,Files,FolderKanban,Home,LoaderCircle,Presentation,Search,Settings2,ShieldCheck,X,Archive,RefreshCw,FlaskConical,ChartNoAxesCombined,NotebookPen,PanelLeftClose,PanelLeftOpen} from 'lucide-react';
+import {ArrowUpRight,BookOpen,ChevronRight,Files,FolderKanban,Home,LoaderCircle,Presentation,Search,Settings2,ShieldCheck,X,Archive,RefreshCw,FlaskConical,NotebookPen,PanelLeftClose,PanelLeftOpen} from 'lucide-react';
 import {modelSettingsTarget,type ModelSettingsTarget} from '../modelSettings';
 import type {Project} from '../../shared/types';
 import type {WorkspaceOverview} from '../../shared/workspace-types';
@@ -28,7 +28,7 @@ const Backups=lazy(()=>import('../components/Backups'));
 const compactNavigationQuery='(max-width: 1120px)';
 const overlayNavigationQuery='(max-width: 720px)';
 
-const items=[['home','研究总览',Home],['topics','问题与选题',FolderKanban],['experiments','方案与实验',FlaskConical],['results','结果与证据',ChartNoAxesCombined],['papers','论文写作',BookOpen],['library','资料库',Files],['progress','工作日历',NotebookPen],['presentations','汇报演示',Presentation]] as const;
+const items=[['home','研究总览',Home],['topics','问题与选题',FolderKanban],['experiments','实验与结果',FlaskConical],['papers','论文写作',BookOpen],['library','资料库',Files],['progress','工作日历',NotebookPen],['presentations','汇报演示',Presentation]] as const;
 const sourceLabels = { overview: '课题与资料', papers: '论文列表', presentations: '汇报列表' };
 type HubSource = keyof typeof sourceLabels;
 
@@ -55,7 +55,7 @@ export default function AcademicHub(){
  },[navigationOverlay]);
  const {toasts:messages,notify:report,dismiss:dismissToast}=useToasts();
  const [rememberedTopicId,setRememberedTopicId]=useState<string|undefined>(()=>readSession<{topicId?:string}>(researchContextKey)?.topicId);
- const activeTopic=currentResearchTopic(route,rememberedTopicId,overview?.topics||[]);
+ const activeTopic=currentResearchTopic(route,hasResearchScope(route)?undefined:rememberedTopicId,overview?.topics||[]);
  const effectiveTopicId=route.topicId||activeTopic?.id;
  // With a single live topic, topic-scoped pages open it directly instead of asking the user to pick it.
  const soleTopic=(overview?.topics||[]).filter(t=>!t.archived);
@@ -106,9 +106,9 @@ export default function AcademicHub(){
  const scopedPath=(path:string)=>academicPath(withResearchScope(academicRoute(path),activeTopic?.id));
  const navigateTo=(path:string)=>{void navigate(scopedPath(path));};
  const homeNavigate=(path:string)=>{const next=academicRoute(path);if(next.section==='topics'&&!next.topicId){void navigate(academicPath(next));return;}if(next.section==='progress'&&!next.topicId){void navigate(academicPath(next),()=>{setRememberedTopicId(undefined);writeSession(researchContextKey,{});});}else navigateTo(path);};
- useEffect(()=>{if(!route.topicId||!activeTopic)return;setRememberedTopicId(activeTopic.id);writeSession(researchContextKey,{topicId:activeTopic.id});},[activeTopic?.id,route.topicId]);
+ useEffect(()=>{if(hasResearchScope(route)&&!route.topicId){setRememberedTopicId(undefined);writeSession(researchContextKey,{});return;}if(!route.topicId||!activeTopic)return;setRememberedTopicId(activeTopic.id);writeSession(researchContextKey,{topicId:activeTopic.id});},[activeTopic?.id,route.topicId,route.section]);
  async function chooseTopic(id:string){
-  const next={...routeRef.current,topicId:id||undefined};
+  const next={...routeRef.current,topicId:id||undefined,noteId:undefined,researchEntryId:undefined,entryRevision:undefined};
   await navigate(academicPath(next),()=>{setRememberedTopicId(id||undefined);writeSession(researchContextKey,{topicId:id||undefined});});
  }
  async function openBackups(){
@@ -123,7 +123,8 @@ export default function AcademicHub(){
  const activePapers=papers.filter(p=>!p.trashed&&!p.archived);
  const focus=route.section==='papers'&&!!route.paperId||route.section==='presentations'&&!!route.presentationId;
  const compactNavigation=(focus||narrowViewport)&&!navigationExpanded;
- const title=items.find(([id])=>id===route.section)?.[1]||'研究总览';
+ const sidebarSection=route.section==='results'?'experiments':route.section;
+ const title=items.find(([id])=>id===sidebarSection)?.[1]||'研究总览';
  const loadError = (Object.keys(sources) as HubSource[]).filter(source => sources[source]&&loadErrors[source])
   .map(source => `${sourceLabels[source]}：${loadErrors[source]}`).join('；');
  const needsTopicData=!overview&&sources.overview&&route.section!=='home'&&route.section!=='library';
@@ -160,8 +161,8 @@ export default function AcademicHub(){
   <div className="academic-nav-label">研究工作空间{navigationOverlay&&<button type="button" className="academic-icon" aria-label="收起研究导航" onClick={closeNavigation}><PanelLeftClose size={17}/></button>}</div>
   <nav aria-label="学术工作台导航">{items.map(([id,name,Icon])=>{
    const count=id==='papers'?activePapers.length:id==='topics'?soleTopic.length:0;
-   return <a href={`#${scopedPath('/'+id)}`} key={id} title={name} aria-label={name} aria-current={route.section===id?'page':undefined}
-    className={route.section===id?'active':''} onClick={event=>navigateFromSidebar(event,'/'+id)}>
+   return <a href={`#${scopedPath('/'+id)}`} key={id} title={name} aria-label={name} aria-current={sidebarSection===id?'page':undefined}
+    className={sidebarSection===id?'active':''} onClick={event=>navigateFromSidebar(event,'/'+id)}>
     <Icon size={18}/><span>{name}</span>{count>0&&<small>{count}</small>}
    </a>;
   })}</nav>
@@ -185,7 +186,7 @@ export default function AcademicHub(){
  <Suspense fallback={pageLoading}>
  {needsTopicData?(refreshing||!loadErrors.overview?pageLoading:null):<>
  {route.section==='home'&&<ResearchLaunch overview={overview} papers={papers} loading={!overview&&!loadErrors.overview} onNavigate={homeNavigate} registerGuard={registerGuard}/>}
- {(['experiments','results','progress'] as const).includes(route.section as 'experiments'|'results'|'progress')&&<ResearchNotebook key={route.section} section={route.section as 'experiments'|'results'|'progress'} topicId={route.section==='progress'?effectiveTopicId:scopedTopicId} day={route.day} entryId={route.researchEntryId} entryRevision={route.entryRevision} overview={overview} onNavigate={navigateTo} onRefresh={refreshAfterEdit} onError={report} registerGuard={registerGuard}/>}
+ {(['experiments','results','progress'] as const).includes(route.section as 'experiments'|'results'|'progress')&&<ResearchNotebook key={route.section==='progress'?route.section:academicPath(route)} notebookView={route.notebookView} noteId={route.noteId} section={route.section as 'experiments'|'results'|'progress'} topicId={route.section==='progress'?effectiveTopicId:scopedTopicId} day={route.day} entryId={route.researchEntryId} entryRevision={route.entryRevision} overview={overview} onNavigate={navigateTo} onRefresh={refreshAfterEdit} onError={report} registerGuard={registerGuard}/>}
  {route.section==='topics'&&<Topics initialTopicId={route.topicId} onClearTopic={()=>void chooseTopic('')} overview={overview} papers={papers} decks={decks} onRefresh={refresh} onNavigate={navigateTo} onError={report} registerGuard={registerGuard}/>}
  {route.section==='library'&&<Library registerGuard={registerGuard} overview={overview} initialQuery={route.search} initialResourceId={route.resourceId} topicId={effectiveTopicId} onRefresh={refresh} onError={report}/>}
  {route.section==='papers'&&<div className="academic-paper-host"><PaperWorkspace hub={{route:{paperId:route.paperId,paperView:route.paperView,paperFile:route.paperFile,reviewId:route.reviewId},navigate:paperNavigate,registerGuard}}/></div>}

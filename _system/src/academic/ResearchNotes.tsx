@@ -1,30 +1,33 @@
 import {useCallback,useEffect,useId,useRef,useState,type ReactNode} from 'react';
 import {createPortal} from 'react-dom';
-import {Check,Download,FileText,LoaderCircle,MoreHorizontal,PanelLeftClose,PanelLeftOpen,Plus,RefreshCw,RotateCcw,Search,Trash2} from 'lucide-react';
+import {BookMarked,Check,Download,FileText,LoaderCircle,MoreHorizontal,PanelLeftClose,PanelLeftOpen,Plus,RefreshCw,RotateCcw,Search,Trash2} from 'lucide-react';
 import type {ResearchNoteDocument,ResearchNoteSummary,ResearchNoteSection,ResearchNoteTrashEntry} from '../../shared/research-notes';
 import {api,downloadText,json,prettyDate} from '../api';
 import AiMarkdown from '../components/AiMarkdown';
+import {chooseNote,draftKey,evidenceSource,noteEndpoint,noteSections,readNotebook,readTrash,recordKey,rememberNote,sameRecord,sectionKey,sectionName,type Located,type RecordRef,type RecordSummary,type TrashItem} from './notebookRecords';
+import type {EvidenceSeed} from './ResearchEntries';
+import type {NoteTextSelection} from './NoteAssistant';
 import ResearchTextEditor from './ResearchTextEditor';
 import './research-notes.css';
 
 type SaveGuard=()=>Promise<boolean>;
-interface PendingDelete {noteId:string;expectedHash:string;requestId:string}
+interface PendingDelete {section:ResearchNoteSection;noteId:string;expectedHash:string;requestId:string}
 export interface ResearchNoteAppend {id:string;noteId:string;text:string}
 const noteName=(note:Pick<ResearchNoteSummary,'name'>)=>note.name.replace(/\.md$/i,'');
 
-export default function ResearchNotes({topicId,section,onGuardChange,onRefresh,onDocumentChange,compact=false,appendRequest,onAppendConsumed,onBusyChange,openRequest}:{topicId:string;section:ResearchNoteSection;onGuardChange:(guard:SaveGuard|undefined)=>void;onRefresh:()=>Promise<void>;onDocumentChange?:(document:ResearchNoteDocument|undefined)=>void;compact?:boolean;appendRequest?:ResearchNoteAppend;onAppendConsumed?:(id:string)=>void;onBusyChange?:(busy:boolean)=>void;openRequest?:{id:string;noteId:string}}){
- const endpoint=`/api/workspace/topics/${encodeURIComponent(topicId)}/notes/${section}`;
- const selectionKey=`echopaper:research-notes:${topicId}:${section}`;
- const deleteKey=`${selectionKey}:pending-delete`;
- const [notes,setNotes]=useState<ResearchNoteSummary[]>([]),[unavailable,setUnavailable]=useState<string[]>([]);
- const noteNames=useRef(new Map<string,string>());noteNames.current=new Map(notes.map(note=>[note.id,note.name]));
- const [document,setDocument]=useState<ResearchNoteDocument>();
- const documentRef=useRef<ResearchNoteDocument|undefined>(undefined);
- function showDocument(value:ResearchNoteDocument|undefined){documentRef.current=value;setDocument(value);}
- const [deleting,setDeleting]=useState(false),[restoring,setRestoring]=useState(false),[trashOpen,setTrashOpen]=useState(false),[trash,setTrash]=useState<ResearchNoteTrashEntry[]>([]);
- const [pendingDelete,setPendingDelete]=useState<PendingDelete|undefined>(()=>{try{return readPendingDelete();}catch{return undefined;}}),[lastDeleted,setLastDeleted]=useState<ResearchNoteTrashEntry>(),[comparison,setComparison]=useState<ResearchNoteDocument>();
- const pendingDeleteRef=useRef<PendingDelete|undefined>(pendingDelete);
+export default function ResearchNotes({topicId,section,onGuardChange,onRefresh,onDocumentChange,compact=false,appendRequest,onAppendConsumed,onBusyChange,openRequest,onEvidence,initialNoteId}:{initialNoteId?:string;onEvidence?:(seed:EvidenceSeed)=>void;topicId:string;section:ResearchNoteSection;onGuardChange:(guard:SaveGuard|undefined)=>void;onRefresh:()=>Promise<void>;onDocumentChange?:(document:ResearchNoteDocument|undefined)=>void;compact?:boolean;appendRequest?:ResearchNoteAppend;onAppendConsumed?:(id:string)=>void;onBusyChange?:(busy:boolean)=>void;openRequest?:{id:string;noteId:string}}){
+ type Note=Located<ResearchNoteDocument>;
  const isTopicNote=section==='ideation';
+ const createSection=isTopicNote?'ideation':'experiments';
+ const pendingKey=sectionKey(topicId,createSection)+':pending-create';
+ const [notes,setNotes]=useState<RecordSummary[]>([]),[unavailable,setUnavailable]=useState<string[]>([]);
+ const noteNames=useRef(new Map<string,string>());noteNames.current=new Map(notes.map(note=>[recordKey(note),note.name]));
+ const [document,setDocument]=useState<Note>();
+ const documentRef=useRef<Note|undefined>(undefined);
+ function showDocument(value:Note|undefined){documentRef.current=value;setDocument(value);}
+ const [deleting,setDeleting]=useState(false),[restoring,setRestoring]=useState(false),[trashOpen,setTrashOpen]=useState(false),[trash,setTrash]=useState<TrashItem[]>([]);
+ const [pendingDelete,setPendingDelete]=useState<PendingDelete|undefined>(()=>firstPendingDelete()),[lastDeleted,setLastDeleted]=useState<TrashItem>(),[comparison,setComparison]=useState<ResearchNoteDocument>();
+ const pendingDeleteRef=useRef<PendingDelete|undefined>(pendingDelete);
  const [listCollapsed,setListCollapsed]=useState(()=>isTopicNote&&globalThis.matchMedia?.('(max-width:650px)').matches===true);
  const label=isTopicNote?'笔记':'记录';
  const listId=useId(),trashId=useId();
@@ -38,61 +41,74 @@ export default function ResearchNotes({topicId,section,onGuardChange,onRefresh,o
  useEffect(()=>{onBusyChange?.(working||!!pendingDelete);},[working,pendingDelete,onBusyChange]);
  const editorGuard=useRef<SaveGuard|undefined>(undefined),request=useRef(0),listRequest=useRef(0),alive=useRef(true),actionInFlight=useRef(false);
  const pendingCreate=useRef<{requestId:string;day?:string}|undefined>(undefined);
- const pendingKey=`${selectionKey}:pending-create`;
- const selected=useRef<string|undefined>(undefined);
+ const selected=useRef<RecordRef|undefined>(undefined);
  const setEditorGuard=useCallback((guard:SaveGuard|undefined)=>{editorGuard.current=guard;},[]);
  useEffect(()=>{alive.current=true;onGuardChange(async()=>!actionInFlight.current&&!pendingDeleteRef.current&&(!editorGuard.current||await editorGuard.current()));return()=>{alive.current=false;request.current++;listRequest.current++;onGuardChange(undefined);};},[onGuardChange]);
- function remember(id:string){selected.current=id;try{sessionStorage.setItem(selectionKey,id);}catch{/* Selection is optional. */}}
- async function loadNote(noteId:string,preserveError=false){
+ function remember(note:RecordRef){selected.current=note;rememberNote(topicId,note);}
+ async function loadNote(note:RecordRef,preserveError=false){
   const sequence=++request.current;setLoading(true);if(!preserveError)setError('');showDocument(undefined);
-  try{const value=await api<ResearchNoteDocument>(`${endpoint}/${encodeURIComponent(noteId)}`,{timeoutMs:30000});if(alive.current&&sequence===request.current){remember(value.id);showDocument(value);}}
-  catch(e:any){if(alive.current&&sequence===request.current)setError(e.message);}
+  try{
+   const value=await api<ResearchNoteDocument>(noteEndpoint(topicId,note.section)+'/'+encodeURIComponent(note.id),{timeoutMs:30000});
+   if(alive.current&&sequence===request.current){remember(note);showDocument({...value,section:note.section});}
+  }catch(e:any){if(alive.current&&sequence===request.current)setError(e.message);}
   finally{if(alive.current&&sequence===request.current)setLoading(false);}
  }
  async function loadList(){
-  const sequence=++listRequest.current;let noteSequence=request.current;
+  const sequence=++listRequest.current;
+  let noteSequence=request.current;
+  const current=()=>alive.current&&sequence===listRequest.current;
   setLoading(true);setError('');
   try{
-   const notesRequest=api<{notes:ResearchNoteSummary[];unavailable?:string[]}>(endpoint,{timeoutMs:30000});
-   void api<{entries:ResearchNoteTrashEntry[]}>(`${endpoint}/trash`,{timeoutMs:30000}).then(bin=>{if(alive.current&&sequence===listRequest.current)setTrash(bin.entries);}).catch(()=>{/* Opening the recycle bin retries this read. */});
-   const value=await notesRequest;
-   if(!alive.current||sequence!==listRequest.current)return;
-   setNotes(value.notes);
-   setUnavailable(value.unavailable||[]);
-   let recoveryFailed=false,recoveredId:string|undefined;
-   try{
-    const raw=sessionStorage.getItem(pendingKey),pending=raw?JSON.parse(raw):undefined;
-    if(pending&&typeof pending.requestId==='string'&&/^[A-Za-z0-9_-]{1,100}$/.test(pending.requestId)){
-     const recovered=await api<ResearchNoteDocument>(endpoint,{...json('POST',{requestId:pending.requestId,...(typeof pending.day==='string'?{day:pending.day}:{}),expectedHash:null}),timeoutMs:30000});
-     if(!alive.current||sequence!==listRequest.current)return;
-     sessionStorage.removeItem(pendingKey);pendingCreate.current=undefined;recoveredId=recovered.id;
-     value.notes=[recovered,...value.notes.filter(note=>note.id!==recovered.id)];setNotes(value.notes);setNotice('已恢复上次创建的笔记。');
-     void onRefresh().catch(()=>{if(alive.current)setError('笔记已恢复，工作台索引暂未刷新。');});
-    }
-   }catch(e:any){if(!alive.current||sequence!==listRequest.current)return;recoveryFailed=true;setError(`上次新建结果仍待核对。${e.message}`);}
-   try{
-    const pending=readPendingDelete();
-    if(pending){
-     pendingDeleteRef.current=pending;setPendingDelete(pending);
-     const entry=await deleteRequest(pending);if(!alive.current||sequence!==listRequest.current)return;
-     acknowledgeDelete(entry);noteSequence=++request.current;
-     if(documentRef.current?.id===entry.noteId){showDocument(undefined);remember('');}
-     value.notes=value.notes.filter(note=>note.id!==entry.noteId);setNotes(value.notes);
-    }
-   }catch(error:any){if(!alive.current||sequence!==listRequest.current)return;recoveryFailed=true;deleteFailed(error);}
-   // An explicit note selection can finish while the independent list request is pending.
+   const lists=readNotebook(topicId,section);
+   void readTrash(topicId,section).then(entries=>{if(current())setTrash(entries);}).catch(()=>{/* Opening the recycle bin retries this read. */});
+   const {notes,loaded,unavailable,errors}=await lists;
+   if(!current())return;
+   setUnavailable(unavailable);
+   let recovered:RecordRef|undefined;
+   let available=notes;
+   // Creation and deletion were journalled per section before the UI was combined.
+   for(const source of loaded){
+    const key=sectionKey(topicId,source)+':pending-create';
+    try{
+     const raw=sessionStorage.getItem(key),pending=raw?JSON.parse(raw):undefined;
+     if(pending&&typeof pending.requestId==='string'&&/^[A-Za-z0-9_-]{1,100}$/.test(pending.requestId)){
+      const value=await api<ResearchNoteDocument>(noteEndpoint(topicId,source),{...json('POST',{requestId:pending.requestId,...(typeof pending.day==='string'?{day:pending.day}:{}),expectedHash:null}),timeoutMs:30000});
+      if(!current())return;
+      sessionStorage.removeItem(key);
+      if(source===createSection)pendingCreate.current=undefined;
+      const note={...value,section:source};
+      recovered=note;
+      available=[note,...available.filter(n=>!sameRecord(n,note))];setNotice('已恢复上次创建的笔记。');
+      void onRefresh().catch(()=>{if(alive.current)setError('笔记已恢复，工作台索引暂未刷新。');});
+     }
+    }catch(e:any){if(!current())return;errors.push('上次新建结果仍待核对。'+e.message);}
+    try{
+     const pending=readPendingDelete(source);
+     if(pending){
+      pendingDeleteRef.current=pending;setPendingDelete(pending);
+      const entry=await deleteRequest(pending);if(!current())return;
+      acknowledgeDelete(entry);noteSequence=++request.current;
+      const removed={section:source,id:entry.noteId};
+      if(sameRecord(removed,documentRef.current))showDocument(undefined);
+      available=available.filter(n=>!sameRecord(n,removed));
+     }
+    }catch(error:any){if(!current())return;deleteFailed(error);errors.push(error.message);break;}
+   }
+   setNotes(available);
+   if(errors.length)setError(errors.join(' '));
    if(noteSequence!==request.current)return;
-   let remembered=recoveredId||selected.current;try{remembered||=sessionStorage.getItem(selectionKey)||undefined;}catch{/* Selection is optional. */}
-   const current=value.notes.find(note=>note.id===remembered)||value.notes[0];
-   if(current)await loadNote(current.id,recoveryFailed);else{showDocument(undefined);setLoading(false);}
-  }catch(e:any){if(alive.current&&sequence===listRequest.current){setError(e.message);if(noteSequence===request.current)setLoading(false);}}
+   const requested=initialNoteId&&!selected.current?{section,id:initialNoteId}:undefined;
+   const next=requested?available.find(n=>sameRecord(n,requested)):chooseNote(topicId,section,sorted(available),recovered||selected.current);
+   if(requested&&!next)setError([...errors,'指定记录暂不可用，请在列表中选择其他记录或检查回收站。'].join(' '));
+   if(next)await loadNote(next,!!errors.length);else{showDocument(undefined);setLoading(false);}
+  }catch(e:any){if(current()){setError(e.message);if(noteSequence===request.current)setLoading(false);}}
  }
- useEffect(()=>{void loadList();},[endpoint]);
- useEffect(()=>{if(openRequest)void select(openRequest.noteId);},[openRequest]);
- async function select(noteId:string){
-  if(actionInFlight.current||pendingDeleteRef.current||noteId===document?.id)return;
+ useEffect(()=>{void loadList();},[topicId,section,initialNoteId]);
+ useEffect(()=>{if(openRequest)void select({section,id:openRequest.noteId});},[openRequest]);
+ async function select(note:RecordRef){
+  if(actionInFlight.current||pendingDeleteRef.current||sameRecord(note,document))return;
   if(editorGuard.current&&!await editorGuard.current())return;
-  await loadNote(noteId);
+  await loadNote(note);
  }
  async function create(){
   if(loading||actionInFlight.current||pendingDeleteRef.current)return;
@@ -104,28 +120,40 @@ export default function ResearchNotes({topicId,section,onGuardChange,onRefresh,o
    }
    const input=pendingCreate.current||{requestId:crypto.randomUUID()};pendingCreate.current=input;
    try{sessionStorage.setItem(pendingKey,JSON.stringify(input));}catch{setError('新建请求暂存不可用，请在当前窗口核对创建结果。');}
-   const value=await api<ResearchNoteDocument>(endpoint,{...json('POST',{...input,expectedHash:null}),timeoutMs:30000});
+   const created=await api<ResearchNoteDocument>(noteEndpoint(topicId,createSection),{...json('POST',{...input,expectedHash:null}),timeoutMs:30000});
    pendingCreate.current=undefined;try{sessionStorage.removeItem(pendingKey);}catch{/* The confirmed document is available in the list. */}if(!alive.current)return;
-   request.current++;listRequest.current++;remember(value.id);setNotes(previous=>[value,...previous.filter(note=>note.id!==value.id)]);showDocument(value);setLoading(false);
+   const note:Note={...created,section:createSection};
+   request.current++;listRequest.current++;remember(note);setQuery('');
+   setNotes(previous=>[note,...previous.filter(item=>!sameRecord(item,note))]);showDocument(note);setLoading(false);
    void onRefresh().catch(()=>{if(alive.current)setError('记录已创建，工作台索引暂未刷新。');});
   }catch(e:any){if(alive.current)setError(`${e.message} 再次点击新建会核对同一次请求。`);}
   finally{actionInFlight.current=false;if(alive.current)setCreating(false);}
  }
- function clearPendingDelete(){
-  pendingDeleteRef.current=undefined;setPendingDelete(undefined);
-  try{sessionStorage.removeItem(deleteKey);}catch{/* Replays are idempotent. */}
+ function firstPendingDelete(){
+  for(const source of noteSections(section)){
+   try{const pending=readPendingDelete(source);if(pending)return pending;}catch{/* loadList reports unreadable requests. */}
+  }
  }
- function readPendingDelete():PendingDelete|undefined{
-  const raw=sessionStorage.getItem(deleteKey);if(!raw)return undefined;
+ function clearPendingDelete(){
+  const pending=pendingDeleteRef.current;
+  if(pending)try{sessionStorage.removeItem(sectionKey(topicId,pending.section)+':pending-delete');}catch{/* Replays are idempotent. */}
+  const next=firstPendingDelete();
+  pendingDeleteRef.current=next;setPendingDelete(next);
+ }
+ function readPendingDelete(source:ResearchNoteSection):PendingDelete|undefined{
+  const raw=sessionStorage.getItem(sectionKey(topicId,source)+':pending-delete');
+  if(!raw)return undefined;
   const value=JSON.parse(raw);
   if(typeof value?.noteId!=='string'||!value.noteId||typeof value.requestId!=='string'||!/^[A-Za-z0-9_-]{1,100}$/.test(value.requestId)||typeof value.expectedHash!=='string'||!/^[a-f0-9]{64}$/.test(value.expectedHash))throw Error('删除请求暂存无法读取，请在回收站核对原笔记。');
-  return value;
+  return {...value,section:source};
  }
- async function refreshTrash(){const value=await api<{entries:ResearchNoteTrashEntry[]}>(`${endpoint}/trash`,{timeoutMs:30000});if(alive.current)setTrash(value.entries);return value.entries;}
- async function deleteRequest(input:PendingDelete){
-  try{return (await api<{deletion:ResearchNoteTrashEntry}>(`${endpoint}/${encodeURIComponent(input.noteId)}`,{...json('DELETE',{expectedHash:input.expectedHash,requestId:input.requestId}),timeoutMs:30000})).deletion;}
-  catch(error:any){
-   try{const entries=await refreshTrash(),entry=entries.find(item=>item.id===input.requestId);if(entry?.status==='applied')return entry;if(entry)error.deletion=entry;}catch{/* Preserve the confirmed intent until its outcome is known. */}
+ async function refreshTrash(){const entries=await readTrash(topicId,section);if(alive.current)setTrash(entries);return entries;}
+ async function deleteRequest(input:PendingDelete):Promise<TrashItem>{
+  try{
+   const {deletion}=await api<{deletion:ResearchNoteTrashEntry}>(noteEndpoint(topicId,input.section)+'/'+encodeURIComponent(input.noteId),{...json('DELETE',{expectedHash:input.expectedHash,requestId:input.requestId}),timeoutMs:30000});
+   return {...deletion,section:input.section};
+  }catch(error:any){
+   try{const entries=await refreshTrash(),entry=entries.find(item=>item.section===input.section&&item.id===input.requestId);if(entry?.status==='applied')return entry;if(entry)error.deletion=entry;}catch{/* Preserve the confirmed intent until its outcome is known. */}
    throw error;
   }
  }
@@ -135,50 +163,78 @@ export default function ResearchNotes({topicId,section,onGuardChange,onRefresh,o
   if(error.data?.current)setComparison(error.data.current);
   setError(`${error.message}${pendingDeleteRef.current?' 删除结果仍待核对，点击“重新读取”继续核对。':''}`);
  }
- function acknowledgeDelete(entry:ResearchNoteTrashEntry){
+ function acknowledgeDelete(entry:TrashItem){
   clearPendingDelete();
   // Restoring the original also makes any older or unreadable window draft available again.
-  setTrash(previous=>[entry,...previous.filter(item=>item.id!==entry.id)]);setLastDeleted(entry);setNotice('已移至回收站。');
+  setTrash(previous=>[entry,...previous.filter(item=>!sameRecord(item,entry))]);setLastDeleted(entry);setNotice('已移至回收站。');
  }
- async function remove(note:ResearchNoteSummary){
+ async function remove(note:RecordSummary){
   if(loading||actionInFlight.current||pendingDeleteRef.current)return;
   actionInFlight.current=true;setDeleting(true);setError('');setComparison(undefined);
   try{
    if(editorGuard.current&&!await editorGuard.current())return;
-   const current=documentRef.current?.id===note.id?documentRef.current:await api<ResearchNoteDocument>(`${endpoint}/${encodeURIComponent(note.id)}`,{timeoutMs:30000});
-   if(!window.confirm(`将“${noteName(current)}”移至回收站？\n可以在本分区的回收站中恢复。`))return;
-   const input:PendingDelete={noteId:current.id,expectedHash:current.hash,requestId:crypto.randomUUID()};
-   pendingDeleteRef.current=input;setPendingDelete(input);try{sessionStorage.setItem(deleteKey,JSON.stringify(input));}catch{setError('删除请求暂存不可用，请在当前窗口核对操作结果。');}
+   const current=sameRecord(note,documentRef.current)?documentRef.current!:await api<ResearchNoteDocument>(noteEndpoint(topicId,note.section)+'/'+encodeURIComponent(note.id),{timeoutMs:30000});
+   if(!window.confirm(`将“${noteName(current)}”移至回收站？\n可以在回收站中恢复。`))return;
+   const input:PendingDelete={section:note.section,noteId:current.id,expectedHash:current.hash,requestId:crypto.randomUUID()};
+   pendingDeleteRef.current=input;setPendingDelete(input);try{sessionStorage.setItem(sectionKey(topicId,note.section)+':pending-delete',JSON.stringify(input));}catch{setError('删除请求暂存不可用，请在当前窗口核对操作结果。');}
    const entry=await deleteRequest(input);if(!alive.current)return;
    acknowledgeDelete(entry);request.current++;listRequest.current++;
-   const remaining=notes.filter(item=>item.id!==entry.noteId);setNotes(remaining);
-   if(documentRef.current?.id===entry.noteId){showDocument(undefined);remember(remaining[0]?.id||'');if(remaining[0])await loadNote(remaining[0].id);else{setLoading(false);setListCollapsed(false);}}
+   const remaining=sorted(notes.filter(item=>!sameRecord(item,note)));setNotes(remaining);
+   if(sameRecord(note,documentRef.current)){
+    showDocument(undefined);
+    if(remaining[0])await loadNote(remaining[0]);else{setLoading(false);setListCollapsed(false);}
+   }
    void onRefresh().catch(()=>{if(alive.current)setError('记录已移至回收站，工作台索引暂未刷新。');});
   }catch(error:any){if(alive.current)deleteFailed(error);}
   finally{actionInFlight.current=false;if(alive.current)setDeleting(false);}
  }
- async function restore(entry:ResearchNoteTrashEntry){
+ async function restore(entry:TrashItem){
   if(actionInFlight.current||pendingDeleteRef.current)return;
   actionInFlight.current=true;setRestoring(true);setError('');setComparison(undefined);
   try{
    if(editorGuard.current&&!await editorGuard.current())return;
+   const endpoint=noteEndpoint(topicId,entry.section);
    let value:ResearchNoteDocument;
    try{value=await api<ResearchNoteDocument>(`${endpoint}/trash/${encodeURIComponent(entry.id)}/restore`,{...json('POST',{expectedHash:entry.hash}),timeoutMs:30000});}
-   catch(error){const entries=await refreshTrash();if(entries.find(item=>item.id===entry.id)?.status!=='undone')throw error;value=await api<ResearchNoteDocument>(`${endpoint}/${encodeURIComponent(entry.noteId)}`,{timeoutMs:30000});}
+   catch(error){const entries=await refreshTrash();if(entries.find(item=>sameRecord(item,entry))?.status!=='undone')throw error;value=await api<ResearchNoteDocument>(`${endpoint}/${encodeURIComponent(entry.noteId)}`,{timeoutMs:30000});}
    if(!alive.current)return;
-   request.current++;listRequest.current++;remember(value.id);setNotes(previous=>[value,...previous.filter(item=>item.id!==value.id)]);showDocument(value);setLoading(false);
-   setTrash(previous=>previous.map(item=>item.id===entry.id?{...item,status:'undone',undoable:false}:item));setLastDeleted(previous=>previous?.id===entry.id?undefined:previous);setNotice('笔记已恢复。');
+   const note={...value,section:entry.section};
+   request.current++;listRequest.current++;remember(note);setQuery('');
+   setNotes(previous=>[note,...previous.filter(item=>!sameRecord(item,note))]);showDocument(note);setLoading(false);
+   setTrash(previous=>previous.map(item=>sameRecord(item,entry)?{...item,status:'undone',undoable:false}:item));setLastDeleted(previous=>sameRecord(entry,previous)?undefined:previous);setNotice('笔记已恢复。');
    void onRefresh().catch(()=>{if(alive.current)setError('笔记已恢复，工作台索引暂未刷新。');});
   }catch(error:any){if(alive.current)setError(`恢复结果需要核对。${error.message}`);}
   finally{actionInFlight.current=false;if(alive.current)setRestoring(false);}
  }
- async function downloadDeleted(entry:ResearchNoteTrashEntry){
+ async function downloadDeleted(entry:TrashItem){
+  const endpoint=noteEndpoint(topicId,entry.section);
   try{const value=await api<{content:string;filename:string}>(`${endpoint}/trash/${encodeURIComponent(entry.id)}`,{timeoutMs:30000});downloadText(value.filename,value.content);}catch(error:any){setError(error.message);}
  }
 
- const saved=useCallback((value:ResearchNoteDocument)=>{const titleChanged=noteNames.current.get(value.id)!==value.name;setNotes(previous=>previous.map(note=>note.id===value.id?value:note));if(documentRef.current?.id===value.id)showDocument(value);if(value.legacy||titleChanged)void onRefresh().catch(()=>{if(alive.current)setError('记录已保存，课题状态暂未刷新。');});},[onRefresh]);
+ const activeSection=document?.section;
+ const saved=useCallback((value:ResearchNoteDocument)=>{
+  if(!activeSection)return;
+  const note={...value,section:activeSection},titleChanged=noteNames.current.get(recordKey(note))!==note.name;
+  setNotes(previous=>previous.map(item=>sameRecord(item,note)?note:item));
+  if(sameRecord(note,documentRef.current))showDocument(note);
+  if(value.legacy||titleChanged)void onRefresh().catch(()=>{if(alive.current)setError('记录已保存，课题状态暂未刷新。');});
+ },[onRefresh,activeSection]);
  const recycled=trash.filter(item=>item.status==='applied'||item.status==='interrupted');
- const filtered=notes.filter(note=>note.name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
+ function sorted(records:RecordSummary[]){
+  return isTopicNote?records:[...records].sort((a,b)=>Number(b.legacy)-Number(a.legacy)||(b.filename||'').localeCompare(a.filename||'',undefined,{numeric:true}));
+ }
+ const ordered=sorted(notes);
+ const filtered=ordered.filter(note=>[note.name,note.filename].some(value=>value?.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())));
+ const duplicateTitles=new Set<string>(),seenTitles=new Set<string>();
+ for(const note of notes){const title=noteName(note);if(seenTitles.has(title))duplicateTitles.add(title);seenTitles.add(title);}
+ function displayName(note:RecordSummary){
+  const title=noteName(note);
+  return !isTopicNote&&duplicateTitles.has(title)?title+' · '+sectionName(note.section):title;
+ }
+ function trashName(entry:TrashItem){
+  const title=noteName(entry);
+  return !isTopicNote&&recycled.some(item=>item.section!==entry.section&&noteName(item)===title)?title+' · '+sectionName(entry.section):title;
+ }
  function toggleList(){
   const next=!listCollapsed;
   setListCollapsed(next);
@@ -189,10 +245,10 @@ export default function ResearchNotes({topicId,section,onGuardChange,onRefresh,o
  }
  const compactToggle=listCollapsed&&<button ref={openList} type="button" className="academic-icon research-notes-list-toggle"
   title={`展开${label}列表`} aria-label={`展开${label}列表`} aria-expanded={false} aria-controls={listId} onClick={toggleList}><PanelLeftOpen size={17}/></button>;
- const picker=!isTopicNote&&listCollapsed&&notes.length>1&&<select aria-label="切换研究记录" value={document?.id||''}
-  disabled={working||!!pendingDelete} onChange={event=>void select(event.target.value)}>
+ const picker=!isTopicNote&&listCollapsed&&notes.length>1&&<select aria-label="切换研究记录" value={document?recordKey(document):''}
+  disabled={working||!!pendingDelete} onChange={event=>{const note=notes.find(n=>recordKey(n)===event.target.value);if(note)void select(note);}}>
   <option value="" disabled>选择{label}</option>
-  {notes.map(note=><option key={note.id} value={note.id}>{noteName(note)}</option>)}
+  {ordered.map(note=><option key={recordKey(note)} value={recordKey(note)}>{displayName(note)}</option>)}
  </select>;
  const compactCreate=listCollapsed&&<button type="button" className="academic-icon" title={`新建${label}`} aria-label={`新建${label}`}
   disabled={loading||working||!!pendingDelete} onClick={()=>void create()}><Plus size={17}/></button>;
@@ -210,11 +266,11 @@ export default function ResearchNotes({topicId,section,onGuardChange,onRefresh,o
      <button type="button" className="academic-secondary" disabled={loading||working||!!pendingDelete} onClick={()=>void create()}><Plus size={14}/>{creating?'新建中…':`新建${label}`}</button>
      <button type="button" className="academic-icon" title="刷新记录" aria-label="刷新记录" disabled={loading||working||!!pendingDelete} onClick={reloadList}><RefreshCw size={14}/></button>
     </div>
-    {notes.length>5&&<label className="research-notes-search"><Search size={14}/><input aria-label="搜索研究记录" value={query} onChange={event=>setQuery(event.target.value)} placeholder="搜索记录…"/></label>}
+    {(notes.length>5||!!query)&&<label className="research-notes-search"><Search size={14}/><input aria-label="搜索研究记录" value={query} onChange={event=>setQuery(event.target.value)} placeholder="搜索记录…"/></label>}
     <nav aria-label={`选择${label}`}>{filtered.map(note=>
-     <button className="research-note-row" key={note.id} type="button" aria-current={document?.id===note.id?'page':undefined}
-      disabled={working||!!pendingDelete} onClick={()=>void select(note.id)}>
-      <FileText size={15}/><span><strong>{noteName(note)}</strong><small>{note.legacy?'原有内容':prettyDate(note.updatedAt)}</small></span>
+     <button className="research-note-row" key={recordKey(note)} type="button" aria-current={sameRecord(note,document)?'page':undefined}
+      disabled={working||!!pendingDelete} onClick={()=>void select(note)}>
+      <FileText size={15}/><span><strong>{noteName(note)}</strong><small>{!isTopicNote&&duplicateTitles.has(noteName(note))&&sectionName(note.section)+' · '}{note.legacy?'原有内容':prettyDate(note.updatedAt)}</small></span>
      </button>
     )}</nav>
     {!loading&&!notes.length&&<p className="research-notes-list-empty">{section==='ideation'?'新建笔记，持续记录和整理研究思路。':'按日期记录每次方案、观察与结论。'}</p>}
@@ -228,9 +284,10 @@ export default function ResearchNotes({topicId,section,onGuardChange,onRefresh,o
    {unavailable.length>0&&<div role="status" className="research-notes-error"><p>{unavailable.length} 条记录暂不可读，原文件已保留。{unavailable.slice(0,3).join('、')}{unavailable.length>3?'等':''}</p><button type="button" className="academic-secondary" disabled={loading||working} onClick={reloadList}>重新读取</button></div>}
    {error&&<div className="research-notes-error" role="alert"><p>{error}</p><button type="button" className="academic-secondary" disabled={working} onClick={()=>void (editorGuard.current?editorGuard.current():Promise.resolve(true)).then(ok=>{if(ok)void loadList();})}><RefreshCw size={13}/>重新读取</button></div>}
    {comparison&&<details className="research-notes-conflict" open><summary>磁盘当前内容 · {noteName(comparison)}</summary><div className="research-note-markdown"><AiMarkdown text={comparison.content||'（空记录）'}/></div></details>}
-   {trashOpen&&<section className="research-notes-trash" id={trashId} aria-label={`${label}回收站`}><header><strong>回收站</strong><button type="button" className="academic-secondary" onClick={()=>setTrashOpen(false)}>收起</button></header>{recycled.length?recycled.map(entry=><article key={entry.id}><div><strong>{noteName(entry)}</strong><small>{prettyDate(entry.deletedAt)}{entry.status==='interrupted'?' · 待核对':''}</small>{entry.error&&<p>{entry.error}</p>}</div><button type="button" className="academic-secondary" aria-label={`下载回收副本“${noteName(entry)}”`} onClick={()=>void downloadDeleted(entry)}>下载副本</button><button type="button" className="academic-secondary" aria-label={`恢复“${noteName(entry)}”`} disabled={working||!!pendingDelete||!entry.undoable} onClick={()=>void restore(entry)}><RotateCcw size={13}/>恢复</button></article>):<p>回收站为空。</p>}</section>}
+   {trashOpen&&<section className="research-notes-trash" id={trashId} aria-label={`${label}回收站`}><header><strong>回收站</strong><button type="button" className="academic-secondary" onClick={()=>setTrashOpen(false)}>收起</button></header>{recycled.length?recycled.map(entry=><article key={recordKey(entry)}><div><strong>{trashName(entry)}</strong><small>{prettyDate(entry.deletedAt)}{entry.status==='interrupted'?' · 待核对':''}</small>{entry.error&&<p>{entry.error}</p>}</div><button type="button" className="academic-secondary" aria-label={`下载回收副本“${trashName(entry)}”`} onClick={()=>void downloadDeleted(entry)}>下载副本</button><button type="button" className="academic-secondary" aria-label={`恢复“${trashName(entry)}”`} disabled={working||!!pendingDelete||!entry.undoable} onClick={()=>void restore(entry)}><RotateCcw size={13}/>恢复</button></article>):<p>回收站为空。</p>}</section>}
    {loading?<div className="research-notes-empty" role="status"><LoaderCircle size={20} className="spin"/>正在读取记录…</div>:document?<NoteEditor
-    key={`${topicId}:${section}:${document.id}`} initial={document} endpoint={endpoint} draftKey={`${selectionKey}:${document.id}:draft`}
+    key={draftKey(topicId,document)} initial={document} endpoint={noteEndpoint(topicId,document.section)} draftKey={draftKey(topicId,document)}
+    onEvidence={onEvidence&&((observation)=>onEvidence({title:displayName(document),observation,source:evidenceSource(document)}))}
     onSaved={saved} onGuardChange={setEditorGuard} listToggle={compactToggle} picker={picker} createButton={isTopicNote?undefined:compactCreate}
     appendRequest={appendRequest} onAppendConsumed={onAppendConsumed} editorLabel={isTopicNote?'课题笔记内容':'Markdown 内容'}
     label={label} sidebarTools={isTopicNote?topicTools:undefined} readOnly={working||!!pendingDelete} onDelete={()=>void remove(document)}/>:<>
@@ -243,13 +300,14 @@ export default function ResearchNotes({topicId,section,onGuardChange,onRefresh,o
  </div>;
 }
 
-function NoteEditor({initial,endpoint,draftKey,onSaved,onGuardChange,listToggle,picker,createButton,appendRequest,onAppendConsumed,editorLabel,label,sidebarTools,readOnly,onDelete}:{initial:ResearchNoteDocument;endpoint:string;draftKey:string;onSaved:(value:ResearchNoteDocument)=>void;onGuardChange:(guard:SaveGuard|undefined)=>void;listToggle:ReactNode;picker:ReactNode;createButton:ReactNode;appendRequest?:ResearchNoteAppend;onAppendConsumed?:(id:string)=>void;editorLabel:string;label:string;sidebarTools?:HTMLElement|null;readOnly:boolean;onDelete:()=>void}){
+function NoteEditor({initial,onEvidence,endpoint,draftKey,onSaved,onGuardChange,listToggle,picker,createButton,appendRequest,onAppendConsumed,editorLabel,label,sidebarTools,readOnly,onDelete}:{initial:ResearchNoteDocument;onEvidence?:(observation:string)=>void;endpoint:string;draftKey:string;onSaved:(value:ResearchNoteDocument)=>void;onGuardChange:(guard:SaveGuard|undefined)=>void;listToggle:ReactNode;picker:ReactNode;createButton:ReactNode;appendRequest?:ResearchNoteAppend;onAppendConsumed?:(id:string)=>void;editorLabel:string;label:string;sidebarTools?:HTMLElement|null;readOnly:boolean;onDelete:()=>void}){
  const [content,setContent]=useState(initial.content),[base,setBase]=useState(initial);
  const [saving,setSaving]=useState(false),[error,setError]=useState(''),[draftWarning,setDraftWarning]=useState(''),[conflict,setConflict]=useState<ResearchNoteDocument>();
  const [initialized,setInitialized]=useState(false);
  const [damagedDraft,setDamagedDraft]=useState<string>();
  const [assistantToolbar,setAssistantToolbar]=useState<HTMLDivElement|null>(null);
  const actions=useRef<HTMLDetailsElement>(null);
+ const selection=useRef<NoteTextSelection|null>(null);
  useEffect(()=>{
   const closeOutside=(event:PointerEvent)=>{
    const menu=actions.current;
@@ -373,6 +431,13 @@ function NoteEditor({initial,endpoint,draftKey,onSaved,onGuardChange,listToggle,
  }
  const inSidebar=sidebarTools!==undefined;
  const saveText=saving?'保存中…':error?'保存待处理':dirty?'编辑中':'已保存';
+ async function linkEvidence(){
+  const range=selection.current;
+  const observation=range?text.current.slice(range.selectionStart,range.selectionEnd):'';
+  closeActions();
+  if(observation.length>50000){setError('所选内容超过 50000 字符，请缩小选区后再关联。');return;}
+  if(await flush()&&alive.current)onEvidence?.(observation);
+ }
  const noteActions=<div className="research-notes-actions">
    <div className="note-assistant note-assistant-slot" ref={setAssistantToolbar}/>
    {createButton}
@@ -381,6 +446,7 @@ function NoteEditor({initial,endpoint,draftKey,onSaved,onGuardChange,listToggle,
    }}>
     <summary className="academic-icon" title={`当前${label}操作`} aria-label={`当前${label}操作`}><MoreHorizontal size={18}/></summary>
     <div className="research-note-menu-panel">
+     {onEvidence&&<button type="button" disabled={readOnly||!content.trim()||!!conflict} onClick={()=>void linkEvidence()}><BookMarked size={15}/>关联为论文证据</button>}
      <button type="button" onClick={()=>{closeActions();download();}}><Download size={15}/>下载 Markdown</button>
      <button type="button" className="research-note-delete" disabled={readOnly} onClick={()=>{closeActions();onDelete();}}><Trash2 size={15}/>移至回收站</button>
      <div className="research-note-file-meta">
@@ -407,7 +473,7 @@ function NoteEditor({initial,endpoint,draftKey,onSaved,onGuardChange,listToggle,
   {draftWarning&&<div className="research-notes-warning" role="status">{draftWarning}{damagedDraft!==undefined&&<button type="button" className="academic-secondary" onClick={()=>downloadText('window-draft-recovery.json',damagedDraft)}>下载原始窗口草稿</button>}</div>}
   <div className="research-notes-editor" onKeyDown={handleEditorKeyDown}>
    {content&&!content.trim()&&<p className="research-notes-blank-hint" aria-hidden="true">直接开始记录…</p>}
-   <ResearchTextEditor assistantToolbar={assistantToolbar} autoFocus={!initial.legacy&&!initial.content} aria-label={editorLabel} readOnly={readOnly} spellCheck={false} maxLength={100000} value={content} onChange={edit} placeholder="直接开始记录…"/>
+   <ResearchTextEditor textSelectionRef={selection} assistantToolbar={assistantToolbar} autoFocus={!initial.legacy&&!initial.content} aria-label={editorLabel} readOnly={readOnly} spellCheck={false} maxLength={100000} value={content} onChange={edit} placeholder="直接开始记录…"/>
   </div>
   {conflict&&<details className="research-notes-conflict" open><summary>磁盘当前内容 · {prettyDate(conflict.updatedAt)}</summary><div className="research-note-markdown"><AiMarkdown text={conflict.content||'（空记录）'}/></div></details>}
  </>;

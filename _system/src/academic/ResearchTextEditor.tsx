@@ -3,13 +3,15 @@ import {useImperativeHandle,useRef,type ComponentProps,type KeyboardEventHandler
 import NoteAssistant,{type NoteTextSelection} from './NoteAssistant';
 import MarkdownEditor from './MarkdownEditor';
 /** Persistence stays with the owning record, including AI edits and Markdown input. */
-export default function ResearchTextEditor({onChange,value,ref,assistantToolbar,...props}:Omit<ComponentProps<'textarea'>,'onChange'|'value'>&{
+export default function ResearchTextEditor({onChange,value,ref,textSelectionRef,assistantToolbar,...props}:Omit<ComponentProps<'textarea'>,'onChange'|'value'>&{
     value: string;
     onChange: (value: string) => void;
+    textSelectionRef?: React.RefObject<NoteTextSelection|null>;
     assistantToolbar?: HTMLElement|null;
 }) {
     const editor = useRef<HTMLTextAreaElement>(null);
-    const selection=useRef<NoteTextSelection|null>(null);
+    const fallbackSelection=useRef<NoteTextSelection|null>(null);
+    const selection=textSelectionRef??fallbackSelection;
     const plain=props.rows===1;
     useImperativeHandle(ref,()=>editor.current!,[plain]);
     const label=props['aria-label']||'当前笔记';

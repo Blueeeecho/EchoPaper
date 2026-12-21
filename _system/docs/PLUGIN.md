@@ -19,6 +19,8 @@ node dist/cli.mjs ui --section library --no-open
 | 工作区 | `home`、`topics`、`experiments`、`results`、`papers`、`library`、`progress`、`presentations` |
 | 单篇论文 | `writing`、`reviews`、`submissions`、`history`、`settings`、`backups` |
 
+工作区导航显示七项，CLI 兼容八个工作区入口。 `--section experiments` 和兼容入口 `--section results` 均打开「实验与结果」的「实验记录」标签。可在页面切换到「论文证据」。
+
 `--file` 可在写作页定位插件可读的论文文本。只取链接时加 `--no-open`。命令会通过本机回环地址核实工作区和工作台能力，`--port 4173` 可限定检查某个端口。工作台未运行时，请先打开原应用。在可信源码目录中也可显式使用 `ui --start` 调用该目录的启动脚本，首次启动可能安装依赖、构建网页并启动本机服务。`--port` 和 `--start` 不能同时使用。
 
 打开工作台和启动服务仅由 CLI 提供。宿主获准的读写范围只适用于插件工具，浏览器中的用户仍按原工作台权限操作。

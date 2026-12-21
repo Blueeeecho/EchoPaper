@@ -31,6 +31,6 @@ export function continueResearch(topic:ResearchTopic,papers:readonly Project[]):
   if(linked.length===1)return{path:`/papers/${encodeURIComponent(linked[0].id)}/writing`,label:'继续写作'};
   return{path:`/topics?topic=${encodeURIComponent(topic.id)}`,label:linked.length?'选择关联论文':'关联论文'};
  }
- const section=topic.stage==='experiments'?'experiments':topic.stage==='results'?'results':'topics';
+ const section=topic.stage==='experiments'||topic.stage==='results'?'experiments':'topics';
  return{path:`/${section}?topic=${encodeURIComponent(topic.id)}`,label:'继续研究'};
 }

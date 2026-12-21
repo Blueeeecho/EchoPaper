@@ -1,3 +1,4 @@
+import {RESEARCH_STAGES,RESEARCH_STAGE_OPTIONS,visibleResearchStage} from '../shared/workspace-types';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import type {ResearchTopic} from '../shared/workspace-types';
@@ -39,4 +40,11 @@ test('continue writing selects a sole active linked paper and never an unrelated
  assert.deepEqual(continueResearch(t,[paper('old',{archived:true})]),{path:'/topics?topic=b',label:'关联论文'});
  assert.deepEqual(continueResearch({...t,paperIds:['p','q']},[paper('p'),paper('q')]),{path:'/topics?topic=b',label:'选择关联论文'});
  assert.deepEqual(continueResearch(topic('b',{stage:'experiments'}),[]),{path:'/experiments?topic=b',label:'继续研究'});
+ assert.deepEqual(continueResearch(topic('b',{stage:'results'}),[]),{path:'/experiments?topic=b',label:'继续研究'});
+});
+
+test('legacy result stages use the single experiment and result option',()=>{
+ assert.deepEqual(RESEARCH_STAGE_OPTIONS,['ideation','experiments','writing']);
+ assert.equal(visibleResearchStage('results'),'experiments');
+ assert.equal(RESEARCH_STAGES.results,RESEARCH_STAGES.experiments);
 });

@@ -16,7 +16,7 @@ The host can send returned excerpts to a model. Use the narrowest useful project
 
 Run `node dist/cli.mjs ui --section papers` to open the paper list on this machine. The command verifies that the running workbench serves the bound workspace. It uses that installation's interface, research features and user permissions. The ZIP includes the launcher. The original application supplies the UI and its local HTTP service. MCP uses stdio and works independently of that service.
 
-- Use `ui` to open the overview or, for a project binding, the writing view. Use `ui --file manuscript/main.tex` with a project binding to open a readable manuscript file. Run `help` for all sections.
+- Use `ui` to open the overview or, for a project binding, the writing view. Use `ui --file manuscript/main.tex` with a project binding to open a readable manuscript file. Run `help` for all sections. The workspace navigation displays seven items and the CLI accepts eight workspace section IDs. Both `--section experiments` and the compatibility alias `--section results` open the experiment-record list, where you can switch to the paper-evidence tab.
 - Add `--no-open` to print the verified URL. Use `--port 4173` to check only that port.
 - If the workbench is closed, launch EchoPaper or use `ui --start` only with a trusted source checkout. This runs its local startup script, which may install dependencies and build the web app. Choose either `--start` or `--port`. MCP tools cannot launch the workbench.
 
