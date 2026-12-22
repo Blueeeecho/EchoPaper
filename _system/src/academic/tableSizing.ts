@@ -3,6 +3,23 @@ import {beginPaneDrag} from '../paneResize';
 
 type Axis = 'columns' | 'rows';
 type Sizes = Record<Axis, number[]>;
+type Hidden = Record<Axis, Set<number>>;
+export interface TableLayoutSnapshot extends Sizes {
+  hiddenColumns: number[];
+  hiddenRows: number[];
+}
+
+function readHidden(indexes: unknown, axis: Axis, length: number) {
+  const hidden = new Set<number>();
+  if (!Array.isArray(indexes)) return hidden;
+  for (const index of indexes) {
+    if (!Number.isInteger(index) || index < (axis === 'rows' ? 1 : 0) || index >= length) continue;
+    hidden.add(index);
+  }
+  if (axis === 'columns' && hidden.size === length) hidden.delete(0);
+  return hidden;
+}
+
 const minimum = {columns: 48, rows: 28};
 const maximum = 2048;
 const clamp = (axis: Axis, value: number) => Math.max(minimum[axis], Math.min(maximum, Math.round(value)));
@@ -28,16 +45,25 @@ export function resizeTableAxis(values: number[], index: number, delta: number) 
   return next;
 }
 
-interface Edge {
-  axis: Axis;
-  index: number;
-  handle: HTMLDivElement;
+interface EdgeBounds {
   start: number;
   size: number;
 }
 
+interface Edge extends EdgeBounds {
+  axis: Axis;
+  index: number;
+  handle: HTMLDivElement;
+}
+
 /** One divider per row or column. The overlay leaves cell text, links and selections alone. */
-export function attachTableSizing(view: EditorView, table: HTMLTableElement, slot: number) {
+export function attachTableSizing(
+  view: EditorView,
+  table: HTMLTableElement,
+  slot: number,
+  onLayout?: (layer: HTMLDivElement, columns: ReadonlyArray<EdgeBounds>, rows: ReadonlyArray<EdgeBounds>) => void,
+  initial?: TableLayoutSnapshot
+) {
   const scroller = table.parentElement!;
   const block = scroller.closest('.note-table-block');
   const toolbar = block?.querySelector('.note-table-paragraphs');
@@ -48,7 +74,26 @@ export function attachTableSizing(view: EditorView, table: HTMLTableElement, slo
   const key = note && `${note}:table-size:v1:${slot}`;
   let saved: string | null = null;
   try { if (key) saved = localStorage.getItem(key); } catch { /* Preferences are optional. */ }
+  const matches = initial && initial.columns.length === headers.length && initial.rows.length === rows.length;
+  if (matches) saved = JSON.stringify(initial);
   const sizes = readTableSizes(saved, headers.length, rows.length);
+  let preferences: Partial<TableLayoutSnapshot> | null = null;
+  try { preferences = saved ? JSON.parse(saved) : null; } catch { /* Leave all axes visible. */ }
+  const hidden: Hidden = {
+    rows: readHidden(preferences?.hiddenRows, 'rows', rows.length),
+    columns: readHidden(preferences?.hiddenColumns, 'columns', headers.length)
+  };
+  const snapshot = (): TableLayoutSnapshot => ({
+    columns: sizes.columns.slice(),
+    rows: sizes.rows.slice(),
+    hiddenColumns: [...hidden.columns],
+    hiddenRows: [...hidden.rows]
+  });
+  function replaceHidden(axis: Axis, indexes: unknown) {
+    const next = readHidden(indexes, axis, sizes[axis].length);
+    hidden[axis].clear();
+    for (const index of next) hidden[axis].add(index);
+  }
   const custom = () => sizes.columns.some(Boolean) || sizes.rows.some(Boolean);
   const reset = document.createElement('button');
   reset.type = 'button';
@@ -69,18 +114,18 @@ export function attachTableSizing(view: EditorView, table: HTMLTableElement, slo
     reset.disabled = !custom();
     if (!key) return;
     try {
-      if (custom()) localStorage.setItem(key, JSON.stringify(sizes));
+      if (custom() || hidden.rows.size || hidden.columns.size) localStorage.setItem(key, JSON.stringify(snapshot()));
       else localStorage.removeItem(key);
     } catch { /* Keep the current layout even when browser storage is unavailable. */ }
   }
 
   // Freeze the other columns at their measured widths so dragging one edge doesn't move its neighbours.
   function applyColumns() {
-    const fixed = sizes.columns.some(Boolean);
+    const fixed = sizes.columns.some((size, i) => size && !hidden.columns.has(i));
     table.classList.toggle('note-sized-columns', fixed);
     const widths = sizes.columns.map((size, i) => size || automatic[i]);
     headers.forEach((cell, i) => { cell.style.width = fixed ? widths[i] + 'px' : ''; });
-    table.style.width = fixed ? widths.reduce((sum, width) => sum + width, 0) + 'px' : '';
+    table.style.width = fixed ? widths.reduce((sum, width, i) => sum + (hidden.columns.has(i) ? 0 : width), 0) + 'px' : '';
   }
   function applyRow(i: number) {
     const size = sizes.rows[i];
@@ -138,7 +183,7 @@ export function attachTableSizing(view: EditorView, table: HTMLTableElement, slo
   function targets(event: MouseEvent, edge: Edge) {
     if (edge.axis === 'columns') return [edge];
     const x = event.clientX - layer.getBoundingClientRect().left;
-    const column = columns.find(item => Math.abs(item.start + item.size - x) <= 5);
+    const column = columns.find(item => !hidden.columns.has(item.index) && Math.abs(item.start + item.size - x) <= 5);
     return column ? [edge, column] : [edge];
   }
   for (const line of lines) {
@@ -148,7 +193,7 @@ export function attachTableSizing(view: EditorView, table: HTMLTableElement, slo
   }
 
   function start(event: PointerEvent, edge: Edge) {
-    if (event.button !== 0 || !event.isPrimary || !automatic.length) return;
+    if (event.button !== 0 || !event.isPrimary || !automatic.length || hidden[edge.axis].has(edge.index)) return;
     event.preventDefault();
     event.stopPropagation();
     stop?.();
@@ -181,7 +226,10 @@ export function attachTableSizing(view: EditorView, table: HTMLTableElement, slo
     const natural = !table.classList.contains('note-sized-columns');
     if (natural) {
       automatic = headers.map(cell => cell.getBoundingClientRect().width);
-      if (sizes.columns.some(Boolean)) { applyColumns(); rect = table.getBoundingClientRect(); }
+      if (sizes.columns.some((size, i) => size && !hidden.columns.has(i))) {
+        applyColumns();
+        rect = table.getBoundingClientRect();
+      }
     }
     const bounds = [...headers, ...rows].map(element => element.getBoundingClientRect());
     layer.style.left = table.offsetLeft + 'px';
@@ -189,6 +237,11 @@ export function attachTableSizing(view: EditorView, table: HTMLTableElement, slo
     layer.style.width = rect.width + 'px';
     layer.style.height = rect.height + 'px';
     all.forEach((edge, i) => {
+      if (hidden[edge.axis].has(edge.index)) {
+        edge.start = 0;
+        edge.size = 0;
+        return;
+      }
       const vertical = edge.axis === 'columns';
       const box = bounds[i];
       const start = vertical ? box.left - rect.left : box.top - rect.top;
@@ -201,7 +254,48 @@ export function attachTableSizing(view: EditorView, table: HTMLTableElement, slo
       edge.handle.setAttribute('aria-valuemax', String(Math.max(maximum, Math.round(size))));
       edge.handle.setAttribute('aria-valuetext', Math.round(size) + ' 像素');
     });
+    onLayout?.(layer, columns, lines);
   }
+  function applyVisibility() {
+    rows.forEach((row, i) => {
+      row.hidden = hidden.rows.has(i);
+      Array.from(row.cells).forEach((cell, column) => { cell.hidden = hidden.columns.has(column); });
+    });
+    for (const edge of all) {
+      edge.handle.hidden = hidden[edge.axis].has(edge.index);
+      edge.handle.classList.remove('at-corner');
+    }
+  }
+
+  function updateVisibility(axis: Axis) {
+    stop?.();
+    applyVisibility();
+    if (axis === 'columns') {
+      // Re-measure natural widths, including any newly visible columns.
+      table.classList.remove('note-sized-columns');
+      table.style.removeProperty('width');
+      for (const cell of headers) cell.style.removeProperty('width');
+    }
+    measure();
+    save();
+    view.requestMeasure();
+  }
+
+  function remap(axis: Axis, order: (number | null)[]) {
+    stop?.();
+    const oldSizes = sizes[axis];
+    const nextHidden: number[] = [];
+    sizes[axis] = order.map((oldIndex, index) => {
+      if (oldIndex === null) return 0;
+      if (hidden[axis].has(oldIndex)) nextHidden.push(index);
+      return oldSizes[oldIndex] ?? 0;
+    });
+    replaceHidden(axis, nextHidden);
+    save();
+  }
+
+  if (matches) save();
+  applyVisibility();
   rows.forEach((_, i) => applyRow(i));
   const observer = new ResizeObserver(measure);
   const frame = requestAnimationFrame(() => {
@@ -209,9 +303,41 @@ export function attachTableSizing(view: EditorView, table: HTMLTableElement, slo
     for (const element of [table, ...headers, ...rows]) observer.observe(element);
   });
   return {
+    hidden,
+    hide(axis: Axis, indexes: number[]) {
+      const previousSize = hidden[axis].size;
+      const length = sizes[axis].length;
+      for (const index of indexes) {
+        if (!Number.isInteger(index) || index < (axis === 'rows' ? 1 : 0) || index >= length) continue;
+        if (axis === 'columns' && hidden.columns.size >= length - 1) break;
+        hidden[axis].add(index);
+      }
+      if (hidden[axis].size === previousSize) return;
+      updateVisibility(axis);
+    },
+    show(axis: Axis, indexes?: number[]) {
+      const previousSize = hidden[axis].size;
+      if (indexes) {
+        for (const index of indexes) hidden[axis].delete(index);
+      } else {
+        hidden[axis].clear();
+      }
+      if (hidden[axis].size !== previousSize) updateVisibility(axis);
+    },
+    remap,
     shift(axis: Axis, index: number, delta: number) {
-      if (!sizes[axis].some(Boolean)) return;
-      sizes[axis] = resizeTableAxis(sizes[axis], index, delta);
+      const order: (number | null)[] = sizes[axis].map((_, i) => i);
+      if (delta > 0) order.splice(index, 0, ...Array<null>(delta).fill(null));
+      if (delta < 0) order.splice(index, -delta);
+      remap(axis, order);
+    },
+    snapshot,
+    restoreLayout(layout: TableLayoutSnapshot) {
+      stop?.();
+      sizes.columns = layout.columns.slice();
+      sizes.rows = layout.rows.slice();
+      replaceHidden('columns', layout.hiddenColumns);
+      replaceHidden('rows', layout.hiddenRows);
       save();
     },
     destroy() {
@@ -226,6 +352,8 @@ export function attachTableSizing(view: EditorView, table: HTMLTableElement, slo
       table.style.removeProperty('width');
       for (const cell of headers) cell.style.removeProperty('width');
       for (const row of rows) {
+        row.hidden = false;
+        Array.from(row.cells).forEach(cell => { cell.hidden = false; });
         row.style.removeProperty('height');
         row.classList.remove('note-sized-row');
       }

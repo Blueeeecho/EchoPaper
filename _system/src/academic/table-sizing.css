@@ -1,3 +1,4 @@
+@import './grid-selection.css';
 /* Keep wide tables scrollable inside the note. Leave a hit area at the last two edges. */
 .markdown-editor .note-size-scroll {
   position: relative; min-width: 0; width: 100%; max-width: 100%; contain: inline-size;

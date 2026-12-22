@@ -1,8 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {EditorState} from '@codemirror/state';
+import {Compartment,EditorState} from '@codemirror/state';
 import {createElement} from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
+import {MarkdownGridWidget} from '../src/academic/MarkdownGridWidget';
+import {maxGridCells} from '../src/academic/markdownTable';
 import AiMarkdown from '../src/components/AiMarkdown';
 import {markdownDecorations,liveMarkdown,liveMarkdownExtensions,markdownFocus} from '../src/academic/markdownLivePreview';
 import {researchMarkdownLanguage} from '../src/academic/researchMarkdownLanguage';
@@ -55,15 +57,49 @@ test('compact heading compatibility stays outside fenced and indented code and l
  assert.ok(rendered.some(item=>item.to===content.length&&item.from===content.lastIndexOf(' ##')));
 });
 
-test('tables and formulas render as blocks and become editable in place when selected',()=>{
+test('top-level tables keep the editable grid when a selection enters or leaves them',()=>{
  const table='| 方法 | 结果 |\n| --- | --- |\n| 原方法 | 待验证 |';
  const content=table+'\n\n$$\nE=mc^2\n$$';
  const state=stateFor(content);
- assert.equal(decorations(state).filter(item=>item.spec.block&&item.spec.widget).length,2);
- const active=stateFor(content,table.indexOf('原方法'));
- const tables=decorations(active,true).filter(item=>item.spec.widget?.text===table);
- assert.equal(tables.length,0);
- assert.equal(active.doc.toString(),content);
+ const widgets=decorations(state).filter(item=>item.spec.block&&item.spec.widget);
+ assert.equal(widgets.length,2);
+ assert.ok(widgets[0].spec.widget instanceof MarkdownGridWidget);
+ const selected=state.update({selection:{anchor:table.indexOf('原方法')},effects:markdownFocus.of(true)}).state;
+ const afterBlur=selected.update({effects:markdownFocus.of(false)}).state;
+ for(const current of [selected,afterBlur]){
+  current.field(liveMarkdown).between(0,table.length,(from,to,value)=>{
+   assert.deepEqual([from,to],[0,table.length]);
+   assert.ok(value.spec.widget instanceof MarkdownGridWidget);
+  });
+  assert.equal(current.field(liveMarkdown).size,2);
+  assert.equal(current.doc.toString(),content);
+ }
+ const formula=stateFor(content,content.indexOf('E=mc'));
+ assert.equal(decorations(formula,true).filter(item=>item.spec.block&&item.spec.widget).length,1);
+});
+
+test('oversized tables retain the source reveal behavior',()=>{
+ const width=Math.ceil(Math.sqrt(maxGridCells));
+ const headers='|'+Array(width).fill(' A ').join('|')+'|';
+ const rules='|'+Array(width).fill(' --- ').join('|')+'|';
+ const table=[headers,rules,...Array(Math.floor(maxGridCells/width)).fill('| b |')].join('\n');
+ const state=stateFor(table,table.indexOf(' A ')+1);
+ assert.ok(decorations(state).some(item=>item.spec.widget?.text===table));
+ assert.ok(!decorations(state,true).some(item=>item.spec.widget?.text===table));
+});
+
+test('switching preview off preserves the Markdown document and selection',()=>{
+ const preview=new Compartment();
+ const doc='| A | B |\n| --- | --- |\n| a | b |';
+ const selection={anchor:doc.indexOf(' b ')};
+ const state=EditorState.create({doc,selection,extensions:[researchMarkdownLanguage,preview.of(liveMarkdownExtensions)]});
+ const source=state.update({effects:preview.reconfigure([])}).state;
+ assert.equal(source.field(liveMarkdown,false),undefined);
+ assert.equal(source.doc,state.doc);
+ assert.ok(source.selection.eq(state.selection));
+ const rendered=source.update({effects:preview.reconfigure(liveMarkdownExtensions)}).state;
+ assert.equal(rendered.field(liveMarkdown).size,1);
+ assert.equal(rendered.doc,source.doc);
 });
 
 test('code and images stay safe and are never treated as formula input',()=>{
