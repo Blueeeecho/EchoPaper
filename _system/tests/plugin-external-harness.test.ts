@@ -108,7 +108,9 @@ test('external harness disables the built-in assistant while preserving the work
   for (const url of ['/', '/index.html', '/paper/demo']) {
     const response = await app.inject(url);
     assert.equal(response.statusCode, 200, url);
-    assert.equal(response.body, originalHtml.replace('<head>', '<head><meta name="echopaper-harness" content="external">'));
+    const workspaceMeta = /<meta name="echopaper-workspace" content="[a-f0-9]{32}">/;
+    assert.match(response.body, workspaceMeta);
+    assert.equal(response.body.replace(workspaceMeta, ''), originalHtml.replace('<head>', '<head><meta name="echopaper-harness" content="external">'));
   }
   assert.equal((await app.inject('/assets/test.css')).body, '.page { color: navy }');
 

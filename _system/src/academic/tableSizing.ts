@@ -1,3 +1,4 @@
+import { workspaceLocal as localStorage } from '../workspaceScope';
 import type {EditorView} from '@codemirror/view';
 import {beginPaneDrag} from '../paneResize';
 

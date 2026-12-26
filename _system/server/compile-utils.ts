@@ -1,3 +1,4 @@
+import { registeredRoot } from './security.ts';
 import { paperPath, readBytes, isPrivateOutline } from './plugin/paths.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import { promises as fs, type BigIntStats } from 'node:fs';
@@ -29,8 +30,8 @@ function assertCompileLocation(relative: string): void {
 }
 export async function readProject(workspaceRoot: string, projectId: string): Promise<{ project: Project; directory: string }> {
   safeId(projectId, '论文编号');
-  const papers = path.join(workspaceRoot, 'papers');
-  const directory = path.join(papers, projectId);
+  const directory = await registeredRoot(workspaceRoot,projectId);
+  const papers = path.dirname(directory);
   try {
     const realPapers = await fs.realpath(papers);
     const realDirectory = await fs.realpath(directory);

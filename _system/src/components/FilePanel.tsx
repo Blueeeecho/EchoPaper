@@ -1,3 +1,4 @@
+import { workspaceLocal as localStorage } from '../workspaceScope';
 import { useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
 import { beginPaneDrag } from '../paneResize';
 

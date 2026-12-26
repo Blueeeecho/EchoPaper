@@ -1,3 +1,4 @@
+import {analysisRelative} from './paths.ts';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {randomUUID} from 'node:crypto';
@@ -40,7 +41,7 @@ export function registerAnalysisRoutes(app:FastifyInstance,workspaceRoot:string,
    progress.phase='reading';
    const answer=await gateway({projectId:`topic-${id}`,provider,model,messages:[{role:'system',content:'你是严谨的文献阅读助手。只依据提供的全文提取信息，保持引用可核对，输出符合要求的 JSON。'},{role:'user',content:analysisPrompt(pdf.pages,body.focus||'')}],tools:[],signal:controller.signal,onReserve:()=>{},onSettled:()=>{}});
    let article;try{article=parseArticleAnalysis(answer.text,pdf.pages,{resourceId:body.resourceId,filename:resource.resource.name,sourceHash:pdf.sourceHash,model:model.label});}catch(error){
-    const relative=`materials/${id}/文献分析/失败记录/${randomUUID()}.json`,file=await assertNoSymlinks(workspaceRoot,relative,true);await fs.mkdir(path.dirname(file),{recursive:true});await fs.writeFile(file,JSON.stringify({resourceId:body.resourceId,filename:resource.resource.name,sourceHash:pdf.sourceHash,model:model.label,failedAt:new Date().toISOString(),output:answer.text,error:(error as Error).message,...((error as HttpError).extra||{})},null,2),{flag:'wx'});throw new HttpError(422,(error as Error).message,{diagnosticPath:relative,...((error as HttpError).extra||{})});
+    const relative=analysisRelative(workspaceRoot,id,`失败记录/${randomUUID()}.json`),file=await assertNoSymlinks(workspaceRoot,relative,true);await fs.mkdir(path.dirname(file),{recursive:true});await fs.writeFile(file,JSON.stringify({resourceId:body.resourceId,filename:resource.resource.name,sourceHash:pdf.sourceHash,model:model.label,failedAt:new Date().toISOString(),output:answer.text,error:(error as Error).message,...((error as HttpError).extra||{})},null,2),{flag:'wx'});throw new HttpError(422,(error as Error).message,{diagnosticPath:relative,...((error as HttpError).extra||{})});
    }
    if(controller.signal.aborted)throw new HttpError(499,'阅读已停止，未保存本次结果。');maintenance.assertAvailable();
    const latest=await topic(id);if(!latest.resourceIds.includes(body.resourceId))throw new HttpError(409,'阅读期间文献已从课题移除，未保存本次结果。');
@@ -77,7 +78,7 @@ export function registerAnalysisRoutes(app:FastifyInstance,workspaceRoot:string,
    for(const source of sources)if(!latest.resourceIds.includes(source.resourceId)||(await options.workspace.resourceFile(source.resourceId)).hash!==source.sourceHash)throw new HttpError(409,'问答期间原文或课题关联发生变化，本次结果未保存。');
    maintenance.assertAvailable();progress.phase='saving';
    const result={question:body.question,answer:answer.text,model:model.label,sources,analysisHash:current.hash,createdAt:new Date().toISOString()};
-   const relative=`materials/${id}/文献分析/问答记录/${randomUUID()}.json`,file=await assertNoSymlinks(workspaceRoot,relative,true);await fs.mkdir(path.dirname(file),{recursive:true});await fs.writeFile(file,JSON.stringify(result,null,2),{flag:'wx'});
+   const relative=analysisRelative(workspaceRoot,id,`问答记录/${randomUUID()}.json`),file=await assertNoSymlinks(workspaceRoot,relative,true);await fs.mkdir(path.dirname(file),{recursive:true});await fs.writeFile(file,JSON.stringify(result,null,2),{flag:'wx'});
    return{...result,path:relative};
   }finally{active.delete(id);reply.raw.removeListener('close',disconnect);}
  });

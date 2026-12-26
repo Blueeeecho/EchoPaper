@@ -1,3 +1,4 @@
+import { workspaceLocal as localStorage } from './workspaceScope';
 import { mergeChats, type PersistedChat } from '../shared/chat-merge';
 import { api, ApiError, json } from './api';
 /** True when the merge carries user data the server file lacks (not only run status/version metadata). */

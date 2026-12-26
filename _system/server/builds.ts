@@ -1,3 +1,4 @@
+import { internalRoot, paperIds } from './layout.ts';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { tectonicExecutable } from './platform';
@@ -48,8 +49,7 @@ export function createBuildService(options: BuildServiceOptions): BuildService &
     record.completion.splice(0).forEach(resolve => resolve(clone(record.build)));
   };
   const ready = (async () => {
-    await fs.mkdir(path.join(workspaceRoot, 'papers'), { recursive: true });
-    for (const projectName of await fs.readdir(path.join(workspaceRoot, 'papers'))) {
+    for (const projectName of await paperIds(workspaceRoot)) {
       if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$/.test(projectName)) continue;
       if (options.onlyProject && projectName !== options.onlyProject) continue;
       let projectDirectory: string;
@@ -162,7 +162,7 @@ export function createBuildService(options: BuildServiceOptions): BuildService &
       const result = await runCompiler({
         compiler, cwd: path.join(record.directory, 'source'), output: path.join(record.directory, 'artifacts'), main: source.main, timeoutMs, signal: record.controller.signal,
         offline: record.build.offline,
-        resourceMirrorRoot: record.build.offline ? path.join(workspaceRoot, '_system', 'runtime', 'tectonic-bundles') : undefined,
+        resourceMirrorRoot: record.build.offline ? path.join(internalRoot(workspaceRoot), '_system', 'runtime', 'tectonic-bundles') : undefined,
         onSpawn: child => { record.child = child; if (record.cancelled) terminate(child); },
         onOutput: chunk => {
           record.build.log = (record.build.log + chunk).slice(-262144);

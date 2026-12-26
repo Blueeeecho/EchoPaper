@@ -1,10 +1,14 @@
 import { spawn } from 'node:child_process';
 import { promises as fs } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { academicPath, type AcademicRoute } from '../../src/academic/navigation.ts';
 import { findWorkspaceInstance, probeWorkspacePort, sameWorkspacePath } from '../../scripts/graceful-stop.mjs';
-import { assertNoSymlinks, HttpError, registeredRoot } from '../security.ts';
+import { internalRoot } from '../layout.ts';
+import { HttpError } from '../security.ts';
+import { contains } from '../workspace/paths.ts';
 import { readBytes, readPaperText } from './paths.ts';
-import type { Binding } from './profile.ts';
+import { assertBindingWorkspace, scopedPaperRoot, type Binding } from './profile.ts';
 
 type Options = { section?: string; file?: string; port?: number; start?: boolean };
 const sections = ['home','topics','experiments','results','papers','library','progress','presentations'] as const;
@@ -13,16 +17,16 @@ const projectViews = ['writing','reviews','submissions','history','settings','ba
 // Reuse the actual application's route encoder. There is no second frontend,
 // permission model, data store or HTTP listener inside the plugin.
 async function destination(binding: Binding, { section, file }: Options) {
-  const name = section ?? (binding.project ? 'writing' : 'home');
+  const name = section ?? (binding.project ? 'writing' : binding.topic ? 'topics' : 'home');
   const top = sections.find(item => item === name);
   if (file !== undefined && name !== 'writing') throw new HttpError(400, '--file requires a paper and its writing view.');
-  if (top) return academicPath({section:top});
+  if (top) return academicPath({section:top,topicId:binding.topic});
   const paperView = projectViews.find(item => item === name);
   if (!paperView) throw new HttpError(400, 'Unknown workbench section.');
   if (!binding.project) throw new HttpError(400, 'Use a paper binding or --workspace with --project ID for this view.');
   const route: AcademicRoute = {section:'papers',paperId:binding.project,paperView};
+  const root = await scopedPaperRoot(binding, binding.project);
   if (file !== undefined) {
-    const root = await registeredRoot(binding.workspace,binding.project);
     route.paperFile = (await readPaperText(root,file)).path;
   }
   return academicPath(route);
@@ -30,21 +34,40 @@ async function destination(binding: Binding, { section, file }: Options) {
 
 async function savedPort(workspace: string) {
   try {
-    const marker = JSON.parse((await readBytes(workspace,'_system/runtime/instance.json',8192)).toString('utf8'));
+    const marker = JSON.parse((await readBytes(internalRoot(workspace),'_system/runtime/instance.json',8192)).toString('utf8'));
     if (sameWorkspacePath(workspace,marker.root)) return marker.port;
   } catch { /* A stale or missing marker can be recovered through the normal launcher ports. */ }
 }
 
-// Starting a checkout executes local code. This path is CLI-only, requires
-// --start, and is never reached from an MCP request or an ordinary URL lookup.
-async function startOriginal(workspace: string) {
-  const launcher = await assertNoSymlinks(workspace,'_system/scripts/control.mjs',true);
-  if (!await fs.stat(launcher).then(s=>s.isFile(),()=>false)) {
-    throw new HttpError(404,'The full workbench is not installed here. Start EchoPaper Desktop with this workspace first.');
+async function installedInsideWorkspace(workspace: string, launcher: string) {
+  const selected = await fs.stat(workspace);
+  for (let parent = path.dirname(launcher); ; parent = path.dirname(parent)) {
+    const dir = await fs.stat(parent);
+    if (dir.dev === selected.dev && dir.ino === selected.ino) return true;
+    if (path.dirname(parent) === parent) return false;
   }
+}
+
+async function startOriginal(workspace: string) {
+  // A standalone bundle may only use an installation explicitly provided by the caller.
+  const sourceLauncher = import.meta.url.endsWith('/server/plugin/ui.ts')
+    ? fileURLToPath(new URL('../../scripts/control.mjs', import.meta.url)) : undefined;
+  const configured = process.env.ECHOPAPER_CONTROL_PATH;
+  if (configured && (!path.isAbsolute(configured) || path.basename(configured)!=='control.mjs'))
+    throw new HttpError(400,'ECHOPAPER_CONTROL_PATH must be the absolute path to an installed control.mjs.');
+  // Only the copy shipped inside a signed-layout app may auto-discover its companion.
+  const bundledLauncher = import.meta.url.endsWith('.app/Contents/Resources/workbench/plugin/dist/cli.mjs')
+    ? fileURLToPath(new URL('../../_system/scripts/control.mjs',import.meta.url)) : undefined;
+  const candidate = configured || sourceLauncher || bundledLauncher;
+  if (!candidate || !await fs.lstat(candidate).then(s=>s.isFile(),()=>false))
+    throw new HttpError(404,'Open this workspace in EchoPaper Desktop or set ECHOPAPER_CONTROL_PATH to the installed control.mjs.');
+  const launcher = await fs.realpath(candidate);
+  const trustedSource = sourceLauncher && await fs.realpath(sourceLauncher).catch(()=>undefined);
+  if (launcher!==trustedSource && (contains(workspace,candidate) || await installedInsideWorkspace(workspace,launcher)))
+    throw new HttpError(403,'The selected data workspace cannot supply its own control.mjs.');
   await new Promise<void>((resolve,reject)=>{
-    const child = spawn(process.execPath,[launcher,'start','--no-open'],{
-      cwd:workspace,env:{...process.env,ECHOPAPER_EXTERNAL_HARNESS:'1'},stdio:['ignore',process.stderr,process.stderr],windowsHide:true,shell:false,
+    const child = spawn(process.execPath,[launcher,'start','--workspace',workspace,'--plugin','--no-open'],{
+      cwd:path.dirname(path.dirname(launcher)),stdio:['ignore',process.stderr,process.stderr],windowsHide:true,shell:false,
     });
     child.once('error',reject);
     child.once('exit',code=>code===0 ? resolve() : reject(new HttpError(503,'The workbench could not start. Check the original launcher output.')));
@@ -56,6 +79,7 @@ export async function workbenchUrl(binding: Binding, options: Options = {}): Pro
   if (port!==undefined && (!Number.isInteger(port)||port<1024||port>65535||start)) {
     throw new HttpError(400,'Choose an existing --port from 1024 to 65535 or use --start.');
   }
+  await assertBindingWorkspace(binding);
   const route = await destination(binding,options);
   const { workspace } = binding;
   const locate = async () => port !== undefined
@@ -69,8 +93,10 @@ export async function workbenchUrl(binding: Binding, options: Options = {}): Pro
   if (!instance || instance.health.capabilities?.academicWorkspace !== true) {
     throw new HttpError(409,port !== undefined
       ? 'This port does not identify the full EchoPaper workbench for the selected workspace.'
-      : 'Start the full workbench for this workspace. On a trusted EchoPaper source checkout you can use ui --start.');
+      : 'Open this workspace in EchoPaper Desktop or use ui --start with an installed launcher.');
   }
+  if (binding.workspaceId && (!('workspaceId' in instance.health) || instance.health.workspaceId !== binding.workspaceId))
+    throw new HttpError(409, 'The running workbench belongs to a different workspace identity. Reopen the selected workspace.');
   // A healthy API can run without a built frontend. Verify the page before
   // offering its URL, without following redirects off the loopback origin.
   const base = 'http://127.0.0.1:'+instance.port+'/';
@@ -80,6 +106,7 @@ export async function workbenchUrl(binding: Binding, options: Options = {}): Pro
   if (!shell?.ok || !/^text\/html(?:;|$)/i.test(shell.headers.get('content-type') ?? '')) {
     throw new HttpError(503, 'The workbench API is running but its web page is unavailable. Check the installed app or build its frontend.');
   }
+  await assertBindingWorkspace(binding);
   return base+'?plugin=1#'+route;
 }
 

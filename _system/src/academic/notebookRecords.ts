@@ -1,3 +1,4 @@
+import { workspaceSession as sessionStorage } from '../workspaceScope';
 import type {ResearchNoteSection,ResearchNoteSummary,ResearchNoteTrashEntry} from '../../shared/research-notes';
 import type {ResearchWorkTarget} from '../../shared/research-targets';
 import {api} from '../api';

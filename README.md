@@ -18,6 +18,14 @@ node _system/release-plugin/echopaper/dist/cli.mjs project DEMO --workspace "$PW
 
 The build outputs `_system/release-plugin/echopaper.zip`. Unpack it on the execution host, then use the [host setup instructions](_system/plugin/README.md). The [plugin workflow](.github/workflows/plugin.yml) also packages the portable ZIP as the `echopaper-plugin` artifact. The desktop installer is a separate distribution.
 
+## Choose a workspace
+
+Use the [macOS launcher](_system/native/README.md) to open an existing workspace or initialize an empty folder. The app remembers your last workspace. Switching folders leaves other workspaces available in their browser tabs. The app supplies the program, plugin and default skill.
+
+Each topic has a directory for notes (`问题与选题/`), literature (`文献/`), materials (`资料/`), experiments and evidence (`实验与结果/`), papers (`写作/<paper-id>/`) and slides (`汇报/`). Each paper keeps its own `manuscript/`. Include hidden `.echopaper/` metadata when moving a workspace. Relink external folders on a new device. Host logins and Keychain credentials stay on the original device.
+
+You can continue to use an existing `papers/` workspace. To migrate, save and close its editors, wait for background jobs to finish and choose **文件 → 迁移旧工作区…** in the launcher. Review the inventory and select a new destination outside the source. Migration verifies the copy and keeps the source intact. Continue editing only in the new workspace and update the host's `--workspace` argument. Old backups remain in the source workspace. Restore archives into the matching layout.
+
 ## What you can do with it
 
 - **Read papers without losing context**: Connect your local paper folders to browse titles, translated Chinese titles, venues/years, and keywords at a glance, search across originals and translations, and read PDFs side-by-side with translations and Markdown notes.

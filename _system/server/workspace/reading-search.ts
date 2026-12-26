@@ -1,3 +1,4 @@
+import {internalRoot} from '../layout.ts';
 import fs from 'node:fs/promises';
 import {DOMParser} from '@xmldom/xmldom';
 import {buildBilingualDocument,type DocumentLayout} from '../../shared/bilingual';
@@ -24,7 +25,7 @@ export const searchTerms=(query:string)=>[...new Set(normalize(query).split(' ')
 const file=async(root:string,id:string,kind:'layout'|'translation'|'search')=>{
  if(!safeId.test(id))throw Error('资料ID无效。');
  const relative=kind==='search'?`workspace/reading-search/${id}.json`:`workspace/reading-layout/${id}${kind==='translation'?'.translations':''}.json`;
- return assertNoSymlinks(root,relative,true);
+ return assertNoSymlinks(internalRoot(root),relative,true);
 };
 async function readJson<T>(filename:string):Promise<T|null>{try{return JSON.parse(await fs.readFile(filename,'utf8'));}catch(error:any){if(error.code==='ENOENT')return null;throw error;}}
 function tableText(html:string):string{

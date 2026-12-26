@@ -2,6 +2,7 @@ import { randomBytes, createHmac } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { internalRoot } from '../layout.ts';
 import { assertNoSymlinks, HttpError } from '../security.ts';
 import type { Operation } from './tools.ts';
 
@@ -46,6 +47,7 @@ export function proof(secret:string, challenge:string) {
 }
 
 export async function claimWorkbench(workspace:string) {
+  workspace=internalRoot(workspace);
   let release=await tryLease(workspace);
   for (let i=0; !release && i<50; i++) {
     await delay(100);
@@ -74,7 +76,7 @@ export async function claimWorkbench(workspace:string) {
   };
 }
 
-async function forward(owner:Owner, op:Operation) {
+async function forward(owner:Owner, op:Operation, validate:()=>Promise<void>) {
   const {port,secret}=owner;
   if (!Number.isInteger(port) || port<1024 || port>65535 || !/^[0-9a-f]{64}$/.test(secret)) throw busy();
   const url='http://127.0.0.1:'+port+'/api/plugin';
@@ -83,6 +85,7 @@ async function forward(owner:Owner, op:Operation) {
     const response=await fetch(url+'/challenge/'+challenge,{redirect:'error',signal:AbortSignal.timeout(2500)});
     if (!response.ok || (await response.json()).proof!==proof(secret,challenge)) throw busy();
   } catch { throw busy(); }
+  await validate();
   // Do not retry a dispatched mutation, including after a timeout.
   try {
     const response=await fetch(url+'/command',{method:'POST',redirect:'error',signal:AbortSignal.timeout(60000),
@@ -96,18 +99,20 @@ async function forward(owner:Owner, op:Operation) {
   }
 }
 
-export async function coordinate(workspace:string,op:Operation,run:()=>Promise<unknown>) {
+export async function coordinate(workspace:string,op:Operation,run:()=>Promise<unknown>,validate:()=>Promise<void>) {
+  workspace=internalRoot(workspace);
   for(let attempt=0;attempt<150;attempt++) {
     const release=await tryLease(workspace);
     if (release) {
       try {
         const existing=await readRecord(workspace,runtime+'/instance.json');
         if (existing && (existing.pid===undefined || alive(existing.pid))) throw busy();
+        await validate();
         return await run();
       } finally { release(); }
     }
     const owner=await readRecord(workspace,ownerFile);
-    if (owner && alive(owner.pid)) return forward(owner,op);
+    if (owner && alive(owner.pid)) return forward(owner,op,validate);
     await delay(40);
   }
   throw busy();

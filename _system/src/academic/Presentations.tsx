@@ -1,3 +1,5 @@
+import { workspaceLocal as localStorage } from '../workspaceScope';
+import type { ResearchTopic } from '../../shared/workspace-types';
 import { requestHostTask } from '../hostHandoff';
 import {pluginMode} from '../workbenchMode';
 import { readablePresentationOutline } from '../../shared/presentation-outline';
@@ -19,6 +21,7 @@ const ResearchTextEditor = lazy(() => import('./ResearchTextEditor'));
 export interface PresentationsProps {
   presentationId?: string;
   paperId?: string;
+  topic?: Pick<ResearchTopic,'id'|'title'>;
   initialStyleId?: string;
   initialStyleVersion?: string;
   onNavigate: (path: string) => void;
@@ -84,7 +87,7 @@ function LanguageSelect({ label, value, onChange }: { label: string; value: Pres
   return <label className="presentation-field"><span>{label}</span><select value={value} onChange={event => onChange(event.target.value as PresentationLanguage)}>{Object.entries(languageLabels).map(([key, text]) => <option value={key} key={key}>{text}</option>)}</select></label>;
 }
 
-export default function Presentations({ presentationId, paperId, initialStyleId, initialStyleVersion, onNavigate, onDirtyGuard, onError }: PresentationsProps) {
+export default function Presentations({ presentationId, paperId, topic, initialStyleId, initialStyleVersion, onNavigate, onDirtyGuard, onError }: PresentationsProps) {
   const [summaries, setSummaries] = useState<PresentationSummary[]>([]), [styles, setStyles] = useState<StylePack[]>([]);
   const [file, setFile] = useState<PresentationFile>(), [document, setDocument] = useState<PresentationDocument>();
   const [chartSeriesDrafts, setChartSeriesDrafts] = useState<Record<string, string>>({});
@@ -324,7 +327,7 @@ export default function Presentations({ presentationId, paperId, initialStyleId,
     let createdId: string | undefined;
     await run('正在新建', async () => {
       // Keep the paper association even when its text is not included as a source.
-      const next = await api<PresentationFile>('/api/presentations', json('POST', { title: createTitle.trim(), styleId: creationStyle.id, styleVersion: creationStyle.version, ...(currentPaper ? { paperId: currentPaper.id } : {}) }));
+      const next = await api<PresentationFile>('/api/presentations', json('POST', { title: createTitle.trim(), styleId: creationStyle.id, styleVersion: creationStyle.version, ...(currentPaper ? { paperId: currentPaper.id } : topic ? {topicId:topic.id} : {}) }));
       if (usePaper && paperId && !next.document.sources.some(source => source.paperId === paperId)) {
         try { await api<PresentationFile>(`${endpoint(next.document.id)}/sources`, json('POST', { paperId, expectedHash: next.hash })); }
         catch (error: unknown) {
@@ -400,7 +403,7 @@ export default function Presentations({ presentationId, paperId, initialStyleId,
     const task = [
       kind === 'outline' ? '请根据现有材料拟定汇报大纲。' : '请根据修改要求改写指定的汇报页。',
       '汇报：' + document.title + '（演示 ID ' + document.id + '）',
-      '现有汇报：workspace/presentations/' + document.id + '/presentation.json',
+      '现有汇报：' + (file?.storagePath ?? 'workspace/presentations/' + document.id + '/presentation.json'),
       '时长：' + document.durationMinutes + ' 分钟，目标页数：' + document.targetSlides + '，幻灯片语言：' + document.language,
       ...(slide ? ['页面：第 ' + (slideIndex + 1) + ' 页，' + slide.title + '（页面 ID ' + slide.id + '）', '修改要求：' + regenerateInstruction.trim()] : []),
       '已接入材料：', ...document.sources.map(source => [
@@ -531,6 +534,7 @@ export default function Presentations({ presentationId, paperId, initialStyleId,
   const createDialog = createOpen && <Dialog title="新建演示文稿" error={error} busy={!!busy} onClose={() => setCreateOpen(false)}>
     <form onSubmit={event => { event.preventDefault(); void createPresentation(); }}>
       <label className="presentation-field"><span>汇报标题</span><input data-initial-focus required maxLength={200} placeholder="例如：可信推理研究进展" value={createTitle} disabled={!!busy} onChange={event => setCreateTitle(event.target.value)}/></label>
+      {topic && <p className="presentation-help">保存到项目「{topic.title}」的汇报文件夹。</p>}
       {creationStyleSelector}
       {paperId && <label className="presentation-checkbox">
         <input type="checkbox" checked={usePaper} disabled={!!busy} onChange={event => setUsePaper(event.target.checked)}/>

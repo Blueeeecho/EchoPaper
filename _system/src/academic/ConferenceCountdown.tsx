@@ -1,3 +1,4 @@
+import { workspaceLocal as localStorage } from '../workspaceScope';
 import {useEffect,useMemo,useRef,useState} from 'react';
 import {CalendarClock,ExternalLink,LoaderCircle,Pin,PinOff,RefreshCw,Search,X} from 'lucide-react';
 import type {ConferenceResponse} from '../../shared/conference-types';

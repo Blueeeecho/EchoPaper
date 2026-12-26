@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {randomUUID} from 'node:crypto';
 import { WORKBENCH_PORTS, sameWorkspacePath } from './graceful-stop.mjs';
+import { internalRoot, workspaceManifest } from './workspace-layout.mjs';
 
 const defaultWorkspace = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const help = `EchoPaper 本地接口命令行（默认输出 JSON）
@@ -124,7 +125,7 @@ function relative(value){if(typeof value!=='string'||!value||value.startsWith('/
 async function inputFile(filename,maximum){let bytes;try{const stat=await fs.stat(filename);if(!stat.isFile()||stat.size>maximum)throw new Error('not a bounded regular file');bytes=await fs.readFile(filename);}catch{throw new CliError('无法读取输入文件，或文件超过大小上限。','EINPUT');}try{return new TextDecoder('utf-8',{fatal:true}).decode(bytes);}catch{throw new CliError('输入文件不是有效 UTF-8，未发送任何写入。','EINPUT');}}
 async function request(base,endpoint,timeout,{method='GET',data}={}) {
   let response;
-  try { response=await fetch(`${base}${endpoint}`,{method,headers:data!==undefined?{'content-type':'application/json'}:undefined,body:data!==undefined?JSON.stringify(data):undefined,signal:AbortSignal.timeout(timeout)}); }
+  try { response=await fetch(`${base}${endpoint}`,{method,headers:data!==undefined?{'content-type':'application/json'}:undefined,body:data!==undefined?JSON.stringify(data):undefined,redirect:'error',signal:AbortSignal.timeout(timeout)}); }
   catch(e){throw new CliError(e?.name==='TimeoutError'?'本机接口请求超时。':'无法连接本机工作台服务。','ENETWORK');}
   const declared=Number(response.headers.get('content-length'));if(Number.isFinite(declared)&&declared>24*1024*1024)throw new CliError('接口响应超过 CLI 大小上限。','ERESPONSE');
   let raw;try{raw=await response.text();}catch{throw new CliError('读取接口响应时连接中断或超时。','ENETWORK');}if(raw.length>24*1024*1024)throw new CliError('接口响应超过 CLI 大小上限。','ERESPONSE');let result;try{result=JSON.parse(raw);}catch{throw new CliError('本机接口未返回有效 JSON。','ERESPONSE',response.status);}
@@ -132,10 +133,27 @@ async function request(base,endpoint,timeout,{method='GET',data}={}) {
   return result;
 }
 async function connect(config) {
+  let workspaceId;
+  try { workspaceId=workspaceManifest(config.workspace)?.workspaceId; }
+  catch (error) { throw new CliError(error.message,'EWORKSPACE',error.statusCode); }
   const candidates=[];
   if(config.port)candidates.push(config.port);
-  else {try{const state=JSON.parse(await fs.readFile(path.join(config.workspace,'_system/runtime/instance.json'),'utf8'));if(Number.isSafeInteger(state.port)&&state.port>=1024&&state.port<=65535)candidates.push(state.port);}catch{}}
-  const probe=async port=>{try{const base=`http://127.0.0.1:${port}`,health=await request(base,'/api/health',Math.min(config.timeout,1200));if(health.ok&&sameWorkspacePath(health.workspaceRoot, config.workspace))return {base,health};if(config.port&&health.ok)throw new CliError('此端口属于其他工作区，已拒绝操作。','EWORKSPACE');}catch(error){if(error.code==='EWORKSPACE')throw error;}return null;};
+  else {
+    const home=internalRoot(config.workspace);
+    try {
+      const state=JSON.parse(await fs.readFile(path.join(home,'_system/runtime/instance.json'),'utf8'));
+      if(Number.isSafeInteger(state.port)&&state.port>=1024&&state.port<=65535)candidates.push(state.port);
+    } catch { /* A stale or missing marker can be recovered through the standard port range. */ }
+  }
+  const probe=async port=>{
+    try {
+      const base=`http://127.0.0.1:${port}`,health=await request(base,'/api/health',Math.min(config.timeout,1200));
+      if(health.ok&&sameWorkspacePath(health.workspaceRoot,config.workspace)&&(!workspaceId||health.workspaceId===workspaceId))
+        return {base,health};
+      if(config.port&&health.ok)throw new CliError('此端口属于其他工作区，已拒绝操作。','EWORKSPACE');
+    } catch(error) { if(error.code==='EWORKSPACE')throw error; }
+    return null;
+  };
   for(const port of candidates){const found=await probe(port);if(found)return found;}
   if(!config.port){const ports=WORKBENCH_PORTS.filter(p=>!candidates.includes(p));const found=(await Promise.all(ports.map(probe))).find(Boolean);if(found)return found;}
   throw new CliError('未找到此工作区的 EchoPaper 服务，请先启动工作台。','EOFFLINE');
@@ -251,8 +269,14 @@ async function main(args) {
   process.stdout.write(JSON.stringify(result,null,2)+'\n');
 }
 if (process.argv[2] === 'plugin') {
-  const { register } = await import('tsx/esm/api');
-  register();
   process.argv.splice(2, 1);
-  await import('../server/plugin/main.ts');
+  const packaged = await fs.stat(new URL('../.echopaper-packaged', import.meta.url))
+    .then(stat => stat.isFile(), error => { if (error.code !== 'ENOENT') throw error; return false; });
+  if (packaged) {
+    await import('../../plugin/dist/cli.mjs');
+  } else {
+    const { register } = await import('tsx/esm/api');
+    register();
+    await import('../server/plugin/main.ts');
+  }
 } else main(process.argv.slice(2)).catch(error=>{const known=error instanceof CliError;process.stderr.write(JSON.stringify({error:known?error.message:'CLI 操作失败。',code:known?error.code:'ECLI',...(known&&error.status?{status:error.status}:{}),...(known&&error.details?{details:error.details}:{})})+'\n');process.exitCode=known&&error.code==='EUSAGE'?2:1;});

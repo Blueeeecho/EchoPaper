@@ -1,3 +1,4 @@
+import { internalRoot, isPortable } from '../layout.ts';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -17,9 +18,9 @@ import { generateOutline, manualOutline, parseOutlineJson, prepareModelOutline }
 import { exportPresentation } from './export';
 import { layoutSlide, layoutSvg, LayoutOverflowError } from './layout';
 
-export interface PresentationRouteOptions {registry:ProviderRegistry;ai?:AiOptions;resourceFile?:ResourceFile}
+export interface PresentationRouteOptions {registry:ProviderRegistry;ai?:AiOptions;resourceFile?:ResourceFile;linkTopic?:(presentationId:string,topicId:string)=>Promise<unknown>}
 export async function registerPresentationRoutes(app:FastifyInstance,workspaceRoot:string,options:PresentationRouteOptions){
- const base=await assertNoSymlinks(workspaceRoot,'workspace/presentations',true);await fs.mkdir(base,{recursive:true});await assertNoSymlinks(workspaceRoot,'workspace/presentations');const store=presentationStore(workspaceRoot),active=new Map<string,{presentationId:string;controller:AbortController;promise:Promise<void>}>(),preparing=new Set<Promise<PresentationJob>>();let closing=false;
+ const base=await assertNoSymlinks(internalRoot(workspaceRoot),'workspace/presentations',true);await fs.mkdir(base,{recursive:true});await assertNoSymlinks(internalRoot(workspaceRoot),'workspace/presentations');const store=presentationStore(workspaceRoot),active=new Map<string,{presentationId:string;controller:AbortController;promise:Promise<void>}>(),preparing=new Set<Promise<PresentationJob>>();let closing=false;
  const reportSkipped = (id: string, error: unknown) => app.log.warn({ presentationId: id, err: error }, 'Presentation record unavailable');
  // Resume only intact local task records, without sending any provider requests.
  for (const item of await store.list(reportSkipped)) {
@@ -93,7 +94,15 @@ export async function registerPresentationRoutes(app:FastifyInstance,workspaceRo
   const presentations = await store.list((id, error) => { unavailable.add(id); reportSkipped(id, error); });
   return { presentations, ...(unavailable.size ? { unavailable: [...unavailable] } : {}) };
  });
- app.post<{Body:Partial<PresentationDocument>}>('/api/presentations',async(request,reply)=>{const body=request.body??{};await resolveStyle(workspaceRoot,body.styleId??'hzau-clean',body.styleVersion??'1.0.0');return reply.code(201).send(await store.create(body));});
+ app.post<{Body:Partial<PresentationDocument>&{sourceResourceIds?:string[]}}>('/api/presentations',async(request,reply)=>{
+  const body=request.body??{},ids=body.sourceResourceIds??[];
+  if(!Array.isArray(ids)||ids.length>200)throw new HttpError(400,'每份汇报最多可选 200 份材料。');
+  const uniqueIds=[...new Set(ids.map(projectId))];
+  await resolveStyle(workspaceRoot,body.styleId??'hzau-clean',body.styleVersion??'1.0.0');
+  const file=await store.create(body,uniqueIds,(directory,resourceId)=>sourceFromInput(workspaceRoot,directory,{resourceId},options.resourceFile));
+  if(isPortable(workspaceRoot)&&file.document.topicId)await options.linkTopic?.(file.document.id,file.document.topicId);
+  return reply.code(201).send(file);
+ });
  app.get<{Params:{id:string}}>('/api/presentations/:id',request=>store.read(request.params.id));
  app.put<{Params:{id:string};Body:{document:PresentationDocument;expectedHash:string}}>('/api/presentations/:id',async request=>{const body=request.body??{};await resolveStyle(workspaceRoot,body.document?.styleId,body.document?.styleVersion);return store.save(request.params.id,body.document,body.expectedHash);});
  app.post<{Params:{id:string};Body:Record<string,any>}>('/api/presentations/:id/sources',async request=>{const file=await current(request.params.id,request.body?.expectedHash),source=await sourceFromInput(workspaceRoot,await store.root(file.document.id),request.body??{},options.resourceFile);return store.save(file.document.id,{...file.document,sources:[...file.document.sources,source]},file.hash,{allowSources:true});});

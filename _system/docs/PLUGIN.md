@@ -12,7 +12,7 @@ node dist/cli.mjs ui --workspace "/absolute/path/to/EchoPaper" --project DEMO --
 node dist/cli.mjs ui --section library --no-open
 ```
 
-未指定页面时，工作区绑定进入总览，单篇绑定进入该论文的写作页。用 `--section` 指定下列入口。
+未指定页面时，工作区绑定进入总览，科研项目绑定进入该项目，单篇绑定进入论文写作。用 `--section` 指定下列入口。
 
 | 范围 | 入口 |
 |---|---|
@@ -21,13 +21,13 @@ node dist/cli.mjs ui --section library --no-open
 
 工作区导航显示七项，CLI 兼容八个工作区入口。 `--section experiments` 和兼容入口 `--section results` 均打开「实验与结果」的「实验记录」标签。可在页面切换到「论文证据」。
 
-`--file` 可在写作页定位插件可读的论文文本。只取链接时加 `--no-open`。命令会通过本机回环地址核实工作区和工作台能力，`--port 4173` 可限定检查某个端口。工作台未运行时，请先打开原应用。在可信源码目录中也可显式使用 `ui --start` 调用该目录的启动脚本，首次启动可能安装依赖、构建网页并启动本机服务。`--port` 和 `--start` 不能同时使用。
+`--file` 可在写作页定位插件可读的论文文本。只取链接时加 `--no-open`。命令通过本机回环地址核实工作区、工作区 ID（新布局）和工作台能力，`--port 4173` 可限定检查某个端口。工作台未运行时可先在 EchoPaper 应用中打开所选工作区。显式使用 `ui --start` 时，源码 CLI 调用其所在安装的启动脚本，独立插件需要将 `ECHOPAPER_CONTROL_PATH` 设为已安装的 `control.mjs` 绝对路径。CLI 将所选目录作为 `--workspace` 传给安装位置的启动脚本。`--port` 和 `--start` 只能选一种。
 
 打开工作台和启动服务仅由 CLI 提供。宿主获准的读写范围只适用于插件工具，浏览器中的用户仍按原工作台权限操作。
 
 ### 插件模式与独立模式
 
-源码目录的 macOS 和 Windows 双击脚本默认用插件模式打开原工作台。终端可运行 `node _system/scripts/control.mjs start --plugin`。工作台保留原导航、论文编辑、编译与 PDF、审稿、版本、资料库、研究记录、备份和演示导出。设置中单独保留翻译与 OCR。已有文献分析和知识图谱仍可读取。
+源码目录的 macOS 和 Windows 双击脚本默认用插件模式打开原工作台。终端可运行 `node /absolute/path/to/_system/scripts/control.mjs start --workspace "/absolute/path/to/workspace" --plugin`。工作台保留原导航、论文编辑、编译与 PDF、审稿、版本、资料库、研究记录、备份和演示导出。设置中单独保留翻译与 OCR。已有文献分析和知识图谱仍可读取。
 
 从关闭状态以插件模式启动时，后端不加载内置 Agent 运行时，不注册通用聊天、角色与模型管理、上下文压缩和依赖助手的生成接口。旧对话和配置保留在原处。需要独立模式时，先保存编辑、等待任务完成，用停止脚本退出，再运行 `node _system/scripts/control.mjs start`。
 
@@ -59,7 +59,15 @@ node dist/cli.mjs references audit DEMO --offline
 node dist/cli.mjs config
 ```
 
-`DEMO` 是公开仓库的合成样例。自己的论文请换成对应项目 ID。也可以直接绑定 `/absolute/path/to/EchoPaper/papers/ID`。绑定工作区根目录时，省略 `--project` 会允许访问其中所有可见项目。工具参数不接受工作区路径。远程或容器宿主需要能访问同一个工作区和 Node 可执行文件。
+`DEMO` 是公开仓库的合成论文样例。新布局支持以下绑定方式，旧布局可继续直接绑定 `/absolute/path/to/EchoPaper/papers/ID`。
+
+| 授权范围 | `--workspace` 的值与可选参数 |
+|---|---|
+| 整个工作区中的可见论文 | 用户选择的工作区根目录，例如 `/absolute/path/我的科研` |
+| 一个科研项目中的论文 | `/absolute/path/我的科研/图推理`，或使用工作区根目录配合 `--topic TOPIC_ID` |
+| 单篇论文 | `/absolute/path/我的科研/图推理/写作/DEMO`，或使用工作区根目录配合 `--project DEMO` |
+
+MCP 工具接收论文 ID 和允许的相对文件路径。远程或容器宿主需要能访问同一个工作区和 Node 可执行文件。
 
 | 宿主 | 启用方法 |
 |---|---|
@@ -76,7 +84,7 @@ T3 Code 与 Orca 模板依赖 PATH 中的 `echopaper`。可以在解压目录执
 
 ## 工作区与权限
 
-默认绑定文件为 `~/.config/echopaper/profiles/default.json`。`--profile NAME` 选择其他绑定，`ECHOPAPER_CONFIG_DIR` 可指定绝对配置目录。配置保留在执行主机。要临时使用，给命令加 `--workspace`，不写入配置。不要公开 `config` 的输出。更改绑定后重启对应 MCP 会话。
+默认绑定文件为 `~/.config/echopaper/profiles/default.json`。使用不同的 `--profile NAME` 为各工作区或项目保留独立绑定，`ECHOPAPER_CONFIG_DIR` 可指定绝对配置目录。配置保留在执行主机。要临时使用，给命令加 `--workspace` 即可。`config` 输出含本机路径，供个人合入宿主配置。浏览器切换工作区或项目时，已有 MCP 会话继续使用已加载的绑定。工作区搬迁或身份变化后，先显式重新绑定，再重启对应 MCP 会话。
 
 ```sh
 node dist/cli.mjs profile
@@ -106,7 +114,7 @@ CLI 和 MCP 使用相同的参数。执行 `node dist/cli.mjs tools` 查看结�
 
 编译时使用 `paper_context` 的目标 `id` 和 `sourceHash` 作为 `targetId` 与 `expectedSourceHash`。可提供稳定的 `requestId` 复用同一次请求。终端可用 `node dist/cli.mjs compile DEMO main --wait`，默认先读取当前指纹。结果中的 PDF 路径相对单篇目录。检查 `status`、`stale` 和诊断，编译成功不能证明符合投稿要求。
 
-独立写入或编译会在 `_system/runtime/` 短暂持有工作区锁。独立编译等到作业结束，较长任务可使用 CLI 的等待模式。新版工作台运行时，写操作交由本地工作台检查编辑状态，编译可先返回任务编号，再用 `build_status` 查询。旧工作台运行时先保存未提交编辑并重启到新版。外部 IDE 未保存的缓冲区、宿主直接写盘和绕过插件的脚本不受这套协调机制保护。多个主机同时写同一网络目录不在支持范围内。
+独立写入或编译会在 `.echopaper/_system/runtime/` 短暂持有工作区锁，旧工作区使用 `_system/runtime/`。独立编译等到作业结束，较长任务可使用 CLI 的等待模式。新版工作台运行时，写操作交由本地工作台检查编辑状态，编译可先返回任务编号，再用 `build_status` 查询。旧工作台运行时先保存未提交编辑并重启到新版。外部 IDE 未保存的缓冲区、宿主直接写盘和绕过插件的脚本不受这套协调机制保护。多个主机同时写同一网络目录不在支持范围内。
 
 ## 源码构建
 

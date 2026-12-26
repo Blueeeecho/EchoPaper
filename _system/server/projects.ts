@@ -1,3 +1,4 @@
+import { internalRoot,isPortable,paperContainer,paperIds,topicDirectories } from './layout.ts';
 import {RESEARCH_BASIS_TEMPLATE} from '../shared/research-basis.ts';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -15,14 +16,12 @@ async function latestSourceChange(root:string,baseline:string):Promise<string>{
  for(const directory of ['manuscript','notes','reviews'])await walk(path.join(root,directory));return new Date(latest).toISOString();
 }
 export async function listProjects(workspaceRoot: string): Promise<Project[]> {
-  const papers = path.join(workspaceRoot, 'papers'); await fs.mkdir(papers, { recursive: true });
   const projects: Project[] = [];
-  for (const entry of await fs.readdir(papers, { withFileTypes: true })) {
-    if (!entry.isDirectory() || entry.isSymbolicLink() || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(entry.name)) continue;
+  for (const id of await paperIds(workspaceRoot)) {
     try {
-      const root = await registeredRoot(workspaceRoot, entry.name);
-      const project = await getProject(workspaceRoot, entry.name);
-      if (project.id !== entry.name) continue;
+      const root = await registeredRoot(workspaceRoot, id);
+      const project = await getProject(workspaceRoot, id);
+      if (project.id !== id) continue;
       if (!(await history(root)).length) await checkpoint(root, '接入工作台：原始版本');
       project.lastEditedAt=await latestSourceChange(root,project.updatedAt);projects.push(project);
     } catch (error) { if ((error as HttpError).statusCode === 404 || error instanceof SyntaxError) continue; throw error; }
@@ -64,7 +63,7 @@ function validateDeadlineSource(value: unknown): DeadlineSource {
   return result;
 }
 export async function patchProject(workspaceRoot: string, id: string, patch: Partial<Project> & { expectedUpdatedAt?: string }): Promise<Project> {
-  return withProjectMutation(path.join(workspaceRoot,'papers',id), () => withLock(`project:${id}`, async () => {
+  return withProjectMutation(await registeredRoot(workspaceRoot,id), () => withLock(`project:${id}`, async () => {
     const root = await registeredRoot(workspaceRoot, id); const current = await getProject(workspaceRoot, id);
     if (patch.expectedUpdatedAt !== undefined) {
       if (typeof patch.expectedUpdatedAt !== 'string' || patch.expectedUpdatedAt.length > 80) throw new HttpError(400, '项目设置版本无效。');
@@ -127,22 +126,32 @@ async function findMain(root: string): Promise<string> {
   async function walk(dir: string, prefix = '') { for (const entry of await fs.readdir(dir, { withFileTypes: true })) { const rel = prefix ? `${prefix}/${entry.name}` : entry.name; if (entry.isDirectory()) await walk(path.join(dir, entry.name), rel); else if (entry.name === 'main.tex') found.push(rel); } }
   await walk(root); if (found.length !== 1) throw new HttpError(400, found.length ? '导入目录中有多个 main.tex，请选择更具体的源码目录。' : '导入目录中没有 main.tex。'); return found[0];
 }
-export async function createProject(workspaceRoot: string, body: { id?: string; title?: string; template?: string; importPath?: string }, imported?:{source:string;main:string;beforePublish?:(root:string)=>Promise<void>}): Promise<Project> {
+export interface PaperOwner {
+  topics():{id:string;archived?:boolean}[];
+  createTopic(input:{title:string}):Promise<{id:string}>;
+  linkCreatedPaper(paperId:string,topicId:string):Promise<unknown>;
+}
+export interface NewPaper {id?:string;title?:string;template?:string;importPath?:string;topicId?:string}
+export async function createProject(workspaceRoot:string, body:NewPaper,
+    imported?:{source:string;main:string;beforePublish?:(root:string)=>Promise<void>},owner?:PaperOwner):Promise<Project> {
   const id = projectId(body.id); const title = stringValue(body.title, '标题').trim(); if (!title) throw new HttpError(400, '请输入文章标题。');
   return withLock(`create:${id}`, async () => {
-    const papers = path.join(workspaceRoot, 'papers'); await fs.mkdir(papers, { recursive: true }); await assertNoSymlinks(workspaceRoot, 'papers');
-    const finalRoot = path.join(papers, id); if (await fs.lstat(finalRoot).then(() => true).catch(() => false)) throw new HttpError(409, '项目编号已存在。');
+    const portable = isPortable(workspaceRoot);
+    if ((await paperIds(workspaceRoot)).includes(id)) throw new HttpError(409,'项目编号已存在。');
+    if (portable && body.topicId && owner && !owner.topics().some(t=>t.id===body.topicId && !t.archived))
+      throw new HttpError(400,'当前科研项目不存在或已归档。');
     let source: string;
     if(imported){source=imported.source;await assertNoSymlinks(source);}else if (body.importPath) {
       source = path.resolve(workspaceRoot, stringValue(body.importPath, '导入目录', 2000));
       const rel = path.relative(workspaceRoot, source).split(path.sep).join('/');
-      if (!rel || rel.startsWith('../') || path.isAbsolute(rel) || ['papers','_system','archive','shared'].includes(rel.split('/')[0])) throw new HttpError(400, '请将待导入源码放在工作台根目录下的独立目录中，不能导入系统、归档或已有项目。');
+      if (!rel || rel.startsWith('../') || path.isAbsolute(rel) || ['papers','_system','archive','shared','workspace','materials','backups','.echopaper','共享文献'].includes(rel.split('/')[0]) || (portable && [...topicDirectories(workspaceRoot).values()].some(dir=>dir===source||source.startsWith(dir+path.sep)))) throw new HttpError(400, '请将待导入源码放在工作台根目录下的独立目录中，不能导入系统、归档或已有项目。');
       await assertNoSymlinks(workspaceRoot, rel); if (!(await fs.stat(source)).isDirectory()) throw new HttpError(400, '请选择源码目录。');
     } else {
       const template = body.template ?? 'english'; if (!['english','chinese','empty'].includes(template)) throw new HttpError(400, '模板无效。');
-      source = path.join(workspaceRoot, 'shared', 'templates', template);
+      source = await assertNoSymlinks(internalRoot(workspaceRoot), 'shared/templates/'+template);
     }
-    let created = false;const root=await fs.mkdtemp(path.join(papers,'.create-'));
+    const staging=portable ? internalRoot(workspaceRoot) : await paperContainer(workspaceRoot);
+    let created = false;const root=await fs.mkdtemp(path.join(staging,'.create-'));
     try {
       created = true;
       for (const folder of ['manuscript','notes','literature','reviews','submissions','build']) await fs.mkdir(path.join(root, folder), { recursive: true });
@@ -152,7 +161,18 @@ export async function createProject(workspaceRoot: string, body: { id?: string; 
       await fs.writeFile(path.join(root, 'notes', 'writing.md'), '# 写作记录\n\n在这里记录目标、待办、证据和本轮修改。\n');
       await fs.writeFile(path.join(root, 'notes', 'research-basis.md'), RESEARCH_BASIS_TEMPLATE, {flag:'wx'});
       await imported?.beforePublish?.(root);
-      await checkpoint(root, imported?'导入 ZIP 源码（原始包已备份）':body.importPath ? '导入本地源码（原目录保留）' : '从模板创建论文');if(await fs.lstat(finalRoot).then(()=>true).catch(()=>false))throw new HttpError(409,'项目编号已存在。');await fs.rename(root,finalRoot);created=false;return result;
+      await checkpoint(root, imported?'导入 ZIP 源码（原始包已备份）':body.importPath ? '导入本地源码（原目录保留）' : '从模板创建论文');
+      const topicId=portable ? body.topicId || (await owner?.createTopic({title}))?.id : undefined;
+      const papers=await paperContainer(workspaceRoot,topicId);
+      const finalRoot=path.join(papers,id);
+      if(await fs.lstat(finalRoot).then(()=>true).catch(()=>false)) throw new HttpError(409,'项目编号已存在。');
+      await fs.rename(root,finalRoot);
+      created=false;
+      if (topicId && owner) {
+        try { await owner.linkCreatedPaper(id,topicId); }
+        catch { throw new HttpError(409,'论文已保存，但科研项目关联未完成。刷新后请在项目中关联已有论文，避免重复创建。'); }
+      }
+      return result;
     } catch (error) { if (created) await fs.rm(root, { recursive: true, force: true }); throw error; }
   });
 }

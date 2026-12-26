@@ -1,6 +1,7 @@
+import {portableWorkspace} from '../workspaceScope';
 import {pluginMode} from '../workbenchMode';
 import {lazy,Suspense,useCallback,useEffect,useRef,useState,type MouseEvent} from 'react';
-import {ArrowUpRight,BookOpen,ChevronRight,Files,FolderKanban,Home,LoaderCircle,Presentation,Search,Settings2,ShieldCheck,X,Archive,RefreshCw,FlaskConical,NotebookPen,PanelLeftClose,PanelLeftOpen} from 'lucide-react';
+import {ArrowUpRight,BookOpen,ChevronRight,Files,FolderKanban,FolderOpen,Home,LoaderCircle,Presentation,Search,Settings2,ShieldCheck,X,Archive,RefreshCw,FlaskConical,NotebookPen,PanelLeftClose,PanelLeftOpen} from 'lucide-react';
 import {modelSettingsTarget,type ModelSettingsTarget} from '../modelSettings';
 import type {Project} from '../../shared/types';
 import type {WorkspaceOverview} from '../../shared/workspace-types';
@@ -31,9 +32,14 @@ const overlayNavigationQuery='(max-width: 720px)';
 const items=[['home','研究总览',Home],['topics','问题与选题',FolderKanban],['experiments','实验与结果',FlaskConical],['papers','论文写作',BookOpen],['library','资料库',Files],['progress','工作日历',NotebookPen],['presentations','汇报演示',Presentation]] as const;
 const sourceLabels = { overview: '课题与资料', papers: '论文列表', presentations: '汇报列表' };
 type HubSource = keyof typeof sourceLabels;
+function hubSources(route:AcademicRoute){
+ const sources=hubDataSources(route);
+ if(portableWorkspace&&route.section==='presentations'&&!route.presentationId)sources.overview=true;
+ return sources;
+}
 
 export default function AcademicHub(){
- const [route,setRoute]=useState<AcademicRoute>(()=>academicRoute(location.hash)),[overview,setOverview]=useState<WorkspaceOverview>(),[papers,setPapers]=useState<Project[]>([]),[decks,setDecks]=useState<PresentationSummary[]>([]),[settings,setSettings]=useState(false),[settingsTarget,setSettingsTarget]=useState<ModelSettingsTarget>({tab:'assistant'}),[backups,setBackups]=useState(false),[search,setSearch]=useState(''),[navigationExpanded,setNavigationExpanded]=useState(false);
+ const [route,setRoute]=useState<AcademicRoute>(()=>academicRoute(location.hash)),[overview,setOverview]=useState<WorkspaceOverview>(),[papers,setPapers]=useState<Project[]>([]),[decks,setDecks]=useState<PresentationSummary[]>([]),[settings,setSettings]=useState(false),[settingsTarget,setSettingsTarget]=useState<ModelSettingsTarget>({tab:'assistant'}),[backups,setBackups]=useState(()=>new URLSearchParams(location.search).get('restore')==='1'),[search,setSearch]=useState(''),[navigationExpanded,setNavigationExpanded]=useState(false);
  const [loadErrors, setLoadErrors] = useState<Partial<Record<HubSource, string>>>({});
  const [refreshing,setRefreshing]=useState(false);
  const refreshController=useRef<AbortController|undefined>(undefined);
@@ -65,9 +71,9 @@ export default function AcademicHub(){
  const commitRoute=useCallback((next:AcademicRoute,replace=false)=>{const path=academicPath(next);if(academicPath(routeRef.current)===path)return;if(!replace)historyIndex.current++;history[replace?'replaceState':'pushState']({...history.state,echopaperIndex:historyIndex.current},'',`#${path}`);routeRef.current=next;setRoute(next);},[]);
  const navigate=useCallback(async(path:string,onApproved?:()=>void)=>{const next=academicRoute(path);if(navigationPending.current)return;const same=academicPath(next)===academicPath(routeRef.current);if(same){onApproved?.();return;}navigationPending.current=true;try{if(guard.current&&!await guard.current())return;onApproved?.();commitRoute(next);}catch(e:any){report(e.message);}finally{navigationPending.current=false;}},[commitRoute,report]);
  const paperNavigate=useCallback((path:string,replace=false)=>commitRoute(academicRoute(path),replace),[commitRoute]);
- const sources=hubDataSources(route);
+ const sources=hubSources(route);
  const refresh = useCallback(async (requireOverview = false) => {
-  const sources=hubDataSources(routeRef.current);
+  const sources=hubSources(routeRef.current);
   refreshController.current?.abort();
   if(!Object.values(sources).some(Boolean)){setRefreshing(false);return;}
   const controller=new AbortController();
@@ -128,7 +134,7 @@ export default function AcademicHub(){
  const loadError = (Object.keys(sources) as HubSource[]).filter(source => sources[source]&&loadErrors[source])
   .map(source => `${sourceLabels[source]}：${loadErrors[source]}`).join('；');
  const needsTopicData=!overview&&sources.overview&&route.section!=='home'&&route.section!=='library';
- const scopeControl=hasResearchScope(route)&&overview&&<div className="research-scope-control"><label>当前课题<select aria-label="切换研究课题范围" value={(route.section==='topics'?route.topicId:['experiments','results'].includes(route.section)?scopedTopicId:effectiveTopicId)||''} onChange={e=>void chooseTopic(e.target.value)}><option value="">全部课题</option>{route.topicId&&!activeTopic&&<option value={route.topicId}>当前课题不可用</option>}{overview.topics.filter(t=>!t.archived).map(t=><option key={t.id} value={t.id}>{t.title}</option>)}</select></label>{activeTopic&&route.section!=='topics'&&<button type="button" className="academic-icon" aria-label="查看当前课题" title="查看当前课题" onClick={()=>navigateTo(`/topics?topic=${activeTopic.id}`)}><ArrowUpRight size={16}/></button>}</div>;
+ const scopeControl=hasResearchScope(route)&&overview&&<div className="research-scope-control"><label>{portableWorkspace?'当前项目':'当前课题'}<select aria-label="切换研究课题范围" value={(route.section==='topics'?route.topicId:['experiments','results'].includes(route.section)?scopedTopicId:effectiveTopicId)||''} onChange={e=>void chooseTopic(e.target.value)}><option value="">{portableWorkspace?'全部项目':'全部课题'}</option>{route.topicId&&!activeTopic&&<option value={route.topicId}>当前课题不可用</option>}{overview.topics.filter(t=>!t.archived).map(t=><option key={t.id} value={t.id}>{t.title}</option>)}</select></label>{portableWorkspace&&activeTopic&&<button type="button" className="academic-icon" title="打开当前项目文件夹" aria-label="打开当前项目文件夹" onClick={()=>void api('/api/workspace/topics/'+encodeURIComponent(activeTopic.id)+'/reveal',{method:'POST'}).catch(error=>report(error.message,true))}><FolderOpen size={16}/></button>}{activeTopic&&route.section!=='topics'&&<button type="button" className="academic-icon" aria-label="查看当前课题" title="查看当前课题" onClick={()=>navigateTo(`/topics?topic=${activeTopic.id}`)}><ArrowUpRight size={16}/></button>}</div>;
 
  function closeNavigation(){
   setNavigationExpanded(false);
@@ -189,8 +195,8 @@ export default function AcademicHub(){
  {(['experiments','results','progress'] as const).includes(route.section as 'experiments'|'results'|'progress')&&<ResearchNotebook key={route.section==='progress'?route.section:academicPath(route)} notebookView={route.notebookView} noteId={route.noteId} section={route.section as 'experiments'|'results'|'progress'} topicId={route.section==='progress'?effectiveTopicId:scopedTopicId} day={route.day} entryId={route.researchEntryId} entryRevision={route.entryRevision} overview={overview} onNavigate={navigateTo} onRefresh={refreshAfterEdit} onError={report} registerGuard={registerGuard}/>}
  {route.section==='topics'&&<Topics initialTopicId={route.topicId} onClearTopic={()=>void chooseTopic('')} overview={overview} papers={papers} decks={decks} onRefresh={refresh} onNavigate={navigateTo} onError={report} registerGuard={registerGuard}/>}
  {route.section==='library'&&<Library registerGuard={registerGuard} overview={overview} initialQuery={route.search} initialResourceId={route.resourceId} topicId={effectiveTopicId} onRefresh={refresh} onError={report}/>}
- {route.section==='papers'&&<div className="academic-paper-host"><PaperWorkspace hub={{route:{paperId:route.paperId,paperView:route.paperView,paperFile:route.paperFile,reviewId:route.reviewId},navigate:paperNavigate,registerGuard}}/></div>}
- {route.section==='presentations'&&<Presentations presentationId={route.presentationId} paperId={route.sourcePaperId} initialStyleId={route.styleId} initialStyleVersion={route.styleVersion} onNavigate={navigateTo} onDirtyGuard={registerGuard} onError={report}/>}
+ {route.section==='papers'&&<div className="academic-paper-host"><PaperWorkspace hub={{currentTopic:portableWorkspace?activeTopic?.id??rememberedTopicId:undefined,route:{paperId:route.paperId,paperView:route.paperView,paperFile:route.paperFile,reviewId:route.reviewId},navigate:paperNavigate,registerGuard}}/></div>}
+ {route.section==='presentations'&&<Presentations presentationId={route.presentationId} paperId={route.sourcePaperId} topic={portableWorkspace&&!route.sourcePaperId?activeTopic:undefined} initialStyleId={route.styleId} initialStyleVersion={route.styleVersion} onNavigate={navigateTo} onDirtyGuard={registerGuard} onError={report}/>}
  </>}
  </Suspense>
  </ViewBoundary>

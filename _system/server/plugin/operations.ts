@@ -8,7 +8,7 @@ import { workspaceMaintenance } from '../maintenance.ts';
 import { applyChange, inspectChange, previewChange, recoverChanges, undoChange } from './changes.ts';
 import { coordinate } from './coordination.ts';
 import { paperPath, readBytes } from './paths.ts';
-import type { Binding } from './profile.ts';
+import { assertBindingWorkspace, scopedPaperIds, scopedPaperRoot, type Binding } from './profile.ts';
 import { auditCitations, listPapers, paperContext, readPaper, searchPaper, traceEvidence } from './read.ts';
 import { parseTool, type Operation } from './tools.ts';
 
@@ -90,17 +90,23 @@ async function startBuild(workspace:string,root:string,op:Extract<Operation,{nam
 export async function invokeTool(binding:Binding,name:string,raw:unknown):Promise<unknown> {
   const op=parseTool(binding,name,raw);
   const w=binding.workspace;
+  const validate = async () => {
+    await assertBindingWorkspace(binding);
+    const id = op.args.projectId ?? binding.project;
+    if (binding.topic && id) await scopedPaperRoot(binding, id);
+  };
+  await validate();
   switch(op.name) {
     case 'paper_context': {
       const id=op.args.projectId??binding.project;
-      return id ? paperContext(w,id) : listPapers(w);
+      return id ? paperContext(w,id) : listPapers(w,binding.topic ? scopedPaperIds(w,binding.topic) : undefined);
     }
     case 'paper_read': return readPaper(w,op.args.projectId,op.args);
     case 'paper_search': return searchPaper(w,op.args.projectId,op.args);
     case 'citation_audit': return auditCitations(w,op.args.projectId);
-    case 'evidence_trace': return traceEvidence(w,op.args.projectId,op.args);
+    case 'evidence_trace': return traceEvidence(w,op.args.projectId,op.args,binding.topic);
     case 'build_status': return buildStatus(w,op.args.projectId,op.args.buildId);
     case 'change_inspect': return inspectChange((await existingProject(w,op.args.projectId)).root,op.args.changeId);
-    default: return coordinate(w,op,()=>runCoordinated(w,op));
+    default: return coordinate(w,op,()=>runCoordinated(w,op),validate);
   }
 }

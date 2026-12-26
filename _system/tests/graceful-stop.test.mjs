@@ -27,13 +27,11 @@ test('only accepted graceful shutdown passes', async () => {
 test('controller has no forced kill fallback and refuses incomplete stop', async () => {
   const source = await readFile(new URL('../scripts/control.mjs', import.meta.url), 'utf8');
   assert.doesNotMatch(source, /process\.kill/);
-  assert.match(source, /后台尚未完成正常退出/);
-  const stop = source.slice(source.indexOf('async function stop()'), source.indexOf('\ntry {'));
-  const waiting = stop.indexOf('await waitForPortRelease(saved.port)');
-  assert.ok(waiting >= 0 && waiting < stop.indexOf('await fs.rm(stateFile'));
-  assert.match(source, /await stop\(\); await start\(\)/);
-  assert.match(source, /await freePort\(saved\?\.port\)/);
-  assert.match(source, /if \(savedPort\) await waitForPortRelease\(savedPort\)/);
+  const stop = source.slice(source.indexOf('async function stop('), source.indexOf('async function main('));
+  const shutdown = stop.indexOf('await requestGracefulStop(found.port)');
+  const waiting = stop.indexOf('await waitForPortRelease(port');
+  assert.ok(shutdown >= 0 && waiting > shutdown && waiting < stop.indexOf('await fs.rm(stateFile'));
+  assert.match(source, /options\.action === 'restart' \? await stop[^\n]+\n  await start/);
 });
 
 test('offline health waits for the owned TCP listener to release before the same port is reused', async () => {
@@ -146,7 +144,8 @@ test('stop follows the workspace when its saved port is stale or from a copied f
   try {
     await mkdir(scripts, { recursive: true });
     await mkdir(runtime);
-    for (const file of ['control.mjs', 'graceful-stop.mjs']) {
+    await mkdir(path.join(root,'papers'));
+    for (const file of ['control.mjs', 'graceful-stop.mjs', 'workspace-layout.mjs']) {
       await copyFile(new URL(`../scripts/${file}`, import.meta.url), path.join(scripts, file));
     }
     const foreignRoot = path.join(root, 'different');

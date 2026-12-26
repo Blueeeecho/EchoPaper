@@ -1,0 +1,19 @@
+{
+  "darwin-arm64": {
+    "node": {
+      "url": "https://nodejs.org/dist/v22.22.1/node-v22.22.1-darwin-arm64.tar.gz",
+      "filename": "node-v22.22.1-darwin-arm64.tar.gz",
+      "sha256": "679ad4966339e4ef4900f57996714864e4211b898825bb840c3086c419fbcef2"
+    },
+    "python": {
+      "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261110/cpython-3.12.16%2B20261110-aarch64-apple-darwin-install_only_stripped.tar.gz",
+      "sha256": "2f11b8aa3726bdbd87dd9eb76568412faddf4f47e26913fa45d6a2e424972acd",
+      "filename": "cpython-3.12.16+20261110-aarch64-apple-darwin-install_only_stripped.tar.gz"
+    },
+    "tectonic": {
+      "url": "https://github.com/tectonic-typesetting/tectonic/releases/download/tectonic%400.16.9/tectonic-0.16.9-aarch64-apple-darwin.tar.gz",
+      "sha256": "edb67c61aba768289f6da441c9e6f523cfaff4f8b2a5708523ef29c543f8e88e",
+      "filename": "tectonic-0.16.9-aarch64-apple-darwin.tar.gz"
+    }
+  }
+}

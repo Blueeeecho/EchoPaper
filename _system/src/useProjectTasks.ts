@@ -1,3 +1,4 @@
+import { workspaceLocal as localStorage } from './workspaceScope';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AgentCreateInput, AgentRun, AgentRunDetail, RunEvent } from '../shared/agent-types';
 import { api, json } from './api';

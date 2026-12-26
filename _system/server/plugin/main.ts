@@ -5,16 +5,18 @@ import { setTimeout as wait } from 'node:timers/promises';
 import { HttpError } from '../security.ts';
 import { serveMcp } from './mcp.ts';
 import { invokeTool } from './operations.ts';
-import { bind, loadBinding, resolveBinding } from './profile.ts';
+import { bind, inspectBinding, loadBinding, resolveBinding } from './profile.ts';
 import { listTools } from './tools.ts';
 
 const help = `echopaper • local research workspace
-  bind --workspace /absolute/root [--project ID] [--allow-write] [--allow-build] [--expected-hash HASH]
+  bind --workspace /absolute/directory [--topic ID] [--project PAPER_ID]
+       [--allow-write] [--allow-build] [--expected-hash HASH]
   profile                                 Inspect a saved binding and its hash
   config                                  Print a local stdio MCP server entry
   mcp                                     Start stdio transport
   ui [--section NAME] [--file PATH] [--no-open] [--port PORT | --start]
-      Open the original workbench. Only use --start with a trusted checkout.
+      Open the original workbench. --start uses the source CLI installation
+      or the absolute installed script in ECHOPAPER_CONTROL_PATH.
       Workspace: home, topics, experiments, results, papers, library, progress, presentations
       Paper: writing, reviews, submissions, history, settings, backups
   tools                                   List available tools and input schemas
@@ -26,9 +28,10 @@ const help = `echopaper • local research workspace
   build status ID BUILD_ID                Check diagnostics and staleness
   call TOOL [--input FILE|-]              Invoke with JSON arguments (default {})
 
-Choose --profile NAME (default: default) or --workspace /absolute/root
-with optional --project ID, --allow-write and --allow-build. Direct access is
-read-only unless explicitly enabled. Bindings are never selected by cwd.
+Choose --profile NAME (default: default) or --workspace /absolute/directory.
+Select a workspace, research project directory, or paper directory. On a
+workspace use --topic ID for a research project or --project ID for a paper.
+Write and build access require their own flags. Bindings are never selected by cwd.
 `;
 
 function usage(message:string):never { throw new HttpError(400,message+' See echopaper help.'); }
@@ -50,7 +53,7 @@ async function input(file?:string) {
 async function main() {
   const {positionals:[cmd,...args],values:v}=parseArgs({
     allowPositionals:true, options:{
-      help:{type:'boolean',short:'h'},profile:{type:'string'},workspace:{type:'string'},project:{type:'string'},
+      help:{type:'boolean',short:'h'},profile:{type:'string'},workspace:{type:'string'},topic:{type:'string'},project:{type:'string'},
       'allow-write':{type:'boolean'},'allow-build':{type:'boolean'},'expected-hash':{type:'string'},
       section:{type:'string'},file:{type:'string'},'no-open':{type:'boolean'},start:{type:'boolean'},
       port:{type:'string'},offline:{type:'boolean'},wait:{type:'boolean'},input:{type:'string'},
@@ -67,10 +70,10 @@ async function main() {
   if (v.wait && cmd!=='compile') usage('--wait requires compile.');
   if (cmd==='bind' && v.workspace===undefined) usage('Specify --workspace to create a binding.');
   if (v.workspace!==undefined && (cmd==='profile'||(v.profile!==undefined && cmd!=='bind'))) usage('Choose a saved profile or an explicit workspace.');
-  if (v.workspace===undefined && (v.project!==undefined||v['allow-write']||v['allow-build'])) usage('A saved profile cannot be overridden.');
-  const direct={workspace:v.workspace!,project:v.project,allowWrite:!!v['allow-write'],allowBuild:!!v['allow-build']};
+  if (v.workspace===undefined && (v.topic!==undefined||v.project!==undefined||v['allow-write']||v['allow-build'])) usage('A saved profile cannot be overridden.');
+  const direct={workspace:v.workspace!,topic:v.topic,project:v.project,allowWrite:!!v['allow-write'],allowBuild:!!v['allow-build']};
   if (cmd==='bind') {count(0);return bind(profile,direct,v['expected-hash']??null);}
-  if (cmd==='profile') {count(0);return loadBinding(profile);}
+  if (cmd==='profile') {count(0);return inspectBinding(profile);}
   const binding=v.workspace!==undefined?await resolveBinding(direct):(await loadBinding(profile)).binding;
   const invoke=(name:string,data:unknown)=>invokeTool(binding,name,data);
   const [first,second,third]=args;
@@ -81,9 +84,11 @@ async function main() {
       const run=entry.endsWith('.ts')?['--import',import.meta.resolve('tsx'),entry]:
         path.basename(entry)==='echopaper.mjs'?[entry,'plugin']:[entry];
       const selection=v.workspace===undefined?['--profile',profile]:[
-        '--workspace',binding.workspace,...(binding.project?['--project',binding.project]:[]),
+        '--workspace',binding.workspace,...(binding.topic?['--topic',binding.topic]:[]),...(binding.project?['--project',binding.project]:[]),
         ...(binding.allowBuild?['--allow-build']:[]),...(binding.allowWrite?['--allow-write']:[])];
-      return {mcpServers:{echopaper:{command:process.execPath,args:[...run,'mcp',...selection]}}};
+      const configDir=v.workspace===undefined ? process.env.ECHOPAPER_CONFIG_DIR : undefined;
+      return {mcpServers:{echopaper:{command:process.execPath,args:[...run,'mcp',...selection],
+        ...(configDir?{env:{ECHOPAPER_CONFIG_DIR:configDir}}:{})}}};
     }
     case 'ui': {
       count(0);

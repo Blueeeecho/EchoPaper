@@ -1,13 +1,15 @@
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
 import { randomInt } from 'node:crypto';
-import { mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
+import { prepareWorkspace, workspaceManifest } from '../scripts/workspace-layout.mjs';
 import { createApp } from '../server/index.ts';
+import { ensureTopicDirectory, internalRoot } from '../server/layout.ts';
 import { resolveBinding } from '../server/plugin/profile.ts';
 import { workbenchUrl } from '../server/plugin/ui.ts';
 import { academicPath, academicRoute, type AcademicRoute } from '../src/academic/navigation.ts';
@@ -19,14 +21,17 @@ const paperFile = 'manuscript/附录 #1.tex';
 const content = 'A synthetic manuscript for the original workbench.\n';
 const shell = '<title>EchoPaper workbench fixture</title>';
 
-async function fixture(t: TestContext) {
+async function fixture(t: TestContext, portable = false) {
   const workspace = await realpath(await mkdtemp(path.join(os.tmpdir(), 'echopaper-original-ui-')));
-  const paper = path.join(workspace, 'papers', projectId);
   let app: Awaited<ReturnType<typeof createApp>> | undefined;
   t.after(async () => {
     try { await app?.close(); }
     finally { await rm(workspace, { recursive: true, force: true }); }
   });
+  if (portable) await prepareWorkspace(workspace, { create: true });
+  const paper = portable
+    ? path.join(await ensureTopicDirectory(workspace, 'topic', '研究项目'), '写作', projectId)
+    : path.join(workspace, 'papers', projectId);
   await mkdir(path.join(paper, 'manuscript'), { recursive: true });
   await writeFile(path.join(paper, 'project.json'), JSON.stringify({
     id: projectId, title: 'Fixture paper', stage: 'writing', targets: [{ id: 'main', main: paperFile }],
@@ -46,7 +51,7 @@ async function fixture(t: TestContext) {
     const base = await app.listen({ host: '127.0.0.1', port: 0 });
     return { base, port: Number(new URL(base).port) };
   }
-  const env = { ...process.env, ECHOPAPER_CONFIG_DIR: path.join(workspace, 'ep-config') };
+  const env: NodeJS.ProcessEnv = { ...process.env, ECHOPAPER_CONFIG_DIR: path.join(workspace, 'ep-config') };
   return { workspace, paper, env, listen };
 }
 
@@ -137,13 +142,37 @@ test('an explicit port for a different workbench fails even with the matching se
   assert.equal((await json(base, '/api/health')).workspaceRoot, owner.workspace);
 });
 
-test('plugin UI starts only the selected checkout launcher on request and reuses its workbench', async t => {
+test('portable CLI and UI discover the selected workspace by directory and identity', async t => {
+  const data = await fixture(t, true);
+  const { workspace, paper } = data;
+  const { base, port } = await data.listen();
+  const workspaceId = workspaceManifest(workspace)!.workspaceId;
+  const state = path.join(internalRoot(workspace), '_system', 'runtime', 'instance.json');
+  await writeFile(state, JSON.stringify({ root: workspace, port }));
+  const health = await run(process.execPath, [cliEntry, 'status', '--workspace', workspace]);
+  assert.equal(JSON.parse(health.stdout).workspaceRoot, workspace);
+  assert.equal(JSON.parse(health.stdout).workspaceId, workspaceId);
+  const writing = await cli(data, 'ui', '--workspace', paper, '--no-open');
+  assertRoute(writing.stdout.trim(), base, { section: 'papers', paperId: projectId, paperView: 'writing' });
+  const selectedProject = path.dirname(path.dirname(paper));
+  const topic = await cli(data, 'ui', '--workspace', selectedProject, '--no-open');
+  assertRoute(topic.stdout.trim(), base, { section: 'topics', topicId: 'topic' });
+  await writeFile(path.join(internalRoot(workspace), 'workspace.json'), JSON.stringify({
+    schemaVersion: 2, workspaceId: '00000000-0000-4000-8000-000000000001',
+  }));
+  await assert.rejects(cli(data, 'ui', '--workspace', paper, '--no-open', '--port', String(port)), { code: 1, stderr: /"status":409/ });
+  await assert.rejects(run(process.execPath, [cliEntry, 'status', '--workspace', workspace, '--port', String(port)]),
+    { code: 1, stderr: /"code":"EWORKSPACE"/ });
+});
+
+test('plugin UI starts trusted installation code with the selected workspace and reuses its workbench', async t => {
   const owner = await fixture(t);
   const { workspace } = owner;
+  const installed = await fixture(t);
   const scripts = path.join(workspace, '_system', 'scripts');
   const runtime = path.join(workspace, '_system', 'runtime');
-  const launcher = path.join(scripts, 'control.mjs');
-  const alternateLauncher = path.join(workspace, 'other-launcher.mjs');
+  const untrustedLauncher = path.join(scripts, 'control.mjs');
+  const launcher = path.join(installed.workspace, 'scripts', 'control.mjs');
   const instance = path.join(runtime, 'instance.json');
   const launches = path.join(workspace, 'launches.jsonl');
   const preload = path.join(workspace, 'ui-test-preload.mjs');
@@ -151,11 +180,13 @@ test('plugin UI starts only the selected checkout launcher on request and reuses
   const base = `http://127.0.0.1:${port}`;
   await mkdir(scripts, { recursive: true });
   await mkdir(runtime, { recursive: true });
+  await mkdir(path.dirname(launcher), { recursive: true });
   await writeFile(launches, '');
-  await writeFile(alternateLauncher, `
+  await writeFile(untrustedLauncher, 'throw new Error("A workspace launcher must never run.");');
+  await writeFile(launcher, `
     import { appendFileSync, writeFileSync } from 'node:fs';
-    appendFileSync(${JSON.stringify(launches)}, JSON.stringify({ cwd: process.cwd(), args: process.argv.slice(2), harness: process.env.ECHOPAPER_EXTERNAL_HARNESS }) + '\\n');
-    writeFileSync(${JSON.stringify(instance)}, JSON.stringify({ root: process.cwd(), port: ${port} }));
+    appendFileSync(${JSON.stringify(launches)}, JSON.stringify({ cwd: process.cwd(), args: process.argv.slice(2) }) + '\\n');
+    writeFileSync(${JSON.stringify(instance)}, JSON.stringify({ root: ${JSON.stringify(workspace)}, port: ${port} }));
   `);
   // Keep the CLI's discovery and launch flow, with no real health probes or browser launches.
   await writeFile(preload, `
@@ -178,13 +209,11 @@ test('plugin UI starts only the selected checkout launcher on request and reuses
       return new Response(null, { status: 404 });
     };
   `);
-  const isolated = { ...owner, env: { ...owner.env, NODE_OPTIONS: `--import=${pathToFileURL(preload).href}` } };
+  const isolated = { ...owner, env: { ...owner.env, NODE_OPTIONS: `--import=${pathToFileURL(preload).href}`, ECHOPAPER_CONTROL_PATH: launcher } };
   const ui = (...args: string[]) => cli(isolated, 'ui', '--workspace', workspace, '--no-open', ...args);
 
-  await symlink(alternateLauncher, launcher, 'file');
-  await assert.rejects(ui('--start'), { code: 1, stdout: '', stderr: /"status":403/ });
-  await rm(launcher);
-  await rename(alternateLauncher, launcher);
+  await assert.rejects(cli({ ...isolated, env: { ...isolated.env, ECHOPAPER_CONTROL_PATH: untrustedLauncher } },
+    'ui', '--workspace', workspace, '--no-open', '--start'), { code: 1, stdout: '', stderr: /"status":403/ });
   await assert.rejects(ui(), { code: 1, stdout: '', stderr: /"status":409/ });
   await assert.rejects(ui('--start', '--port', String(port)), { code: 2, stdout: '', stderr: /"status":400/ });
   assert.equal(await readFile(launches, 'utf8'), '');
@@ -194,7 +223,7 @@ test('plugin UI starts only the selected checkout launcher on request and reuses
   assertRoute(launched.stdout.trim(), base, { section: 'home' });
   assert.deepEqual(await ui('--start'), launched);
   const calls = (await readFile(launches, 'utf8')).trim().split('\n').map(line => JSON.parse(line));
-  assert.deepEqual(calls, [{ cwd: workspace, args: ['start', '--no-open'], harness: '1' }]);
+  assert.deepEqual(calls, [{ cwd: installed.workspace, args: ['start', '--workspace', workspace, '--plugin', '--no-open'] }]);
 });
 
 test('the actual MCP CLI advertises only research tools even with build and write access', async t => {

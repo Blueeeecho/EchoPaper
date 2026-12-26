@@ -1,3 +1,5 @@
+import { internalRoot, workspaceManifest, topicDirectory } from './layout.ts';
+import { createHash } from 'node:crypto';
 import { claimWorkbench } from './plugin/coordination.ts';
 import { registerHostHandoff } from './plugin/host-handoff.ts';
 import { attachPluginWriter } from './plugin/workbench.ts';
@@ -56,7 +58,10 @@ export async function createApp(options: AppOptions = {}) {
 }
 
 async function assembleApp(options:AppOptions, workspaceRoot:string, owner?:Awaited<ReturnType<typeof claimWorkbench>>) {
-  const externalHarness = options.externalHarness ?? (process.env.ECHOPAPER_EXTERNAL_HARNESS === '1');
+  const manifest = workspaceManifest(workspaceRoot);
+  const portable = !!manifest;
+  const sessionKey = createHash('sha256').update([manifest?.workspaceId??'legacy', workspaceRoot].join('|')).digest('hex').slice(0,32);
+  const externalHarness = portable || (options.externalHarness ?? (process.env.ECHOPAPER_EXTERNAL_HARNESS === '1'));
   const ai = {...options.ai, externalHarness};
   await recoverPendingRestore(workspaceRoot);
   const app = Fastify({ logger: process.env.WORKBENCH_LOG === '1', bodyLimit: 5 * 1024 * 1024, requestTimeout: 0 });
@@ -81,7 +86,11 @@ async function assembleApp(options:AppOptions, workspaceRoot:string, owner?:Awai
   app.addHook('onRequest', async (request,reply) => {
     let host: URL; try { host = new URL(`http://${request.headers.host ?? ''}`); } catch { return reply.code(403).send({error:'访问地址无效。'}); }
     if (!['127.0.0.1','localhost','[::1]'].includes(host.hostname)) return reply.code(403).send({error:'工作台仅允许本机地址访问。'});
+    const requested = request.headers['x-echopaper-workspace'];
+    if (requested !== undefined && requested !== sessionKey)
+      return reply.code(409).send({error:'此页面所属的工作区已变化，请保留草稿并重新打开原工作区。'});
     if (!['GET','HEAD','OPTIONS'].includes(request.method) && request.headers.origin) {
+      if (portable && !requested) return reply.code(409).send({error:'工作区已切换，请重新打开对应的页面。'});
       let origin: URL; try { origin = new URL(request.headers.origin); } catch { return reply.code(403).send({error:'请求来源无效。'}); }
       if (!['http:','https:'].includes(origin.protocol) || origin.host !== host.host) return reply.code(403).send({error:'不允许其他网页修改本地论文。'});
     }
@@ -89,7 +98,7 @@ async function assembleApp(options:AppOptions, workspaceRoot:string, owner?:Awai
     if (request.url.startsWith('/api/')) reply.header('Cache-Control','no-store');
   });
   await app.register(multipart, { limits: { fileSize: 50 * 1024 * 1024, files: 1 } });
-  app.get('/api/health', async () => ({ ok: true, workspaceRoot, pid: process.pid,capabilities:{externalHarness,agentTasks:!externalHarness,agentConversations:!externalHarness,agentEventPurposes:!externalHarness,chatLifecycle:!externalHarness,...(!externalHarness ? {modelConfigVersion:2} : {}),isolatedTranslation:true,academicWorkspace:true,presentations:true,researchProgressAmendment:true,researchInference:!externalHarness,researchCalendar:true} }));
+  app.get('/api/health', async () => ({ ok: true, workspaceRoot, pid: process.pid,...(manifest?{workspaceId:manifest.workspaceId,layoutVersion:2}:{}),capabilities:{externalHarness,agentTasks:!externalHarness,agentConversations:!externalHarness,agentEventPurposes:!externalHarness,chatLifecycle:!externalHarness,...(!externalHarness ? {modelConfigVersion:2} : {}),isolatedTranslation:true,academicWorkspace:true,presentations:true,researchProgressAmendment:true,researchInference:!externalHarness,researchCalendar:true} }));
   if (!externalHarness && !options.desktop && process.env.ECHOPAPER_DEV_SYNC === '1') registerDevSyncRoutes(app, workspaceRoot);
   app.get('/api/settings', async () => ({ compiler: tectonicExecutable(), workspaceRoot }));
   let readingResource:((id:string)=>Promise<unknown>)|undefined;
@@ -111,7 +120,17 @@ async function assembleApp(options:AppOptions, workspaceRoot:string, owner?:Awai
   const literatureAnalysis=registerAnalysisRoutes(app,workspaceRoot,{workspace,registry,ai});
   registerKnowledgeGraphRoutes(app,workspaceRoot,workspace,{externalHarness});
   app.addHook('onClose',async()=>{literatureAnalysis.close();});
-  const presentations=await registerPresentationRoutes(app,workspaceRoot,{registry,ai,resourceFile:workspace.resourceFile});
+  const presentations=await registerPresentationRoutes(app,workspaceRoot,{linkTopic:workspace.linkCreatedPresentation,registry,ai,resourceFile:workspace.resourceFile});
+  if (portable) app.post<{Params:{id:string}}>('/api/workspace/topics/:id/reveal',async request=>{
+    const id=request.params.id;
+    if (!workspace.topics().some(topic=>topic.id===id)) throw new HttpError(404,'未找到科研项目。');
+    const directory=topicDirectory(workspaceRoot,id);
+    if (options.desktop) await options.desktop.revealFile(directory);
+    else if (process.platform==='darwin') await promisify(execFile)('/usr/bin/open',[directory]);
+    else if (process.platform==='win32') await promisify(execFile)('explorer.exe',[directory]);
+    else await promisify(execFile)('xdg-open',[directory]);
+    return {revealed:true};
+  });
   app.post<{Params:{id:string}}>('/api/workspace/resources/:id/reveal',async request=>{
     const resource=await workspace.resourceFile(request.params.id);
     if (options.desktop) await options.desktop.revealFile(resource.filename);
@@ -130,12 +149,12 @@ async function assembleApp(options:AppOptions, workspaceRoot:string, owner?:Awai
   const backupState = await registerBackupRoutes(app, workspaceRoot, builds, emit,{agentsBusy:()=>readingProcessing.busy()||agents?.busy()||workspace.busy()||presentations.busy()||literatureAnalysis.busy(),prepareAgentBackup:async()=>{await readingProcessing.checkpoint();await literatureAnalysis.checkpoint();await agents?.checkpointForBackup();await workspace.checkpoint();await presentations.checkpoint();},afterWorkspaceRestore:async()=>{await readingProcessing.close(false);await workspace.close();await presentations.close();},restart:options.desktop?.restart});
   workspaceLocked = backupState.isLocked;
   if (owner) attachPluginWriter(app, workspaceRoot, builds, owner, fileChanged);
-  await registerProjectImportRoutes(app,workspaceRoot,emit);
+  await registerProjectImportRoutes(app,workspaceRoot,emit,workspace);
   await registerSyncRoutes(app, workspaceRoot, builds);
-  await registerConferenceRoutes(app, workspaceRoot);
+  await registerConferenceRoutes(app, internalRoot(workspaceRoot));
   app.get('/api/projects', async () => ({ projects: await listProjects(workspaceRoot) }));
   app.get<{Params:{id:string}}>('/api/projects/:id', async request => getProject(workspaceRoot,request.params.id));
-  app.post<{ Body: {id?:string;title?:string;template?:string;importPath?:string} }>('/api/projects', async (request,reply) => { const project = await createProject(workspaceRoot,request.body ?? {}); emit({type:'project.changed',projectId:project.id}); return reply.code(201).send(project); });
+  app.post<{ Body: {id?:string;title?:string;template?:string;importPath?:string;topicId?:string} }>('/api/projects', async (request,reply) => { const project = await createProject(workspaceRoot,request.body ?? {},undefined,workspace); emit({type:'project.changed',projectId:project.id}); return reply.code(201).send(project); });
   app.patch<{Params:{id:string};Body:Partial<Project>}>('/api/projects/:id', async request => { const project = await patchProject(workspaceRoot,request.params.id,request.body ?? {}); emit({type:'project.changed',projectId:project.id}); return project; });
   app.get<{Params:{id:string}}>('/api/projects/:id/files', async request => ({ files: await listFiles(await registeredRoot(workspaceRoot,request.params.id)) }));
   app.post<{Params:{id:string};Body:{path:string;expectedHash:null}}>('/api/projects/:id/directories',async request=>{const body=request.body??{};const result=await createDirectory(await registeredRoot(workspaceRoot,request.params.id),body.path,body.expectedHash);fileChanged(request.params.id,result.path);return result;});
@@ -197,14 +216,16 @@ async function assembleApp(options:AppOptions, workspaceRoot:string, owner?:Awai
       if(options.exitOnShutdown)void closing.finally(()=>process.exit(0));
     },50).unref();
   });
-  const dist=path.resolve(process.env.WORKBENCH_DIST_DIR || path.join(workspaceRoot,'_system','dist'));
+  const dist=path.resolve(process.env.WORKBENCH_DIST_DIR || (portable ? fileURLToPath(new URL('../dist/',import.meta.url)) : path.join(workspaceRoot,'_system','dist')));
   const index=path.join(dist,'index.html');
   async function sendIndex(reply:FastifyReply) {
     if(await fs.stat(index).then(s=>s.isFile()).catch(()=>false)){
       reply.header('Cache-Control','no-store').type('text/html; charset=utf-8');
       if (!externalHarness) return reply.send(createReadStream(index));
       const html=await fs.readFile(index,'utf8');
-      const marker='<meta name="echopaper-harness" content="external">';
+      const marker='<meta name="echopaper-harness" content="external">'+
+        '<meta name="echopaper-workspace" content="'+sessionKey+'">'+
+        (portable?'<meta name="echopaper-layout" content="2">':'');
       return reply.send(/<head\b[^>]*>/i.test(html)
         ? html.replace(/<head\b[^>]*>/i, head => head + marker)
         : marker + html);
@@ -221,16 +242,17 @@ async function assembleApp(options:AppOptions, workspaceRoot:string, owner?:Awai
     }
     return sendIndex(reply);
   });
-  const papersRoot=path.join(workspaceRoot,'papers');
+  const papersRoot=portable?workspaceRoot:path.join(workspaceRoot,'papers');
   await fs.mkdir(papersRoot,{recursive:true});
   const watcher=options.watch===false ? null : watchDirectoryTree(papersRoot,{
     debounceMs:100,
-    ignore:(relative)=>{const parts=relative.split('/').filter(Boolean); return parts.some((part,index)=>part.startsWith('.') || (index>0 && ['build','submissions'].includes(part)));},
+    ignore:(relative)=>{const parts=relative.split('/').filter(Boolean); if (portable && parts[1]!=='写作') return true; return parts.some((part,index)=>part.startsWith('.') || (index>0 && ['build','submissions'].includes(part)));},
     onChange:(changedPaths)=>{
       for(const rel of changedPaths){
         const parts=rel.split('/').filter(Boolean);
         if(parts.length<2 || parts[0].startsWith('.'))continue;
-        const [id,...rest]=parts;
+        const [id,...rest]=portable?parts.slice(2):parts;
+        if (!id || !rest.length) continue;
         if(rest.join('/')==='project.json')emit({type:'project.changed',projectId:id});
         else fileChanged(id,rest.join('/'));
       }

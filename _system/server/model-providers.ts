@@ -1,3 +1,4 @@
+import { internalRoot } from './layout.ts';
 import fs from'node:fs/promises';
 import path from'node:path';
 import type{FastifyInstance}from'fastify';
@@ -60,9 +61,9 @@ export function createProviderRegistry(workspaceRoot:string,options:ProviderOpti
  const credentialCache=new Map<string,string>();
  const scheduler=options.scheduler??createModelScheduler();
  const legacy=(p:ModelProvider)=>!isTranslationService(p)&&p.id===DEFAULT_PROVIDER.id&&p.baseUrl===DEFAULT_PROVIDER.baseUrl;
- async function legacySettings(){const filename=await assertNoSymlinks(workspaceRoot,'_system/runtime/ai-settings.json',true);try{if((await fs.stat(filename)).size>65536)throw new HttpError(413,'旧 AI 设置超过迁移上限。');return JSON.parse(await fs.readFile(filename,'utf8'));}catch(error){if(error instanceof HttpError)throw error;return null;}}
+ async function legacySettings(){const filename=await assertNoSymlinks(internalRoot(workspaceRoot),'_system/runtime/ai-settings.json',true);try{if((await fs.stat(filename)).size>65536)throw new HttpError(413,'旧 AI 设置超过迁移上限。');return JSON.parse(await fs.readFile(filename,'utf8'));}catch(error){if(error instanceof HttpError)throw error;return null;}}
  async function readAll(){
-  const filename=await assertNoSymlinks(workspaceRoot,registryPath,true);let raw:string;
+  const filename=await assertNoSymlinks(internalRoot(workspaceRoot),registryPath,true);let raw:string;
   try{if((await fs.stat(filename)).size>2*1024*1024)throw new HttpError(413,'模型服务配置过大。');raw=await fs.readFile(filename,'utf8');}
   catch(error:any){if(error.code!=='ENOENT')throw error;const settings=await legacySettings(),selected=DEFAULT_MODELS.find(m=>m.id===settings?.defaultModel);const data:ModelRegistry={version:2,providers:[{...DEFAULT_PROVIDER}],models:structuredClone(DEFAULT_MODELS),assistant:{...emptyAssistant(),modelIds:settings?DEFAULT_MODELS.map(m=>m.id):[],defaultModelId:selected?.id??null},translations:[],translationLayout:'stack'};return{data,revision:hash('initial:'+JSON.stringify(data)),exists:false};}
   try{const parsed=JSON.parse(raw),settings=parsed.version===1?await legacySettings():null,data=normalizeRegistry(parsed,settings?.defaultModel,{allowMissingCoordinator:true}),warnings=data.assistant.roles.some(role=>role.id==='coordinator'&&role.enabled)?[]:['主助手缺失或停用，请在助手设置中恢复或启用；模型选择不会自动更改。'];return{data,revision:hash(parsed.version===1?raw+'\0legacy-default:'+JSON.stringify(settings?.defaultModel??null):raw),exists:true,warnings};}
@@ -107,7 +108,7 @@ export function createProviderRegistry(workspaceRoot:string,options:ProviderOpti
    const previous=data.translations.find(item=>item.id===source.id&&item.modelId===source.modelId);
    if(!previous||isDedicatedTranslationSource(data,previous)||source.enabled&&!previous.enabled)throw new HttpError(400,'翻译来源只能绑定翻译服务，不能添加或启用助手模型。');
   }
-  await assertNoSymlinks(workspaceRoot,registryPath,true);await fs.mkdir(path.join(workspaceRoot,'_system/runtime'),{recursive:true});await atomicWrite(path.join(workspaceRoot,registryPath),JSON.stringify(next,null,2)+'\n');await fs.chmod(path.join(workspaceRoot,registryPath),0o600);options.onChanged?.(purpose);return publicConfig();});}
+  await assertNoSymlinks(internalRoot(workspaceRoot),registryPath,true);await fs.mkdir(path.join(internalRoot(workspaceRoot),'_system/runtime'),{recursive:true});await atomicWrite(path.join(internalRoot(workspaceRoot),registryPath),JSON.stringify(next,null,2)+'\n');await fs.chmod(path.join(internalRoot(workspaceRoot),registryPath),0o600);options.onChanged?.(purpose);return publicConfig();});}
  async function saveProvider(expected:unknown,provider:any,models:any,key?:unknown){
   if(!Array.isArray(models)||models.some(m=>m?.providerId!==provider?.id)){
    throw new HttpError(400,'请提供此服务的有效模型列表。');

@@ -2,8 +2,61 @@ import fs from 'node:fs/promises';
 import {constants} from 'node:fs';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
-import {HttpError,relativePath} from '../security.ts';
+import {assertNoSymlinks,HttpError,relativePath} from '../security.ts';
+import {isPortable,topicDirectory} from '../layout.ts';
 import type {SourceRoot} from '../../shared/workspace-types.ts';
+import type {ResearchNoteSection} from '../../shared/research-notes.ts';
+
+export type ManagedSourceLocation =
+  | {kind:'library'}
+  | {kind:'literature';topicId:string}
+  | {kind:'material';topicId:string;folder:string}
+  | {kind:'note';topicId:string;section:ResearchNoteSection};
+export interface CatalogSourceRoot extends SourceRoot {location?:ManagedSourceLocation}
+const sourceBindings=new WeakMap<CatalogSourceRoot,string>();
+export function bindSourcePath(source:CatalogSourceRoot,directory?:string){
+  if(directory===undefined)sourceBindings.delete(source);
+  else sourceBindings.set(source,directory);
+}
+
+export const PORTABLE_NOTE_FOLDERS:Record<ResearchNoteSection,string>={
+  ideation:'问题与选题',
+  experiments:'实验与结果/实验记录',
+  results:'实验与结果/论文证据',
+};
+
+export function topicRelative(root:string,topicId:string,relative:string){
+  const directory=path.relative(root,topicDirectory(root,topicId)).split(path.sep).join('/');
+  return relativePath(`${directory}/${relative}`);
+}
+
+export function analysisRelative(root:string,topicId:string,filename:string){
+  if(!/^[A-Za-z0-9][A-Za-z0-9._-]{0,100}$/.test(topicId))throw new HttpError(400,'课题编号无效。');
+  return isPortable(root)
+    ?topicRelative(root,topicId,`.echopaper/文献分析/${filename}`)
+    :`materials/${topicId}/文献分析/${filename}`;
+}
+
+export function sourcePath(workspaceRoot:string,source:CatalogSourceRoot){
+  if(!isPortable(workspaceRoot))return source.path;
+  if(source.location===undefined){
+    const directory=sourceBindings.get(source);
+    if(!directory)throw new HttpError(503,'请在此设备上重新定位外部来源，原索引和关联仍保留。',undefined,true);
+    return directory;
+  }
+  const location=source.location;
+  if(location?.kind==='library')return path.join(workspaceRoot,'共享文献');
+  if(location?.kind==='literature')return path.join(workspaceRoot,topicRelative(workspaceRoot,location.topicId,'文献'));
+  if(location?.kind==='material'){
+    const folder=resourcePath(location.folder);
+    if(folder.includes('/'))throw new HttpError(400,'项目资料来源必须使用单个目录名。');
+    return path.join(workspaceRoot,topicRelative(workspaceRoot,location.topicId,`资料/${folder}`));
+  }
+  if(location?.kind==='note'&&Object.hasOwn(PORTABLE_NOTE_FOLDERS,location.section)){
+    return path.join(workspaceRoot,topicRelative(workspaceRoot,location.topicId,PORTABLE_NOTE_FOLDERS[location.section]));
+  }
+  throw new HttpError(409,'资料来源位置配置无效，请检查索引。');
+}
 
 export const trashName='.echopaper-trash';
 const NOFOLLOW=constants.O_NOFOLLOW??0;
@@ -30,6 +83,7 @@ export function resourcePath(value:unknown){
   return relative;
 }
 export function protectedPath(workspaceRoot:string,candidate:string){
+  if(isPortable(workspaceRoot))return overlaps(workspaceRoot,candidate);
   const noteParts=path.relative(path.join(workspaceRoot,'workspace','research-notes'),candidate).split(path.sep);
   const managedNotes=noteParts.length>=2&&/^[A-Za-z0-9][A-Za-z0-9._-]{0,100}$/.test(noteParts[0])&&['课题笔记','方案与实验','结果与证据'].includes(noteParts[1])&&noteParts.slice(2).every(part=>!!part&&!part.startsWith('.'));
   if(managedNotes)return false;
@@ -50,14 +104,18 @@ export async function canonicalRoot(workspaceRoot:string,value:unknown){
   if(!sameFsPath(canonical,resolved))throw new HttpError(403,'来源路径不能经过符号链接。');
   if(protectedPath(workspaceRoot,canonical))throw new HttpError(403,'来源目录与工作台管理目录重叠。');return canonical;
 }
-export async function rootFile(workspaceRoot:string,root:SourceRoot,relative:string,options:{missing?:boolean;internal?:boolean}={}){
-  if(protectedPath(workspaceRoot,root.path))throw new HttpError(403,'来源目录与工作台管理目录重叠。');
+export async function rootFile(workspaceRoot:string,root:CatalogSourceRoot,relative:string,options:{missing?:boolean;internal?:boolean}={}){
+  const directory=sourcePath(workspaceRoot,root);
+  const managed=isPortable(workspaceRoot)&&root.location!==undefined;
+  if(managed){
+    await assertNoSymlinks(workspaceRoot,path.relative(workspaceRoot,directory).split(path.sep).join('/'),true);
+  }else if(!path.isAbsolute(directory)||protectedPath(workspaceRoot,directory))throw new HttpError(403,'来源目录与工作台管理目录重叠。');
   const rel=relative?(options.internal?relativePath(relative):resourcePath(relative)):'';
-  const stat=await fs.lstat(root.path).catch(error=>{if(error.code==='ENOENT'||error.code==='ENOTDIR')throw new HttpError(503,'来源目录离线，文件和索引仍保留。',undefined,true);return fileError(error);});
+  const stat=await fs.lstat(directory).catch(error=>{if(error.code==='ENOENT'||error.code==='ENOTDIR')throw new HttpError(503,'来源目录离线，文件和索引仍保留。',undefined,true);return fileError(error);});
   if(stat.isSymbolicLink())throw new HttpError(403,'来源目录不能经过符号链接。');
   if(!stat.isDirectory())throw new HttpError(503,'原资料目录已被文件替代，请恢复文件夹或重新定位资料。',undefined,true);
-  if(!sameFsPath(await fs.realpath(root.path).catch(fileError),root.path))throw new HttpError(403,'来源目录不能经过符号链接。');
-  let cursor=root.path;for(const part of rel.split('/').filter(Boolean)){
+  if(!sameFsPath(await fs.realpath(directory).catch(fileError),directory))throw new HttpError(403,'来源目录不能经过符号链接。');
+  let cursor=directory;for(const part of rel.split('/').filter(Boolean)){
     cursor=path.join(cursor,part);const item=await fs.lstat(cursor).catch(error=>{if(error.code==='ENOENT'&&options.missing)return null;if(error.code==='ENOENT')throw new HttpError(404,'资源文件不存在。');if(error.code==='ENOTDIR')throw new HttpError(400,'路径中的一部分是文件，请选择实际的文件夹。');return fileError(error);});
     if(item?.isSymbolicLink())throw new HttpError(403,'不允许通过符号链接访问资源。');
   }return cursor;

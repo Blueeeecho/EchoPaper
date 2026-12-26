@@ -7,9 +7,10 @@ import type { DatabaseSync } from 'node:sqlite';
 import type { ResearchEntry, ResearchEntrySource, ResearchSourceStatus, ResearchUsage } from '../../shared/research-entries.ts';
 import { USAGE_PURPOSES } from '../../shared/research-entries.ts';
 import { normalizeWorkTarget, safeWorkId } from '../../shared/research-targets.ts';
-import type { ResearchTopic, Resource, SourceRoot } from '../../shared/workspace-types.ts';
+import type { ResearchTopic, Resource } from '../../shared/workspace-types.ts';
+import { internalRoot, isPortable } from '../layout.ts';
 import { assertNoSymlinks, HttpError } from '../security.ts';
-import { contains, protectedPath } from '../workspace/paths.ts';
+import { contains, protectedPath, sourcePath, type CatalogSourceRoot } from '../workspace/paths.ts';
 import { chainSummary, checkSourceChain } from '../workspace/source-chain.ts';
 import { captureWorkTarget } from '../workspace/research-targets.ts';
 import { isPrivateOutline, paperPath, readBytes, readPaperText, withBoundedFile } from './paths.ts';
@@ -25,7 +26,7 @@ const noFile = (error: unknown) => (error as HttpError)?.statusCode === 404 || (
 const snapshotProblem = () => new HttpError(409, '证据目录当前无法稳定读取。');
 const outOfScope = () => new HttpError(403, '来源超出当前论文的授权读取范围。');
 
-type Catalog = { version: 1; topics: ResearchTopic[]; resources: Resource[]; roots: SourceRoot[]; truncated?: boolean };
+type Catalog = { version: 1; topics: ResearchTopic[]; resources: Resource[]; roots: CatalogSourceRoot[]; truncated?: boolean };
 
 async function catalogStat(workspace: string, relative: string) {
   try {
@@ -97,7 +98,7 @@ function parseCatalog(raw: string): Catalog {
   return catalog;
 }
 
-function catalogFromSQLite(db: DatabaseSync, id: string): Catalog {
+function catalogFromSQLite(db: DatabaseSync, id: string, topic?: string): Catalog {
   const tables = new Set(db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map(row => row.name));
   if (tables.has('catalog')) {
     const row = db.prepare('SELECT payload FROM catalog WHERE id=1 AND length(CAST(payload AS BLOB)) <= ?').get(MAX_CATALOG);
@@ -107,7 +108,7 @@ function catalogFromSQLite(db: DatabaseSync, id: string): Catalog {
   if (!['meta', 'topics', 'resources', 'roots'].every(table => tables.has(table)) ||
       db.prepare("SELECT value FROM meta WHERE key='schema_version'").get()?.value !== '2') throw snapshotProblem();
 
-  function rows<T>(query: string, ...args: (string | number)[]): T[] {
+  function rows<T>(query: string, ...args: (string | number | null)[]): T[] {
     let bytes = 0;
     const results: T[] = [];
     for (const row of db.prepare(query).iterate(...args)) {
@@ -121,8 +122,9 @@ function catalogFromSQLite(db: DatabaseSync, id: string): Catalog {
   const topics = rows<ResearchTopic>(`
     SELECT CASE WHEN length(CAST(data AS BLOB)) <= ? THEN data END AS data
     FROM topics WHERE EXISTS (SELECT 1 FROM json_each(topics.data, '$.paperIds') WHERE value = ?)
+    AND (? IS NULL OR id = ?)
     ORDER BY ord LIMIT ?
-  `, MAX_CATALOG, id, MAX_TOPICS + 1);
+  `, MAX_CATALOG, id, topic ?? null, topic ?? null, MAX_TOPICS + 1);
   const resourceIds = new Set<string>();
   function addSources(entry: { sources?: ResearchEntrySource[] }) {
     for (const source of entry.sources ?? []) {
@@ -141,15 +143,16 @@ function catalogFromSQLite(db: DatabaseSync, id: string): Catalog {
     FROM ${table} WHERE id IN (SELECT value FROM json_each(?))
   `;
   const resources = rows<Resource>(query('resources'), MAX_CATALOG, JSON.stringify([...resourceIds].slice(0, MAX_RESOURCES)));
-  const roots = rows<SourceRoot>(query('roots'), MAX_CATALOG, JSON.stringify([...new Set(resources.map(item => item.rootId))]));
+  const roots = rows<CatalogSourceRoot>(query('roots'), MAX_CATALOG, JSON.stringify([...new Set(resources.map(item => item.rootId))]));
   return { version: 1, topics: topics.slice(0, MAX_TOPICS), resources, roots,
     truncated: topics.length > MAX_TOPICS || resourceIds.size > MAX_RESOURCES };
 }
 
-async function loadCatalog(workspace: string, id: string) {
-  const sql = await loadSqlite(workspace, db => catalogFromSQLite(db, id));
+async function loadCatalog(workspace: string, id: string, topic?: string) {
+  const home = internalRoot(workspace);
+  const sql = await loadSqlite(home, db => catalogFromSQLite(db, id, topic));
   if (sql) return sql;
-  try { return parseCatalog((await readBytes(workspace, JSON_CATALOG, MAX_CATALOG)).toString('utf8')); }
+  try { return parseCatalog((await readBytes(home, JSON_CATALOG, MAX_CATALOG)).toString('utf8')); }
   catch (error) { if (!noFile(error)) throw error; }
 }
 
@@ -167,20 +170,21 @@ type TraceNode = {
   children?: TraceNode[];
 };
 
-export async function tracePaperEvidence(workspace: string, root: string, id: string, file: string, hash: string) {
+export async function tracePaperEvidence(workspace: string, root: string, id: string, file: string, hash: string, topicId?: string) {
   const base = { projectId: id, path: file, hash };
   let catalog: Catalog | undefined;
-  try { catalog = await loadCatalog(workspace, id); }
+  try { catalog = await loadCatalog(workspace, id, topicId); }
   catch { return { ...base, state: 'catalog_unavailable' as const, reason: 'unreadable' as const, entries: [], truncated: false }; }
   if (!catalog) return { ...base, state: 'catalog_unavailable' as const, reason: 'missing' as const, entries: [], truncated: false };
 
   const canonicalWorkspace = await fs.realpath(workspace);
+  const portable = isPortable(canonicalWorkspace);
   let remainingBytes = 4 * MAX_SOURCE;
   let remainingOutput = 100;
   let remainingCaptures = 150;
   let truncated = catalog.truncated === true;
   const entries = [];
-  const topics = catalog.topics.filter(topic => safeWorkId(topic?.id) && !topic.archived &&
+  const topics = catalog.topics.filter(topic => safeWorkId(topic?.id) && (!topicId || topic.id === topicId) && !topic.archived &&
     Array.isArray(topic.paperIds) && topic.paperIds.includes(id));
   if (topics.length > MAX_TOPICS) truncated = true;
   for (const topic of topics.slice(0, MAX_TOPICS)) {
@@ -198,14 +202,17 @@ export async function tracePaperEvidence(workspace: string, root: string, id: st
         if (!Array.isArray(topic.resourceIds) || !topic.resourceIds.includes(target.resourceId)) throw outOfScope();
         const source = catalog.resources.find(item => item?.id === target.resourceId);
         const sourceRoot = catalog.roots.find(item => item?.id === source?.rootId);
-        if (!source || source.kind !== 'file' || source.missing || !sourceRoot || typeof sourceRoot.path !== 'string' ||
-            !path.isAbsolute(sourceRoot.path)) throw outOfScope();
-        const declaredRoot = path.resolve(sourceRoot.path);
+        if (!source || source.kind !== 'file' || source.missing || !sourceRoot) throw outOfScope();
+        if (portable && (!sourceRoot.location || (sourceRoot.location.kind === 'note' && sourceRoot.location.topicId !== topic.id)))
+          throw outOfScope();
+        const resolvedSource = sourcePath(canonicalWorkspace, sourceRoot);
+        if (typeof resolvedSource !== 'string' || !path.isAbsolute(resolvedSource)) throw outOfScope();
+        const declaredRoot = path.resolve(resolvedSource);
         if (!contains(canonicalWorkspace, declaredRoot) || declaredRoot === canonicalWorkspace ||
-            protectedPath(canonicalWorkspace, declaredRoot)) throw outOfScope();
+            (!portable && protectedPath(canonicalWorkspace, declaredRoot))) throw outOfScope();
         const joined = path.join(declaredRoot, paperPath(source.path));
         const scopedNoteRoot = path.join(canonicalWorkspace, 'workspace', 'research-notes', topic.id);
-        if (!contains(declaredRoot, joined) || protectedPath(canonicalWorkspace, joined)) throw outOfScope();
+        if (!contains(declaredRoot, joined) || (!portable && protectedPath(canonicalWorkspace, joined))) throw outOfScope();
         const workspacePath = path.relative(canonicalWorkspace, joined).split(path.sep).join('/');
         if (!contains(scopedNoteRoot, joined)) {
           const first = workspacePath.split('/')[0].toLowerCase();

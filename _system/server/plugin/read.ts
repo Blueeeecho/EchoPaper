@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises';
 import { fingerprint, sourceFiles, targetSource } from '../compile-utils.ts';
+import { isPortable, paperIds } from '../layout.ts';
 import { extractManuscriptTitle } from '../manuscript-title.ts';
 import { isPreprintBibEntry, localBibIntegrityIssues, normalizeDoi, parseBibTeXBlocks, stripBibMarkup } from '../bibtex.ts';
 import { assertNoSymlinks, HttpError, projectId, registeredRoot } from '../security.ts';
@@ -56,6 +57,10 @@ export async function listPapers(workspace: string, allowed?: string[]) {
   if (allowed !== undefined) {
     candidates.push(...new Set(allowed.slice(0, MAX_FILES).map(projectId)));
     truncated = allowed.length > MAX_FILES;
+  } else if (isPortable(workspace)) {
+    const ids = await paperIds(workspace);
+    candidates.push(...ids.slice(0, MAX_FILES));
+    truncated = ids.length > MAX_FILES;
   } else {
     try {
       const papers = await assertNoSymlinks(workspace, 'papers');
@@ -282,9 +287,9 @@ export async function auditCitations(workspace: string, id: string) {
     truncated: scan.truncated || definitions.length > 100 || missing.size > 100 || warnings.length > 50 };
 }
 
-export async function traceEvidence(workspace: string, id: string, input: { path: string }) {
+export async function traceEvidence(workspace: string, id: string, input: { path: string }, topic?: string) {
   const { root } = await manifest(workspace, id);
   const document = await readPaperText(root, input.path);
   const { tracePaperEvidence } = await import('./evidence.ts');
-  return tracePaperEvidence(workspace, root, id, document.path, document.hash);
+  return tracePaperEvidence(workspace, root, id, document.path, document.hash, topic);
 }

@@ -6,7 +6,7 @@ import type {FileOperation,FileOperationInput,SourceRoot} from '../../shared/wor
 import type {CatalogState,IndexedResource,JournalOperation} from './catalog.ts';
 import {HttpError} from '../security.ts';
 import {hash} from '../storage.ts';
-import {absent,contains,copyExclusive,fileError,removeVerified,resourcePath,rootFile,snapshot,trashName} from './paths.ts';
+import {absent,contains,copyExclusive,fileError,removeVerified,resourcePath,rootFile,snapshot,trashName,type CatalogSourceRoot} from './paths.ts';
 
 export function publicOperation(item:JournalOperation):FileOperation {const{id,kind,status,source,destination,recovery,resourceId,createdAt,error,undoable}=item;return structuredClone({id,kind,status,source,destination,recovery,resourceId,createdAt,error,undoable,...(item.researchNote?{label:item.researchNote.name}:{})});}
 /** Explicitly trashed originals remain addressable by ID for recovery. */
@@ -16,7 +16,7 @@ export function trashedResourceIds(state:CatalogState){
  return ids;
 }
 export function createFileOperations(workspaceRoot:string,state:CatalogState,save:()=>Promise<void>){
-  function root(id:string,write=true):SourceRoot {const item=state.roots.find(r=>r.id===id);if(!item)throw new HttpError(404,'来源目录不存在。');if(write&&item.permission!=='write')throw new HttpError(403,'此来源仅允许读取，请先明确授予文件管理权限。');return item;}
+  function root(id:string,write=true):CatalogSourceRoot {const item=state.roots.find(r=>r.id===id);if(!item)throw new HttpError(404,'来源目录不存在。');if(write&&item.permission!=='write')throw new HttpError(403,'此来源仅允许读取，请先明确授予文件管理权限。');return item;}
   function resource(id:unknown){const item=state.resources.find(r=>r.id===id);if(!item)throw new HttpError(404,'资源不存在。');return item;}
   const inside=(candidate:string,base:string)=>candidate===base||candidate.startsWith(base+'/');
   const creates=(operation:Pick<FileOperation,'kind'>)=>operation.kind==='mkdir'||operation.kind==='create-file';
@@ -68,6 +68,13 @@ export function createFileOperations(workspaceRoot:string,state:CatalogState,sav
       if(input.kind==='move'){
         destinationRoot=root(input.destinationRootId||sourceRoot.id);relative=resourcePath(input.destinationPath);destination=await rootFile(workspaceRoot,destinationRoot,relative,{missing:true});if(contains(source,destination))throw new HttpError(400,'不能把目录移动到自身或其子目录。');await absent(destination);
       }else{
+        const location=sourceRoot.location;
+        if(location?.kind==='library'||location?.kind==='literature'||location?.kind==='material'){
+          const linkedPdfs=new Set(records.filter(record=>record.kind==='file'&&/\.pdf$/i.test(record.name)).map(record=>record.id));
+          if(state.topics.some(topic=>topic.id!==(location.kind==='library'?undefined:location.topicId)&&topic.resourceIds.some(id=>linkedPdfs.has(id)))){
+            throw new HttpError(409,'其他科研项目仍引用此文献，请先处理引用关系。');
+          }
+        }
         const target=await trashTarget(sourceRoot,id);relative=target.relative;destination=target.filename;
       }
     }

@@ -1,3 +1,4 @@
+import { workspaceLocal as localStorage, workspaceSession as sessionStorage } from '../workspaceScope';
 import {useCallback,useEffect,useLayoutEffect,useId,useRef,useState,type ReactNode,type RefObject} from 'react';
 import type {PDFDocumentProxy} from 'pdfjs-dist';
 import {openPdfDocument} from '../pdfDocument';

@@ -1,3 +1,5 @@
+import {analysisRelative} from './paths.ts';
+import {internalRoot} from '../layout.ts';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import type {FastifyInstance} from 'fastify';
@@ -322,7 +324,7 @@ export function registerKnowledgeGraphRoutes(
  async function readDiskCache(sourceHash:string,fingerprint:string):Promise<KnowledgeRelation[]|undefined>{
   if(!/^[a-f0-9]{64}$/.test(sourceHash))return;
   try{
-   const filename=await assertNoSymlinks(root,`workspace/knowledge-graph-cache/${sourceHash}-v${EXTRACTOR_VERSION}.json`);
+   const filename=await assertNoSymlinks(internalRoot(root),`workspace/knowledge-graph-cache/${sourceHash}-v${EXTRACTOR_VERSION}.json`);
    const parsed=JSON.parse(await fs.readFile(filename,'utf8'));
    if(parsed?.version===EXTRACTOR_VERSION&&parsed.sourceHash===sourceHash&&parsed.fingerprint===fingerprint&&Array.isArray(parsed.relations)){
     return parsed.relations as KnowledgeRelation[];
@@ -335,7 +337,7 @@ export function registerKnowledgeGraphRoutes(
  async function writeDiskCache(sourceHash:string,fingerprint:string,relations:KnowledgeRelation[]):Promise<void>{
   if(!/^[a-f0-9]{64}$/.test(sourceHash))return;
   try{
-   const filename=await assertNoSymlinks(root,`workspace/knowledge-graph-cache/${sourceHash}-v${EXTRACTOR_VERSION}.json`,true);
+   const filename=await assertNoSymlinks(internalRoot(root),`workspace/knowledge-graph-cache/${sourceHash}-v${EXTRACTOR_VERSION}.json`,true);
    await atomicWrite(filename,JSON.stringify({version:EXTRACTOR_VERSION,sourceHash,fingerprint,relations}));
   }catch{
    // Best-effort cache write; never fail graph rendering.
@@ -377,7 +379,7 @@ export function registerKnowledgeGraphRoutes(
 
  function aiStoreRelative(topicId:string){
   if(!VALID_TOPIC_ID.test(topicId))throw new HttpError(400,'课题编号无效。');
-  return `materials/${topicId}/文献分析/knowledge-graph-ai.json`;
+  return analysisRelative(root,topicId,'knowledge-graph-ai.json');
  }
 
  async function readAiStore(topicId:string):Promise<AiKnowledgeStoreFile|undefined>{

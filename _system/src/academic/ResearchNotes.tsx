@@ -1,3 +1,4 @@
+import { workspaceSession as sessionStorage } from '../workspaceScope';
 import {useCallback,useEffect,useId,useRef,useState,type ReactNode} from 'react';
 import {createPortal} from 'react-dom';
 import {BookMarked,Check,Download,FileText,LoaderCircle,MoreHorizontal,PanelLeftClose,PanelLeftOpen,Plus,RefreshCw,RotateCcw,Search,Trash2} from 'lucide-react';
