@@ -1,14 +1,27 @@
 \documentclass[UTF8,fontset=fandol]{ctexart}
 \usepackage[a4paper,margin=25mm]{geometry}
-\usepackage{amsmath,amssymb,graphicx,booktabs}
+\usepackage{amsmath,amssymb,graphicx,booktabs,multirow}
+\usepackage[table]{xcolor}
 \usepackage[colorlinks=true,linkcolor=blue,urlcolor=blue]{hyperref}
 \title{文章标题}
+\author{}
 \date{}
+
 \begin{document}
 \maketitle
+
 \begin{abstract}
-请在此撰写摘要。
+\input{tex/0_Abstract}
 \end{abstract}
-\section{引言}
-请在此撰写正文。公式示例：$E=mc^2$。
+
+\input{tex/1_Introduction}
+\input{tex/2_Related_work}
+% 可选章节，创建文件后取消对应输入行的注释。
+% \input{tex/3_Problem_Formulation}
+\input{tex/4_Method}
+\input{tex/5_Experiments}
+\input{tex/6_Conclusions}
+% \input{tex/7_Limitation}
+% 启用可选附录前，在附录文件开头写入 \appendix。
+% \input{tex/X_Appendix}
 \end{document}

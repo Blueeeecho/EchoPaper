@@ -1,3 +1,4 @@
+import { workspaceLocal as localStorage } from '../workspaceScope';
 import {memo,useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState,type CSSProperties,type ReactElement} from 'react';
 import {createPortal} from 'react-dom';
 import {AlertTriangle,BookOpenCheck,ChevronRight,Gauge,LoaderCircle,RefreshCw,SlidersHorizontal,Square} from 'lucide-react';

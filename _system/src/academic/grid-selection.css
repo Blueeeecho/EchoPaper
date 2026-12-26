@@ -1,0 +1,57 @@
+/* The row numbers and column letters sit outside the data, aligned to the resize overlay. */
+.markdown-editor .note-grid .note-grid-scroll.note-size-scroll {
+  padding: 25px 6px 6px 34px;
+}
+#root .academic-app .note-grid [hidden] { display: none; }
+#root .academic-app .note-grid .note-grid-picker {
+  position: absolute; display: grid; place-items: center; pointer-events: auto;
+  min-height: 0; min-width: 0; padding: 0; margin: 0; box-shadow: none;
+  background: var(--ep-surface-2); color: var(--ep-text-3); border: 0;
+  border-radius: 0; font: 500 11px/1 var(--ep-font); font-variant-numeric: tabular-nums;
+  touch-action: none; user-select: none; cursor: pointer;
+}
+#root .academic-app .note-grid .note-grid-picker[hidden] { display: none; }
+#root .academic-app .note-grid .pick-columns {
+  top: -23px; height: 22px; border-inline-end: 1px solid var(--ep-border);
+}
+#root .academic-app .note-grid :is(.pick-rows,.pick-all) {
+  left: -33px; width: 32px; border-bottom: 1px solid var(--ep-border);
+  transform: translateX(var(--grid-scroll,0px)); z-index: 1;
+}
+#root .academic-app .note-grid .pick-all { top: -23px; height: 22px; font-size: 13px; }
+#root .academic-app .note-grid .note-grid-picker:is(:hover,:focus-visible,[aria-pressed=true]) {
+  color: var(--ep-accent-text); background: var(--ep-accent-soft); font-weight: 650;
+}
+#root .academic-app .note-grid table :is(td,th).grid-picked {
+  background: color-mix(in srgb, var(--ep-accent) 11%, var(--ep-surface));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ep-accent) 24%, transparent);
+}
+#root .academic-app .note-grid tr > :is(td,th):nth-child(1 of :not([hidden])) {
+  border-inline-start: 1px solid var(--ep-border);
+}
+#root .academic-app .note-grid-tools select {
+  min-height: 25px; height: 25px; width: auto; max-width: 176px;
+  padding: 0 5px; font: 500 12px/1.4 var(--ep-font); cursor: pointer;
+  color: var(--ep-accent-text); border: 1px solid var(--ep-border); border-radius: 4px;
+}
+#root .academic-app .note-grid .note-grid-selection {
+  display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 5px 0;
+  color: var(--ep-accent-text); font: 500 12px/1.45 var(--ep-font);
+}
+#root .academic-app .note-grid .note-grid-selection[hidden] { display: none; }
+#root .academic-app .note-grid-selection input {
+  width: 150px; min-width: 85px; min-height: 26px; height: 26px; padding: 2px 7px;
+  font-size: 12px; color: var(--ep-text); border-radius: 4px; border: 1px solid var(--ep-border);
+}
+#root .academic-app .note-grid-selection button {
+  appearance: none; border: 0; box-shadow: none; border-radius: 4px;
+  padding: 3px 7px; min-height: 26px; font-size: 12px; color: var(--ep-text-2); background: transparent;
+}
+#root .academic-app .note-grid-selection button:is(:hover,:focus-visible,:first-of-type) {
+  background: var(--ep-accent-soft); color: var(--ep-accent-text);
+}
+#root .academic-app .note-grid.read-only .note-grid-selection { display: none; }
+
+#root .academic-app .note-grid-selection button:disabled {
+  opacity: .55; cursor: default;
+}

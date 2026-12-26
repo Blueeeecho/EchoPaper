@@ -1,0 +1,357 @@
+/* Research overview. All breakpoints follow the available workspace width,
+   including when the navigation or reading panel is open. */
+#root .academic-app .academic-page.research-launch {
+  --home-line: #e2dfd7;
+  --home-ink: #1c2c40;
+  --home-muted: #626b78;
+  --home-gap: clamp(16px, 2cqi, 28px);
+  max-width: none;
+  padding: 28px max(clamp(16px, 3vw, 42px), (100% - 1280px) / 2) 54px;
+  container: research-overview / inline-size;
+}
+.research-launch :where(time, small) { font-variant-numeric: tabular-nums; }
+.research-launch :is(.research-project-list, .home-agenda ul) { list-style: none; margin: 0; padding: 0; }
+.research-launch :where(.home-topic-title, .home-agenda button, .research-recent-logs button) { overflow-wrap: anywhere; }
+.research-launch svg { flex-shrink: 0; }
+.research-launch .academic-home-intro {
+  display: flex;
+  flex-flow: row wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  border: none;
+  padding: 0;
+  margin: 0 0 21px;
+  animation: none;
+}
+.research-launch .academic-home-intro h1 {
+  margin: 0;
+  color: var(--home-ink);
+  font: 650 clamp(25px, 2.35cqi, 30px)/1.25 var(--font-serif);
+  letter-spacing: -.02em;
+}
+.research-launch .academic-home-intro time {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--home-muted);
+  font-size: 14px;
+}
+.research-launch .research-overview-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.94fr) minmax(332px, 1fr);
+  gap: var(--home-gap);
+  align-items: start;
+}
+.research-launch :is(.home-main-column, .research-reference-column) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  gap: 26px;
+}
+.research-launch .home-main-column { container-type: inline-size; }
+.research-launch .research-reference-column { gap: 18px; }
+.research-launch :is(.research-projects, .research-reference-column > *, .home-recent-progress) { min-width: 0; }
+
+/* A single, high-contrast place to resume work. */
+.research-launch .today-resume {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  border-radius: 13px;
+  padding: 26px 32px 27px;
+  color: white;
+  background: radial-gradient(ellipse at 95% 100%, #326793 0, transparent 65%), linear-gradient(110deg, #183654, #204e78);
+}
+.research-launch .research-surface {
+  position: absolute;
+  pointer-events: none;
+  z-index: -1;
+  width: min(61%, 510px);
+  height: auto;
+  right: -8%;
+  bottom: -14%;
+  color: #b0d6f5;
+  mask-image: linear-gradient(90deg, transparent 7%, rgb(0 0 0 / .13) 40%, #000 72%);
+}
+.research-launch :is(.home-resume-label, .home-resume-info, .home-resume-actions, .home-resume-actions button) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.research-launch .home-resume-label {
+  font-size: 13px;
+  font-weight: 550;
+  color: #c6ddf2;
+  letter-spacing: .06em;
+}
+.research-launch .today-resume h2 {
+  width: 75%;
+  margin: 12px 0 0;
+  color: #fff;
+  font: 600 clamp(23px, 3.45cqi, 29px)/1.19 var(--font-serif);
+  letter-spacing: -.012em;
+  text-wrap: pretty;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}
+.research-launch .home-resume-info { margin: 10px 0 0; color: #cfdfef; font-size: 13px; max-width: 78%; }
+.research-launch .home-resume-info span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.research-launch .home-resume-actions { margin-top: 23px; flex-wrap: wrap; gap: 10px 18px; }
+.research-launch .home-resume-actions button {
+  padding: 0 16px;
+  gap: 10px;
+  border-radius: 6px;
+  min-height: 37px;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+.research-launch .home-resume-open { background: var(--bg-surface); color: var(--accent-text); }
+.research-launch .home-resume-open::after { content: ''; position: absolute; inset: 0; }
+.research-launch .home-resume-open:hover { background: #eaf4ff; }
+.research-launch .home-resume-actions .home-direct-write { position: relative; color: white; padding: 0 4px; }
+.research-launch .home-direct-write:hover { text-decoration: underline; }
+.research-launch .today-resume button:focus-visible { outline: 2px solid white; outline-offset: 4px; }
+
+/* Topic titles lead. The stage identifies the work, counts stay secondary. */
+#root .academic-app .research-launch .academic-section-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0 0 14px;
+  padding: 0;
+  border: none;
+}
+#root .academic-app .research-launch .academic-section-title h2 {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  font: 650 19px/1.4 var(--font-sans);
+  color: var(--home-ink);
+  margin: 0;
+}
+.research-launch .academic-section-title h2 span,
+.research-launch .today-tasks h3 span {
+  border-radius: 12px;
+  padding: 1px 8px;
+  background: #ebe8e0;
+  color: var(--text-secondary);
+  font: 550 12px/1.5 var(--font-sans);
+}
+#root .academic-app .research-launch .academic-section-title button,
+.research-launch .research-project-list :is(header, footer) button,
+.research-launch .home-topic-stage {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 0;
+  font-size: 12.5px;
+  font-weight: 500;
+}
+.research-launch :is(.research-project-list article, .research-start, .research-reference-column > section) {
+  margin: 0;
+  border-radius: 11px;
+  border: 1px solid var(--home-line);
+  background: var(--bg-surface);
+}
+.research-launch .research-project-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+.research-launch .research-project-list article {
+  display: flex;
+  flex-direction: column;
+  padding: 17px 20px 15px;
+  height: 100%;
+  min-width: 0;
+  transition: border-color .14s;
+}
+.research-launch .research-project-list article:is(:hover,:focus-within) { border-color: var(--accent-border); }
+.research-launch .research-project-list :is(header,footer) {
+  display: flex;
+  gap: 5px 12px;
+  align-items: center;
+  flex-wrap: wrap;
+  color: var(--home-muted);
+}
+.research-launch .research-project-list header { justify-content: space-between; }
+.research-launch .home-topic-stage { color: var(--accent); font-weight: 600; }
+.research-launch [data-stage="ideation"] .home-topic-stage { color: var(--warn); }
+.research-launch :is([data-stage="experiments"],[data-stage="results"]) .home-topic-stage { color: var(--ok); }
+.research-launch .home-topic-stage svg { fill: color-mix(in srgb, currentColor 11%, transparent); }
+.research-launch .research-project-list h3 { margin: 12px 0 0; line-height: 1.35; }
+.research-launch .home-topic-title {
+  text-align: start;
+  font: 650 17px/1.4 var(--font-sans);
+  color: var(--home-ink);
+  letter-spacing: -.014em;
+  padding: 0;
+}
+.research-launch :is(.home-topic-title, .home-topic-context, .research-recent-logs p, :where(.continue-reading-list, .academic-recent-item, .home-agenda) strong) {
+  display: -webkit-box;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.research-launch .home-topic-context {
+  margin: 7px 0 0;
+  color: var(--home-muted);
+  font-size: 13.5px;
+  line-height: 1.65;
+  white-space: pre-line;
+}
+.research-launch .home-topic-context strong { margin-right: 7px; font-size: 12px; color: var(--accent); }
+.research-launch .research-project-list footer { padding-top: 18px; margin-top: auto; }
+.research-launch .research-project-list footer small { font-size: 12.5px; }
+.research-launch .research-project-list footer .home-topic-action {
+  margin-left: auto;
+  color: var(--accent);
+  font-weight: 600;
+}
+.research-launch .research-project-list button:hover { color: var(--accent-hover); text-decoration: underline; text-underline-offset: 3px; }
+.research-launch .research-start { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; padding: 23px; }
+.research-launch .research-start > div { flex: 1 1 240px; }
+.research-launch .research-start h3 { margin: 0; font-size: 16px; }
+.research-launch :is(.research-quiet-message,.research-start p) { color: var(--home-muted); margin: 6px 0 0; font-size: 13px; }
+
+/* Today's work and the next submission dates share a calendar. */
+.research-launch .research-reference-column > section { padding: 20px 22px; }
+#root .academic-app .research-launch .research-reference-column .academic-section-title h2 { font-size: 17px; }
+.research-launch .home-agenda h3 {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+.research-launch .home-tasks-clear { display: flex; gap: 8px; align-items: center; margin: 0; font-size: 13px; color: var(--home-muted); }
+.research-launch .home-tasks-clear svg { color: var(--ok); }
+.research-launch .home-agenda > * + .today-deadlines { border-top: 1px solid var(--home-line); margin-top: 17px; padding-top: 15px; }
+.research-launch .home-agenda .today-deadlines h3 span { color: var(--home-muted); font-size: 12px; font-weight: 400; }
+.research-launch .today-deadlines li { position: relative; margin-top: 16px; }
+.research-launch .today-deadlines button {
+  padding: 0;
+  width: 100%;
+  display: grid;
+  grid-template-columns: 46px minmax(0,1fr);
+  text-align: start;
+  align-items: center;
+  column-gap: 13px;
+  row-gap: 4px;
+}
+.research-launch .home-deadline-date {
+  grid-row: 1 / 3;
+  display: grid;
+  justify-items: center;
+  border: 1px solid var(--home-line);
+  border-radius: 7px;
+  padding: 4px 0 5px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  background: var(--bg-canvas);
+}
+.research-launch .home-deadline-date b { font: 650 19px/1.1 var(--font-sans); color: var(--home-ink); }
+.research-launch .today-deadlines li:first-child .home-deadline-date { background: var(--warn-tint); border-color: var(--warn-border); color: var(--warn); }
+.research-launch .today-deadlines li:first-child b { color: inherit; }
+.research-launch .today-deadlines li strong { -webkit-line-clamp: 3; }
+.research-launch .home-deadline-clock { padding-right: 71px; line-height: 18px; }
+.research-launch .today-deadlines a {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  display: inline-flex;
+  gap: 3px;
+  align-items: center;
+  color: var(--accent);
+  text-decoration: none;
+  font-size: 12px;
+  line-height: 18px;
+}
+.research-launch .today-deadlines a:hover { text-decoration: underline; }
+.research-launch .today-tasks li button { display: flex; align-items: baseline; gap: 10px; text-align: start; width: 100%; padding: 9px 0 0; }
+.research-launch .today-tasks li button > span:nth-child(2) { min-width: 0; flex: 1; }
+.research-launch .today-task-dot { flex: none; width: 9px; height: 9px; border-radius: 50%; border: 1.5px solid var(--accent); }
+.research-launch .today-more { margin-top: 9px; display: inline-flex; gap: 4px; align-items: center; font-size: 13px; color: var(--accent); }
+.research-launch .research-reference-column :where(.continue-reading-list, .academic-recent-item, .home-agenda) strong {
+  color: var(--home-ink);
+  font-size: 13.5px;
+  line-height: 1.45;
+  font-weight: 560;
+  white-space: normal;
+}
+.research-launch .research-reference-column :is(.continue-reading-list small, .academic-recent-item small, .home-agenda small, .home-deadline-clock) { color: var(--home-muted); font-size: 12px; }
+.research-launch :where(.research-reference-column) button:hover strong { color: var(--accent); }
+.research-launch .research-reference-column :is(.continue-reading-list button, .academic-recent-item) {
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+  width: 100%;
+  color: var(--home-muted);
+  text-align: start;
+  border: none;
+  padding: 11px 0;
+  background: transparent;
+}
+.research-launch .research-reference-column :is(.continue-reading-list button:first-child, .academic-recent-item:nth-child(2)) { padding-top: 0; }
+.research-launch .research-reference-column :is(.continue-reading-list button, .academic-recent-item):last-child { padding-bottom: 0; }
+.research-launch .research-reference-column :is(.continue-reading-list button + button, .academic-recent-item + .academic-recent-item) { border-top: 1px solid var(--home-line); }
+.research-launch .research-reference-column :is(.continue-reading-list button, .academic-recent-item) > svg { color: var(--accent); margin-top: 2px; }
+.research-launch .research-reference-column :is(.continue-reading-list button, .academic-recent-item) > span { flex: 1; min-width: 0; display: grid; grid-template-columns: minmax(0,1fr); gap: 4px; }
+.research-launch .academic-recent-item small { margin: 0; }
+
+/* Recent entries read as one chronology, with links to their original dates. */
+.research-launch .home-recent-progress { margin-top: 28px; }
+.research-launch .research-recent-logs button {
+  padding: 0 0 17px 22px;
+  display: block;
+  text-align: start;
+  width: 100%;
+  position: relative;
+}
+.research-launch .research-recent-logs button + button { padding-bottom: 0; }
+.research-launch .research-recent-logs button:not(:last-child)::before {
+  content: ''; position: absolute; top: 10px; bottom: -10px; left: 5px; border-left: 1px solid var(--border-default);
+}
+.research-launch .research-recent-logs button::after {
+  content: ''; position: absolute; top: 7px; left: 2px; height: 7px; width: 7px; border-radius: 50%; background: var(--accent);
+}
+.research-launch .research-recent-logs button > span { display: flex; align-items: baseline; gap: 12px; overflow-wrap: anywhere; font-size: 13px; font-weight: 600; color: var(--accent); }
+.research-launch .research-recent-logs time { color: var(--home-muted); font-size: 12px; font-weight: 400; }
+.research-launch .research-recent-logs p { color: var(--text-secondary); font-size: 13.5px; line-height: 1.6; margin: 4px 0 0; }
+.research-launch .research-recent-logs button:hover p { color: var(--accent); }
+.research-launch .research-conferences { margin-top: 28px; border-top: 1px solid var(--border-default); }
+.research-launch .research-conferences > summary { cursor: pointer; padding-block: 18px; font-size: 14px; font-weight: 550; color: var(--home-ink); }
+.research-launch .research-conferences .conference-watch-header { margin-top: 6px; }
+
+@container (max-width: 655px) {
+  .research-launch .research-project-list { grid-template-columns: minmax(0, 1fr); }
+  .research-launch .today-resume { padding: 23px; }
+  .research-launch .today-resume h2 { width: 91%; }
+  .research-launch .research-surface { opacity: .65; bottom: -23%; }
+}
+@container (max-width: 460px) {
+  .research-launch .today-resume { padding: 20px; }
+  .research-launch .today-resume h2 { width: 100%; font-size: 21px; text-wrap: balance; }
+  .research-launch .home-resume-info { max-width: 95%; }
+  .research-launch .research-surface { opacity: .45; width: 82%; bottom: -15%; }
+  .research-launch .research-project-list article { padding: 15px; }
+}
+@container research-overview (max-width: 840px) {
+  .research-launch .research-overview-grid { grid-template-columns: minmax(0,1fr); }
+  .research-launch .research-reference-column { grid-template-columns: repeat(auto-fit,minmax(min(100%,300px),1fr)); align-items: start; }
+  /* On a single column, put outstanding work just below the resume action. */
+  .research-overview-grid:has(.today-tasks) > :is(.home-main-column, .research-reference-column) { display: contents; container-type: normal; }
+  .research-overview-grid:has(.today-tasks) .today-resume { order: -2; }
+  .research-overview-grid:has(.today-tasks) .research-today { order: -1; }
+}
+@container research-overview (max-width: 520px) {
+  .research-launch .academic-home-intro time { font-size: 12px; gap: 5px; }
+  .research-launch .research-reference-column > section { padding: 17px; }
+}

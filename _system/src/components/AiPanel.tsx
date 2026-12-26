@@ -1,3 +1,4 @@
+import { workspaceLocal as localStorage, workspaceSession as sessionStorage } from '../workspaceScope';
 import {visibleChat,shouldFollowChat,type VisibleChat} from '../chat-follow';
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertCircle, Archive, ArchiveRestore, Check, ChevronDown, Copy, FileText, History, Info, ListChecks, LoaderCircle, Settings2, Plus, Paperclip, RefreshCw, RotateCcw, SendHorizontal, SlidersHorizontal, Sparkles, Square, Trash2, X } from 'lucide-react';

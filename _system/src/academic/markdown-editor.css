@@ -1,3 +1,4 @@
+@import './table-sizing.css';
 .markdown-editor{min-width:0;flex:1;cursor:text}
 .markdown-editor .cm-editor{background:transparent;color:var(--ep-text,#27313a);font-size:14px}
 .markdown-editor .cm-editor.cm-focused{outline:none}
@@ -17,9 +18,24 @@
 .markdown-editor .markdown-live-widget a,.markdown-live-link{color:var(--ep-accent,#2b5a8c);text-decoration:underline;text-underline-offset:3px}
 .markdown-live-code{font-family:var(--ep-mono,monospace);font-size:.92em;background:var(--ep-surface-2,#f3f4f6);border-radius:3px}
 .markdown-editor .markdown-live-code-line{font-family:var(--ep-mono,monospace);font-size:13px;background:var(--ep-surface-2,#f3f4f6);text-align:start;text-align-last:auto}
+.markdown-editor .markdown-live-code-line.code-first{border-start-start-radius:6px;border-start-end-radius:6px}
+.markdown-editor .markdown-live-code-line.code-last{border-end-start-radius:6px;border-end-end-radius:6px}
 .markdown-editor .markdown-live-quote{border-left:3px solid var(--ep-border-strong,#c4d2e1);margin-left:18px;padding-left:12px;color:var(--ep-text-2,#576270)}
 .markdown-live-bullet{color:var(--ep-text-2,#576270)}
 .markdown-live-widget.block{padding:8px 18px;overflow-x:auto;cursor:text}
+/* Paragraph controls stay outside the horizontally scrollable table. */
+.note-table-paragraphs { display:flex; align-items:center; flex-wrap:wrap; gap:3px; }
+.note-grid-tools .note-table-paragraphs { margin-inline-start:auto; }
+.markdown-live-widget > .note-table-paragraphs { margin-bottom:6px; }
+#root .academic-app .note-table-paragraphs button {
+ appearance:none; min-height:25px; padding:3px 6px; border:0; border-radius:4px;
+ font:500 12px/1.45 var(--ep-font); background:transparent; color:var(--ep-text-2,#4b5563);
+ box-shadow:none; white-space:nowrap; cursor:pointer;
+}
+#root .academic-app .note-table-paragraphs button:is(:hover,:focus-visible) {
+ background:var(--ep-accent-soft,#edf3f9); color:var(--ep-accent-text,#214d78);
+}
+.markdown-editor .cm-content[contenteditable=false] .note-table-paragraphs { display:none; }
 .markdown-live-widget.inline,.markdown-live-widget.inline p{display:inline;margin:0;padding:0}
 .markdown-live-widget :is(h1,h2,h3,h4){line-height:1.5;margin:10px 0;font-weight:650}
 .markdown-live-widget h1{font-size:22px}.markdown-live-widget h2{font-size:19px}
@@ -29,8 +45,57 @@
 .markdown-live-widget :is(th,td){border:1px solid var(--ep-border,#dce1e7);padding:7px 10px;text-align:left;overflow-wrap:anywhere}
 .markdown-live-widget th{font-weight:600;background:var(--ep-surface-2,#f3f4f6)}
 .markdown-live-widget .katex-display{margin:8px 0;overflow-x:auto;overflow-y:hidden}
+/* CodeMirror normally paints selection behind the text. Code and highlight
+   backgrounds are opaque, so blend the selection above them, below the caret. */
+.markdown-editor .cm-selectionLayer {
+ z-index:1!important;
+ pointer-events:none;
+ mix-blend-mode:multiply;
+}
 .markdown-editor .cm-selectionBackground{background:#d8e6f7!important}
+.markdown-editor .cm-focused .cm-selectionBackground{background:#bfdaff!important}
 .markdown-editor .cm-cursor{border-left-color:var(--ep-accent,#2b5a8c)}
 .research-text-editor:has(>.markdown-editor){border:1px solid var(--ep-border,#dce1e7);border-radius:6px;background:var(--ep-surface,#fff);overflow:hidden}
 .research-text-editor>.note-assistant{flex:none}
 .research-text-editor:has(>.markdown-editor)>.note-assistant{padding:2px 8px}
+
+.markdown-editor .note-grid { position:relative; padding-block:8px 14px; overflow:visible; cursor:default; }
+.note-grid-scroll { max-width:100%; overflow-x:auto; padding:1px; }
+#root .academic-app .note-grid table { min-width:100%; width:max-content; max-width:none; table-layout:auto; border-collapse:separate; border-spacing:0; margin:0; font-size:14px; }
+#root .academic-app .note-grid :is(td,th) {
+ position:relative; padding:0; vertical-align:middle; border:0; border-inline-end:1px solid var(--ep-border); border-bottom:1px solid var(--ep-border);
+ background:var(--ep-surface); cursor:text; min-width:100px; max-width:400px;
+}
+#root .academic-app .note-grid th { font-weight:600; background:var(--ep-surface-2); border-top:1px solid var(--ep-border); }
+#root .academic-app .note-grid :is(td,th):first-child { border-inline-start:1px solid var(--ep-border); }
+#root .academic-app .note-grid th:first-child { border-start-start-radius:6px; }
+#root .academic-app .note-grid th:last-child { border-start-end-radius:6px; }
+#root .academic-app .note-grid tbody tr:last-child td:first-child { border-end-start-radius:6px; }
+#root .academic-app .note-grid tbody tr:last-child td:last-child { border-end-end-radius:6px; }
+#root .academic-app .note-grid textarea.note-grid-field {
+ display:block; box-sizing:border-box; margin:0; padding:8px 12px; width:100%; min-width:100%; max-width:100%; height:auto; min-height:37px;
+ field-sizing:content; border:none; border-radius:inherit; resize:none; overflow:hidden; font:inherit; font-variant-numeric:tabular-nums;
+ color:inherit; background:transparent; text-align:inherit; line-height:1.55; outline:none; box-shadow:none; cursor:text; white-space:pre-wrap;
+}
+#root .academic-app .note-grid :is(td,th):hover { background:color-mix(in srgb,var(--ep-accent-soft) 44%,var(--ep-surface)); }
+#root .academic-app .note-grid :is(td,th):focus-within { outline:1.5px solid var(--ep-accent); outline-offset:-1px; z-index:1; background:var(--ep-surface); }
+.note-grid-preview { display:none; padding:8px 12px; font-size:inherit; line-height:1.55; overflow-wrap:anywhere; }
+.note-grid-preview p { text-align:inherit; margin:0; }
+.note-grid .has-format:not(:focus-within) .note-grid-preview { display:block; }
+#root .academic-app .note-grid .has-format:not(:focus-within) .note-grid-field { position:absolute; inset:0; height:100%; opacity:0; }
+.note-grid-tools { display:flex; align-items:center; flex-wrap:wrap; gap:3px; min-height:30px; padding:0 0 5px; color:var(--ep-text-3); }
+#root .academic-app .note-grid-tools button { appearance:none; padding:3px 6px; min-height:25px; font:500 12px/1.45 var(--ep-font); border:0; border-radius:4px; background:transparent; box-shadow:none; color:inherit; white-space:nowrap; }
+#root .academic-app .note-grid-tools button:is(:hover,[aria-pressed=true]):enabled { background:var(--ep-accent-soft); color:var(--ep-accent-text); }
+#root .academic-app .note-grid-tools button:disabled { opacity:.45; }
+.note-grid-tools span { color:var(--ep-warning); font-size:12px; }
+.note-grid.read-only .note-grid-tools { display:none; }
+.note-grid-tools .note-table-paragraphs { margin-inline-start:auto; }
+.markdown-editor-modes { display:none; }
+.research-notes-editor .markdown-editor-modes { display:flex; justify-content:flex-end; padding:0 18px; }
+#root .academic-app .markdown-editor-modes button {
+ padding:3px 8px; border:1px solid var(--ep-border); border-radius:5px;
+ background:transparent; box-shadow:none; color:var(--ep-text-2); font:500 12px/1.5 var(--ep-font);
+}
+#root .academic-app .markdown-editor-modes button:is(:hover,[aria-pressed=true]) {
+ background:var(--ep-accent-soft); color:var(--ep-accent-text);
+}

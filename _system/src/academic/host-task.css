@@ -1,0 +1,83 @@
+/* Keep the destination and confirmation accessible even with a long preview. */
+#root .academic-app .academic-dialog-backdrop:has(.ep-host-task) { padding:12px; }
+#root .academic-app .academic-dialog:has(> .ep-host-task) {
+ display:flex; flex-direction:column; width:min(612px,100%);
+ max-height:calc(100dvh - 32px); overflow:hidden;
+}
+#root .academic-app .academic-dialog:has(> .ep-host-task) > header {
+ flex:none; padding:16px 22px 14px;
+}
+.ep-host-task { display:flex; flex-direction:column; min-height:0; }
+#root .academic-app .ep-host-task > .academic-form {
+ min-height:0; overflow:auto; padding:16px 22px 5px; overscroll-behavior:contain;
+}
+#root .academic-app .ep-host-task > footer {
+ display:flex; flex-wrap:wrap; justify-content:flex-end; gap:10px; flex:none;
+ border-top:1px solid var(--ep-border); padding:12px 22px;
+}
+.academic-dialog .ep-host-task select { width:100%; min-width:0; text-overflow:ellipsis; }
+.ep-host-task p { color:var(--text-secondary); line-height:1.6; font-size:13px; margin:0 0 10px; }
+.ep-host-task p svg { vertical-align:middle; color:var(--accent); }
+.ep-host-task p.ep-host-task-label { color:var(--text-muted); font-size:12px; margin-bottom:7px; }
+.ep-host-task pre { white-space:pre-wrap; overflow-wrap:anywhere; max-height:clamp(130px,calc(100dvh - 525px),320px); overflow:auto; margin:0; padding:12px 14px; border-radius:var(--radius-sm); border:1px solid var(--border-subtle); background:var(--bg-canvas); color:var(--text-primary); font-family:inherit; font-size:13px; line-height:1.65; }
+.ep-host-task [role=alert] { color:var(--danger); }
+
+#root .academic-app .ep-host-task .ep-review-mode {
+ display:flex; flex-direction:row; align-items:center; justify-content:space-between;
+ gap:14px; margin:0 0 12px; font-size:14px; font-weight:600;
+}
+#root .academic-app .ep-host-task .ep-review-mode select {
+ flex:1; max-width:240px; height:34px; font-size:13px; font-weight:500;
+}
+.ep-host-task .ep-host-choice-head {
+ display:flex; align-items:center; justify-content:space-between; margin-bottom:10px; gap:10px;
+}
+.ep-host-choice-head strong { font-size:14px; }
+#root .academic-app .ep-host-choice-head button {
+ display:inline-flex; gap:6px; align-items:center; color:var(--ep-accent); font-size:12px;
+ min-height:28px; border:0; padding:0 4px; background:none;
+}
+#root .academic-app .ep-host-choice-head button:hover { text-decoration:underline; }
+.ep-host-task .ep-host-options {
+ display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr));
+ gap:8px; border:0; margin:0 0 14px; padding:0; min-width:0;
+}
+#root .academic-app .ep-host-options label {
+ display:flex; flex-direction:row; align-items:center; gap:10px; padding:9px 12px;
+ border:1px solid var(--ep-border); border-radius:var(--ep-radius-sm); margin:0; cursor:pointer;
+}
+#root .academic-app .ep-host-options label:hover:not(.is-selected) {
+ background:var(--bg-canvas); border-color:var(--text-muted);
+}
+#root .academic-app .ep-host-options label.is-selected {
+ background:var(--ep-accent-soft); color:var(--ep-accent); border-color:var(--ep-accent);
+}
+#root .academic-app .ep-host-options label:has(input:focus-visible) {
+ outline:2px solid var(--ep-accent); outline-offset:2px;
+}
+.ep-host-note { flex:none; max-height:23dvh; overflow:auto; }
+.ep-host-note p { margin:8px 22px 12px; overflow-wrap:anywhere; }
+@media (max-height:760px), (max-width:520px) {
+ .ep-host-task pre { max-height:none; overflow:visible; }
+ .ep-host-note p { margin:7px 14px 9px; font-size:12px; }
+}
+#root .academic-app .ep-host-options input {
+ width:15px; height:15px; min-height:0; flex:none; accent-color:var(--ep-accent); margin:0;
+}
+.ep-host-options strong, .ep-host-options small { display:block; }
+.ep-host-options strong { color:var(--ep-text); font-size:14px; }
+.ep-host-options small { margin-top:2px; font-size:12px; color:var(--ep-text-2); }
+.ep-host-task .ep-host-receiver { color:var(--ep-accent); font-weight:600; overflow-wrap:anywhere; }
+#root .academic-app .ep-host-task .ep-host-task-label { margin-top:14px; }
+@media (max-width:520px) {
+ #root .academic-app .academic-dialog:has(> .ep-host-task) > header,
+ #root .academic-app .ep-host-task > .academic-form,
+ #root .academic-app .ep-host-task > footer { padding-inline:14px; }
+ .ep-host-task .ep-host-options { grid-template-columns:repeat(2,minmax(0,1fr)); }
+ #root .academic-app .ep-host-options label { padding:7px 8px; gap:6px; }
+ .ep-host-options span { min-width:0; overflow-wrap:anywhere; }
+ #root .academic-app .ep-host-options strong { font-size:13px; }
+}
+@media (max-width:355px) {
+ .ep-host-task .ep-host-options { grid-template-columns:minmax(0,1fr); }
+}

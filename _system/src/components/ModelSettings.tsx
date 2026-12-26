@@ -1,3 +1,4 @@
+import {pluginMode} from '../workbenchMode';
 import {useEffect,useRef,useState} from 'react';
 import {ArrowDown,ArrowRight,ArrowUp,Check,ChevronDown,Cloud,Download,KeyRound,Languages,LoaderCircle,MessageSquare,Plus,Save,ScanText,Server,Settings2,Trash2,X} from 'lucide-react';
 import {TRANSLATION_SERVICES,translationServicePreset} from '../../shared/translation-services';
@@ -25,7 +26,7 @@ const purposeTabs=[['assistant','AI 助手',MessageSquare],['translations','翻�
 const assistantPresetFor=(provider:ModelProvider):AssistantPreset=>provider.kind==='minimax'?'minimax':provider.baseUrl===knownAssistantModels.deepseek.baseUrl?'deepseek':provider.baseUrl.startsWith(knownAssistantModels.zhipu.baseUrl)?'zhipu':provider.auth==='none'&&provider.baseUrl==='http://127.0.0.1:11434/v1'?'local':'compatible';
 
 export default function ModelSettings({initialTab='assistant',initialOcrEngine,onClose}:{initialTab?:ModelSettingsTab;initialOcrEngine?:OcrEngineId;onClose:()=>void}){
- const [tab,setTab]=useState(initialTab),[view,setView]=useState<'api'|'usage'>('api');
+ const [tab,setTab]=useState<ModelSettingsTab>(pluginMode&&initialTab==='assistant'?'translations':initialTab),[view,setView]=useState<'api'|'usage'>('api');
  const [config,setConfig]=useState<PublicRegistry>(),[configWarnings,setConfigWarnings]=useState<string[]>([]),[loadAttempt,setLoadAttempt]=useState(0);
  const [provider,setProvider]=useState<ModelProvider>(),[models,setModels]=useState<ProviderModel[]>([]),[key,setKey]=useState('');
  const [dirty,setDirty]=useState(false),[busy,setBusy]=useState(false),[network,setNetwork]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
@@ -194,8 +195,8 @@ export default function ModelSettings({initialTab='assistant',initialOcrEngine,o
    else if(!showCatalog)void(view==='api'?saveProvider():translating?saveSources():saveAssistant());
   }
  }}>
-  <header><div><span className="model-settings-symbol"><Settings2 size={20}/></span><div><h2>服务与 API</h2><p>按用途接入服务，不跨用途使用凭据</p></div></div><button className="icon-button" aria-label="关闭模型设置" disabled={locked} onClick={requestClose}><X size={19}/></button></header>
-  <nav className="model-settings-tabs" aria-label="API 用途">{purposeTabs.map(([id,label,Icon])=><button key={id} className={tab===id?'active':''} aria-pressed={tab===id} disabled={locked} onClick={()=>switchTab(id)}><Icon size={16}/>{label}</button>)}<small><KeyRound size={12}/> 凭据保存在系统凭据库</small></nav>
+  <header><div><span className="model-settings-symbol"><Settings2 size={20}/></span><div><h2>{pluginMode?'翻译与 OCR':'服务与 API'}</h2><p>按用途接入服务，不跨用途使用凭据</p></div></div><button className="icon-button" aria-label={pluginMode?'关闭翻译与 OCR 设置':'关闭模型设置'} disabled={locked} onClick={requestClose}><X size={19}/></button></header>
+  <nav className="model-settings-tabs" aria-label="API 用途">{purposeTabs.filter(([id])=>!pluginMode||id!=='assistant').map(([id,label,Icon])=><button key={id} className={tab===id?'active':''} aria-pressed={tab===id} disabled={locked} onClick={()=>switchTab(id)}><Icon size={16}/>{label}</button>)}<small><KeyRound size={12}/> 凭据保存在系统凭据库</small></nav>
   {closeWarning&&<div className="model-settings-close-warning" role="alert"><span>设置有未保存修改，关闭会丢弃这些编辑。</span><div><button className="button" onClick={()=>setCloseWarning(false)}>继续编辑</button><button className="button" onClick={onClose}>放弃修改并关闭</button></div></div>}
   {tab==='assistant'&&configWarnings.length>0&&<div className="model-settings-message" role="status">{configWarnings.join('；')}</div>}
   {error&&<div className="model-settings-message error" role="alert">{error}{!config&&tab!=='ocr'?<button onClick={()=>{clearFeedback();setLoadAttempt(value=>value+1);}}>重试读取</button>:error.includes('其他窗口修改')&&<button onClick={()=>void reload()}>放弃当前表单，载入最新配置</button>}</div>}

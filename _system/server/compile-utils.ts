@@ -1,3 +1,5 @@
+import { registeredRoot } from './security.ts';
+import { paperPath, readBytes, isPrivateOutline } from './plugin/paths.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import { promises as fs, type BigIntStats } from 'node:fs';
 import path from 'node:path';
@@ -28,8 +30,8 @@ function assertCompileLocation(relative: string): void {
 }
 export async function readProject(workspaceRoot: string, projectId: string): Promise<{ project: Project; directory: string }> {
   safeId(projectId, '论文编号');
-  const papers = path.join(workspaceRoot, 'papers');
-  const directory = path.join(papers, projectId);
+  const directory = await registeredRoot(workspaceRoot,projectId);
+  const papers = path.dirname(directory);
   try {
     const realPapers = await fs.realpath(papers);
     const realDirectory = await fs.realpath(directory);
@@ -65,8 +67,10 @@ export async function targetSource(workspaceRoot: string, projectId: string, tar
 const OMIT_DIRECTORIES = new Set(['.git', 'build', 'node_modules', 'submissions', 'reviews', 'notes', 'literature', '.cache', '.workbench', '__pycache__']);
 const OMIT_FILE = /(?:\.aux|\.log|\.out|\.toc|\.fls|\.fdb_latexmk|\.synctex(?:\.gz)?|\.blg|\.xdv|\.dvi|\.bcf|\.run\.xml)$/i;
 export interface SourceFile { path: string; bytes: Buffer; hash: string }
-async function walkSource<T extends {path:string}>(root: string, main: string|undefined, file: (relative:string, real:string, stat:BigIntStats)=>Promise<T>): Promise<T[]> {
+async function walkSource<T extends {path:string}>(root: string, main: string|undefined, file: (relative:string, real:string, stat:BigIntStats)=>Promise<T | null>, options: { strict?: boolean } = {}): Promise<T[]> {
   const realRoot = await fs.realpath(root);
+  let total = 0, visited = 0;
+  if (options.strict && (await fs.lstat(root)).isSymbolicLink()) throw serviceError('编译源目录不能是符号链接', 403);
   const files: T[] = [];
   async function walk(directory: string, prefix: string, ancestry: Set<string>): Promise<void> {
     const realDirectory = await fs.realpath(directory);
@@ -78,23 +82,34 @@ async function walkSource<T extends {path:string}>(root: string, main: string|un
       if (item.name === 'project.json' && prefix === '') continue;
       const relative = prefix ? `${prefix}/${item.name}` : item.name;
       const absolute = path.join(directory, item.name);
+      if (options.strict) {
+        paperPath(relative);
+        if (item.isSymbolicLink()) throw serviceError('插件禁止编译符号链接', 403);
+        if (++visited > 12000 || ancestry.size > 48) throw serviceError('编译目录超过插件扫描范围', 413);
+      }
       const real = await fs.realpath(absolute);
       if (!contained(realRoot, real)) throw serviceError(`源文件符号链接越界：${relative}`, 403);
       const stat = await fs.stat(real, { bigint: true });
       if (stat.isDirectory()) await walk(absolute, relative, next);
       else if (stat.isFile() && !OMIT_FILE.test(item.name) && !(main && relative === main.replace(/\.tex$/i, '.pdf'))) {
-        files.push(await file(relative, real, stat));
+        if (options.strict && Number(stat.nlink)>1) throw serviceError('插件禁止编译硬链接', 403);
+        if (options.strict && ((total += Number(stat.size)) > 256 * 1024 * 1024 || Number(stat.size) > 64 * 1024 * 1024)) {
+          throw serviceError('编译源文件超过插件大小限制', 413);
+        }
+        const result = await file(relative, real, stat);
+        if (result) files.push(result);
       }
     }
   }
   await walk(realRoot, '', new Set());
   return files.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
 }
-export function sourceFiles(root: string, main?: string): Promise<SourceFile[]> {
+export function sourceFiles(root: string, main?: string, options: { strict?: boolean } = {}): Promise<SourceFile[]> {
   return walkSource(root,main,async(relative,real)=>{
-    const bytes = await fs.readFile(real);
+    const bytes = options.strict ? await readBytes(root,relative,64*1024*1024) : await fs.readFile(real);
+    if (options.strict && isPrivateOutline(relative, bytes)) return null;
     return {path:relative,bytes,hash:createHash('sha256').update(bytes).digest('hex')};
-  });
+  }, options);
 }
 
 const sourceIdentity = (stat:BigIntStats) => [stat.dev,stat.ino,stat.size,stat.mtimeNs,stat.ctimeNs].join(':');
@@ -126,8 +141,8 @@ export async function currentSourceFingerprint(root:string, main:string):Promise
 export function fingerprint(files: Pick<SourceFile, 'path' | 'hash'>[]): string {
   return createHash('sha256').update(JSON.stringify(files.map(file => [file.path, file.hash]))).digest('hex');
 }
-export async function snapshotSource(root: string, destination: string, main: string): Promise<{ files: SourceFile[]; hash: string }> {
-  const files = await sourceFiles(root, main);
+export async function snapshotSource(root: string, destination: string, main: string, strict = false): Promise<{ files: SourceFile[]; hash: string }> {
+  const files = await sourceFiles(root, main, { strict });
   if (!files.some(file => file.path === main)) throw serviceError('编译主文件不存在', 422);
   await fs.mkdir(destination, { recursive: true });
   for (const file of files) {
@@ -155,7 +170,7 @@ export function terminate(child: ChildProcess, signal: NodeJS.Signals = 'SIGTERM
   }
 }
 export interface ProcessResult { code: number | null; log: string; fullLog?: string; timedOut: boolean; error?: string }
-interface CompilerOptions { compiler: string; cwd: string; output: string; main: string; timeoutMs: number; signal?: AbortSignal; onOutput?: (chunk: string) => void; onSpawn?: (child: ChildProcess) => void; resourceMirrorRoot?: string }
+interface CompilerOptions { offline?: boolean; compiler: string; cwd: string; output: string; main: string; timeoutMs: number; signal?: AbortSignal; onOutput?: (chunk: string) => void; onSpawn?: (child: ChildProcess) => void; resourceMirrorRoot?: string }
 // Build jobs and independent submission verification share one engine slot.
 let compilerSlot: Promise<void> = Promise.resolve();
 export async function runCompiler(options: CompilerOptions): Promise<ProcessResult> {
@@ -179,7 +194,7 @@ export async function runCompiler(options: CompilerOptions): Promise<ProcessResu
     if(configured)return await runCompilerNow({...options,timeoutMs:remaining()},configured);
     if(bundle)options.onOutput?.(`note: Using local cached resource bundle ${bundle.digest} ...\n`);
     const first=await runCompilerNow({...options,timeoutMs:remaining()},bundle?.directory);
-    if(!bundle||first.code===0||first.timedOut||first.error||options.signal?.aborted||!missingCachedResource(first.log))return first;
+    if(options.offline||!bundle||first.code===0||first.timedOut||first.error||options.signal?.aborted||!missingCachedResource(first.log))return first;
     const notice='\nnote: Local resource cache miss; retrying with the standard network bundle ...\n';
     options.onOutput?.(notice);
     if(!remaining())return {...first,timedOut:true};
@@ -197,7 +212,7 @@ async function runCompilerNow(options: CompilerOptions, bundle?:string): Promise
     let log = '';
     let timedOut = false;
     let spawnError: string | undefined;
-    const child = spawn(options.compiler, ['-X', 'compile', '--untrusted', ...(bundle?['--bundle',bundle]:[]), '--synctex', '--keep-logs', '--keep-intermediates', '--print', '--outdir', options.output, options.main], {
+    const child = spawn(options.compiler, ['-X', 'compile', '--untrusted', ...(options.offline ? ['--only-cached'] : []), ...(bundle?['--bundle',bundle]:[]), '--synctex', '--keep-logs', '--keep-intermediates', '--print', '--outdir', options.output, options.main], {
       cwd: options.cwd, env: { ...process.env, TECTONIC_UNTRUSTED_MODE: '1' }, detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'],
     });
     options.onSpawn?.(child);

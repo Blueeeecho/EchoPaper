@@ -1,3 +1,4 @@
+import {ensureTopicDirectory,internalRoot,isPortable} from '../layout.ts';
 import {registerResearchEntryRoutes} from './research-entries.ts';
 import {registerResearchNoteRoutes} from './research-notes.ts';
 import {readTopicNotebook} from './topic-notebook';
@@ -12,7 +13,7 @@ import {progressNextSteps,validResearchDay} from '../../shared/research-calendar
 import {compareResourceNames,uniquePaperResources} from '../../shared/resource-order.ts';
 import fs from 'node:fs/promises';
 import {searchLiterature,downloadLiterature,arxivId} from './literature.ts';
-import {constants} from 'node:fs';
+import {constants,existsSync} from 'node:fs';
 import path from 'node:path';
 import {randomUUID,createHash} from 'node:crypto';
 import {createRequire} from 'node:module';
@@ -22,13 +23,15 @@ import {RESEARCH_STAGES,type ResearchStage} from '../../shared/workspace-types.t
 import type {TopicIdea} from '../../shared/topic-notebook.ts';
 import {workspaceMaintenance} from '../agents/maintenance.ts';
 import {watchDirectoryTree,type TreeWatcher} from '../fs-watch.ts';
-import {HttpError,assertNoSymlinks} from '../security.ts';
+import {HttpError,assertNoSymlinks,registeredRoot} from '../security.ts';
 import {withLock} from '../storage.ts';
+import {presentationStore} from '../presentations/store.ts';
 import {openCatalog,type IndexedResource} from './catalog.ts';
 import {parseTimelineConferences} from './conference-timeline.ts';
 import {createTimelineSourceService} from './timeline-sources.ts';
 import {createFileOperations,publicOperation,trashedResourceIds} from './operations.ts';
-import {canonicalRoot,contains,fastFileSnapshot,fileError,overlaps,resourcePath,rootFile,sameFsPath,snapshot,type Tree} from './paths.ts';
+import {bindSourcePath,canonicalRoot,contains,fastFileSnapshot,fileError,overlaps,resourcePath,rootFile,sameFsPath,snapshot,sourcePath,topicRelative,type CatalogSourceRoot,type ManagedSourceLocation,type Tree} from './paths.ts';
+import {openSourceBindings} from './source-bindings.ts';
 
 const textExtensions=new Set(['.txt','.md','.markdown','.tex','.bib','.csv','.tsv','.json','.yaml','.yml','.xml','.html','.htm','.css','.js','.ts','.log','.rst']);
 const previewTypes:Record<string,string>={'.pdf':'application/pdf','.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.gif':'image/gif','.webp':'image/webp','.avif':'image/avif','.txt':'text/plain; charset=utf-8','.md':'text/plain; charset=utf-8','.tex':'text/plain; charset=utf-8','.bib':'text/plain; charset=utf-8','.csv':'text/plain; charset=utf-8','.tsv':'text/plain; charset=utf-8','.json':'text/plain; charset=utf-8'};
@@ -109,27 +112,38 @@ export interface WorkspaceService {
   checkpoint():Promise<void>;
   resourceFile(id:string):Promise<{filename:string;resource:Resource;hash:string}>;
   overview():Promise<WorkspaceOverview>;
+  topics():ResearchTopic[];
+  paperTopics():Pick<ResearchTopic,'id'|'title'|'paperIds'|'archived'>[];
+  createTopic(input:{title:string}):Promise<ResearchTopic>;
+  linkCreatedPaper(paperId:string,topicId:string):Promise<ResearchTopic>;
+  linkCreatedPresentation(presentationId:string,topicId:string):Promise<ResearchTopic>;
   resources():Resource[];
   resourcesRef():readonly Resource[];
   onResourcesChanged(listener:()=>void):()=>void;
   onEvent?:(event:any)=>void;
   readingText:ReturnType<typeof createReadingSearch>['readText'];
 }
-export async function registerWorkspaceRoutes(app:FastifyInstance,workspaceRoot:string,options:{watch?:boolean;onEvent?:(event:any)=>void}={}):Promise<WorkspaceService>{
+export async function registerWorkspaceRoutes(app:FastifyInstance,workspaceRoot:string,options:{watch?:boolean;onEvent?:(event:any)=>void;sourceBindingsDirectory?:string}={}):Promise<WorkspaceService>{
+  const sourceBindings=await openSourceBindings(workspaceRoot,options.sourceBindingsDirectory);
   const catalog=await openCatalog(workspaceRoot),state=catalog.state,maintenance=workspaceMaintenance(workspaceRoot),lock=`workspace-catalog:${path.resolve(workspaceRoot)}`;
+  if(sourceBindings)for(const item of state.roots){
+    item.path='';
+    if(!item.location)bindSourcePath(item,sourceBindings.get(item.id));
+  }
   const paperMeta=createPaperMetadataService(workspaceRoot);
   const readingSearch=createReadingSearch(workspaceRoot,{getText:catalog.getPersistedText,getMeta:item=>paperMeta.computeMeta(item)});
   const readingCache=layoutStore(workspaceRoot);
+  const presentations=presentationStore(workspaceRoot);
   const timelineSources=createTimelineSourceService(workspaceRoot);
   let active=0,closing=false,closed:Promise<void>|undefined;
-  const scans=new Map<string,Promise<void>>(),rescan=new Set<string>(),scanProgress=new Map<string,number>(),watchers=new Map<string,TreeWatcher>();
+  const scans=new Map<string,Promise<void>>(),rescan=new Set<string>(),scanProgress=new Map<string,number>(),watchers=new Map<string,{directory:string;watcher:TreeWatcher}>();
   const resourceListeners=new Set<()=>void>();
   const notifyResources=()=>{for(const listener of resourceListeners)try{listener();}catch{}};
   const notebookSummaryCache=new Map<string,{stamp:string;summary:{latestIdea:TopicIdea|null;openCount:number;openIdeaCount:number;keyRefCount:number}}>();
   async function topicNotebookSummary(topicId:string){
     if(!/^[a-zA-Z0-9_-]{1,100}$/.test(topicId))return undefined;
     try{
-      const filename=await assertNoSymlinks(workspaceRoot,`workspace/topic-notebooks/${topicId}.json`,true);
+      const filename=await assertNoSymlinks(internalRoot(workspaceRoot),`workspace/topic-notebooks/${topicId}.json`,true);
       const stat=await fs.stat(filename).catch(error=>{if((error as NodeJS.ErrnoException).code==='ENOENT')return null;throw error;});
       const stamp=stat?`${stat.mtimeMs}:${stat.size}`:'missing';
       const cached=notebookSummaryCache.get(topicId);
@@ -151,10 +165,19 @@ export async function registerWorkspaceRoutes(app:FastifyInstance,workspaceRoot:
   const operations=createFileOperations(workspaceRoot,state,()=>catalog.save());await operations.recover();
   const root=(id:string)=>{const item=state.roots.find(r=>r.id===id);if(!item)throw new HttpError(404,'来源目录不存在。');return item;};
   const resource=(id:string)=>{const item=state.resources.find(r=>r.id===id);if(!item)throw new HttpError(404,'资源不存在。');return item;};
-  const publicRoot=(item:SourceRoot)=>({...item,scannedFiles:item.status==='scanning'?scanProgress.get(item.id)??item.scannedFiles:item.scannedFiles});
-  async function scanRoot(item:SourceRoot){
+  function resolvedSourcePath(item:CatalogSourceRoot){
+    try{return sourcePath(workspaceRoot,item);}catch{return undefined;}
+  }
+  function publicRoot(source:CatalogSourceRoot):SourceRoot{
+    const {location,...item}=source;
+    const directory=resolvedSourcePath(source);
+    const error=location?'科研项目目录暂不可用，已保留来源编号和索引。':'请在此设备上重新定位外部来源，原索引和关联仍保留。';
+    const needsRelink=!!sourceBindings&&!location&&(!directory||!existsSync(directory)||item.status==='offline');
+    return {...item,path:directory??'',...(location?.kind==='literature'?{literatureTopicId:location.topicId}:{}),...(!directory||needsRelink?{status:'offline',error}:{}),...(needsRelink?{needsRelink}:{}),scannedFiles:item.status==='scanning'?scanProgress.get(item.id)??item.scannedFiles:item.scannedFiles};
+  }
+  async function scanRoot(item:CatalogSourceRoot){
     for(let pass=0;pass<6;pass++){
-      const {baseline,titles}=await mutate(async()=>{
+      const {baseline,titles,directory}=await mutate(async()=>{
         rescan.delete(item.id);
         scanProgress.set(item.id,0);
         const baseline=new Map<string,IndexedResource>(),titles=new Map<string,string>();
@@ -162,7 +185,7 @@ export async function registerWorkspaceRoutes(app:FastifyInstance,workspaceRoot:
           if(entry.rootId===item.id)baseline.set(entry.id,{...entry});
           if(entry.hash&&entry.title&&!titles.has(entry.hash))titles.set(entry.hash,entry.title);
         }
-        return {baseline,titles};
+        return {baseline,titles,directory:resolvedSourcePath(item)};
       },true);
       let count=0;
       const found=new Map<string,IndexedResource>(),existing=new Map<string,IndexedResource>();
@@ -198,7 +221,7 @@ export async function registerWorkspaceRoutes(app:FastifyInstance,workspaceRoot:
       const published=await mutate(async()=>{
         const current=state.resources.filter(entry=>entry.rootId===item.id);
         // A concurrent edit or watcher event invalidates this snapshot before publication.
-        if(rescan.has(item.id)||current.length!==baseline.size||current.some(entry=>{
+        if(rescan.has(item.id)||directory!==resolvedSourcePath(item)||current.length!==baseline.size||current.some(entry=>{
           const old=baseline.get(entry.id);
           return !old||old.revision!==entry.revision;
         }))return false;
@@ -230,6 +253,7 @@ export async function registerWorkspaceRoutes(app:FastifyInstance,workspaceRoot:
   }
   async function requestScan(id:string,changedWhileScanning=false){return mutate(async()=>{
     const item=root(id);
+    watch(item);
     if(scans.has(id)){if(changedWhileScanning)rescan.add(id);return publicRoot(item);}
     item.status='scanning';item.scannedFiles=0;item.revision++;delete item.error;
     await catalog.save();
@@ -241,22 +265,34 @@ export async function registerWorkspaceRoutes(app:FastifyInstance,workspaceRoot:
       if(rescan.delete(id)&&!closing)void requestScan(id,true).catch(()=>{});
     });
     scans.set(id,job);
-    return clone(item);
+    return publicRoot(item);
   });}
-  function watch(item:SourceRoot){
-    if(options.watch===false||watchers.has(item.id)||closing)return;
-    const watcher=watchDirectoryTree(item.path,{
+  function watch(item:CatalogSourceRoot){
+    if(options.watch===false||closing)return;
+    const directory=resolvedSourcePath(item),existing=watchers.get(item.id);
+    if(existing&&directory===existing.directory)return;
+    if(existing){watchers.delete(item.id);void existing.watcher.close();}
+    if(!directory)return;
+    const watcher=watchDirectoryTree(directory,{
       debounceMs:250,
       ignore:relative=>relative.split('/').some(part=>part.startsWith('.')),
       onChange:()=>{if(!closing)void requestScan(item.id,true).catch(()=>{});},
       onError:()=>{if(!closing)void requestScan(item.id,true).catch(()=>{});},
     });
-    watchers.set(item.id,watcher);
+    watchers.set(item.id,{directory,watcher});
   }
   async function associationIds(value:unknown,kind:'paperIds'|'presentationIds'|'resourceIds'){
     if(!Array.isArray(value)||value.length>5000||value.some(v=>typeof v!=='string'||!v||v.length>200))throw new HttpError(400,'主题关联列表无效。');const ids=[...new Set(value as string[])];
     for(const id of ids){if(kind==='resourceIds'){if(!state.resources.some(r=>r.id===id))throw new HttpError(400,`资源关联不存在：${id}`);}
-      else{if(!/^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(id))throw new HttpError(400,'关联编号无效。');const relative=kind==='paperIds'?`papers/${id}/project.json`:`workspace/presentations/${id}/presentation.json`;try{await assertNoSymlinks(workspaceRoot,relative);}catch{throw new HttpError(400,`关联项目不存在：${id}`);}}}return ids;
+      else{
+        if(!/^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(id))throw new HttpError(400,'关联编号无效。');
+        try{
+          if(kind==='paperIds')await registeredRoot(workspaceRoot,id);
+          else await assertNoSymlinks(await presentations.root(id),'presentation.json');
+        }catch{throw new HttpError(400,`关联项目不存在：${id}`);}
+      }
+    }
+    return ids;
   }
   async function topicFields(input:Record<string,unknown>,old?:ResearchTopic){
     const title=input.title===undefined&&old?old.title:stringValue(input.title,'主题标题',200,true),description=input.description===undefined?old?.description||'':stringValue(input.description,'主题说明',10000);
@@ -266,12 +302,35 @@ export async function registerWorkspaceRoutes(app:FastifyInstance,workspaceRoot:
     for(const key of ['experimentPlan','resultSummary','researchBasis'] as const)if(input[key]!==undefined)research[key]=stringValue(input[key],key==='experimentPlan'?'实验记录':key==='researchBasis'?'研究依据':'结果整理',100000);
     if(input.archived!==undefined&&typeof input.archived!=='boolean')throw new HttpError(400,'归档状态无效。');return{title,description,...associations,...research,archived:input.archived===undefined?old?.archived||false:input.archived as boolean};
   }
+  function createTopic(input:Record<string,unknown>):Promise<ResearchTopic>{
+    return mutate(async()=>{
+      const now=new Date().toISOString();
+      const topic:ResearchTopic={id:randomUUID(),...await topicFields(input),revision:1,createdAt:now,updatedAt:now};
+      if(isPortable(workspaceRoot))await ensureTopicDirectory(workspaceRoot,topic.id,topic.title);
+      state.topics.push(topic);
+      try{await catalog.save();}catch(error){state.topics.pop();throw error;}
+      return clone(topic);
+    });
+  }
+  function linkTopicItem(key:'paperIds'|'presentationIds',itemId:string,topicId:string):Promise<ResearchTopic>{
+    return mutate(async()=>{
+      const topic=state.topics.find(item=>item.id===topicId);
+      if(!topic)throw new HttpError(404,'研究主题不存在。');
+      await associationIds([itemId],key);
+      if(topic[key].includes(itemId))return clone(topic);
+      const previous={[key]:topic[key],revision:topic.revision,updatedAt:topic.updatedAt};
+      Object.assign(topic,{[key]:[...topic[key],itemId],revision:topic.revision+1,updatedAt:new Date().toISOString()});
+      try{await catalog.save();}catch(error){Object.assign(topic,previous);throw error;}
+      return clone(topic);
+    });
+  }
   async function resourceFile(id:string){
     maintenance.assertAvailable();
     const initial=resource(id);
     if(initial.missing)throw new HttpError(404,'资源原位置已不存在，索引和关联仍保留。');
     const source=root(initial.rootId);
     const filename=await rootFile(workspaceRoot,source,initial.path);
+    watch(source);
     const actual=initial.kind==='file'?await fastFileSnapshot(filename):await snapshot(filename);
     if(initial.hash===actual.hash&&initial.modifiedAt===actual.modifiedAt&&initial.size===actual.size){
       return {filename,resource:publicResource(initial),hash:actual.hash};
@@ -307,12 +366,14 @@ export async function registerWorkspaceRoutes(app:FastifyInstance,workspaceRoot:
     const enriched=await paperMeta.enrich(recent,state.resources);
     return{topics,roots:state.roots.map(publicRoot),resources:enriched,operations:state.operations.slice(-50).reverse().map(publicOperation),externalOriginalsIncludedInBackup:false};
   }
-  const service:WorkspaceService={overview,resourceFile,readingText:readingSearch.readText,resources:()=>state.resources.map(publicResource),resourcesRef:()=>state.resources,onResourcesChanged:listener=>{resourceListeners.add(listener);return()=>resourceListeners.delete(listener);},onEvent:options.onEvent,busy:()=>active>0||scans.size>0,async checkpoint(){await Promise.all([...scans.values()]);await withLock(lock,async()=>{await catalog.save();catalog.checkpoint();});},async close(){
+  const service:WorkspaceService={overview,resourceFile,readingText:readingSearch.readText,topics:()=>clone(state.topics),
+    paperTopics:()=>state.topics.filter(t=>!t.archived).map(({id,title,paperIds,archived})=>({id,title,paperIds:[...paperIds],archived})),
+    createTopic,linkCreatedPaper:(id,topicId)=>linkTopicItem('paperIds',id,topicId),linkCreatedPresentation:(id,topicId)=>linkTopicItem('presentationIds',id,topicId),resources:()=>state.resources.map(publicResource),resourcesRef:()=>state.resources,onResourcesChanged:listener=>{resourceListeners.add(listener);return()=>resourceListeners.delete(listener);},onEvent:options.onEvent,busy:()=>active>0||scans.size>0,async checkpoint(){await Promise.all([...scans.values()]);await withLock(lock,async()=>{await catalog.save();catalog.checkpoint();});},async close(){
     if(closed)return closed;
     closing=true;
     closed=(async()=>{
       paperMeta.close();
-      await Promise.all([...watchers.values()].map(w=>w.close()));
+      await Promise.all([...watchers.values()].map(({watcher})=>watcher.close()));
       watchers.clear();
       // Let a request already persisting a scan publish its job before draining.
       await withLock(lock,async()=>{});
@@ -342,12 +403,17 @@ export async function registerWorkspaceRoutes(app:FastifyInstance,workspaceRoot:
     if(target.topicId&&!topic)throw new HttpError(404,'课题不存在。');
     if(topic){revision(target.expectedRevision,topic.revision);if(topic.archived)throw new HttpError(409,'该课题已归档，请恢复课题后导入。');}
     const selectedRoot=target.rootId?root(target.rootId):undefined;
-    const archivePath=`materials/${topic?.id ?? 'library'}/参考文献`;
+    const location:ManagedSourceLocation|undefined=isPortable(workspaceRoot)
+      ?topic?{kind:'literature',topicId:topic.id}:{kind:'library'}
+      :undefined;
+    const archivePath=location
+      ?topic?topicRelative(workspaceRoot,topic.id,'文献'):'共享文献'
+      :`materials/${topic?.id ?? 'library'}/参考文献`;
     const directory=path.join(workspaceRoot,archivePath);
     let folder='';
     if(selectedRoot){
       folder=target.directory?resourcePath(target.directory):'';
-      const topicReferences=!!topic&&sameFsPath(selectedRoot.path,directory)&&!folder;
+      const topicReferences=!!topic&&sameFsPath(sourcePath(workspaceRoot,selectedRoot),directory)&&!folder;
       if(selectedRoot.permission!=='write'&&!topicReferences)throw new HttpError(403,'所选目录为只读，请选择可整理的目录。');
       const destination=await rootFile(workspaceRoot,selectedRoot,folder);
       if(!(await fs.stat(destination)).isDirectory())throw new HttpError(400,'PDF 归档位置必须是目录。');
@@ -381,18 +447,27 @@ export async function registerWorkspaceRoutes(app:FastifyInstance,workspaceRoot:
         Object.assign(topic,{resourceIds:[...topic.resourceIds,item.id],revision:topic.revision+1,updatedAt:new Date().toISOString()});
         try{await catalog.save();}catch(error){Object.assign(topic,previous);throw error;}
       }
-      return {topic:topic?clone(topic):undefined,resource:publicResource(item),root:clone(root(item.rootId)),reused:true,alreadyLinked};
+      return {topic:topic?clone(topic):undefined,resource:publicResource(item),root:publicRoot(root(item.rootId)),reused:true,alreadyLinked};
     }
-    const existingSource=selectedRoot||state.roots.find(item=>contains(item.path,directory));
+    const existingSource=selectedRoot||state.roots.find(item=>{
+      const existing=resolvedSourcePath(item);
+      return existing!==undefined&&contains(existing,directory);
+    });
     if(!selectedRoot){
       if(existingSource){
-        const topicReferences=!!topic&&sameFsPath(existingSource.path,directory);
+        const existing=sourcePath(workspaceRoot,existingSource);
+        const topicReferences=!!topic&&sameFsPath(existing,directory);
         if(existingSource.permission!=='write'&&!topicReferences)throw new HttpError(403,'归档目录为只读，请选择可整理的目录。');
-        folder=path.relative(existingSource.path,directory).split(path.sep).join('/');
-      }else if(state.roots.some(item=>overlaps(item.path,directory)))throw new HttpError(409,'归档目录包含已连接的位置，请选择现有文件位置后导入。');
-      await assertNoSymlinks(workspaceRoot,archivePath,true);await fs.mkdir(directory,{recursive:true});await canonicalRoot(workspaceRoot,directory);
+        folder=path.relative(existing,directory).split(path.sep).join('/');
+      }else if(state.roots.some(item=>{
+        const existing=resolvedSourcePath(item);
+        return existing!==undefined&&overlaps(existing,directory);
+      }))throw new HttpError(409,'归档目录包含已连接的位置，请选择现有文件位置后导入。');
+      await assertNoSymlinks(workspaceRoot,archivePath,true);
+      await fs.mkdir(directory,{recursive:true});
+      if(!location)await canonicalRoot(workspaceRoot,directory);
     }
-    const source:SourceRoot=existingSource??{id:randomUUID(),label:topic?`${topic.title} · 参考文献`:'资料库 · 参考文献',path:directory,permission:topic?'read':'write',status:'ready',scannedFiles:0,revision:1,createdAt:new Date().toISOString()};
+    const source:CatalogSourceRoot=existingSource??{id:randomUUID(),label:topic?`${topic.title} · 参考文献`:'资料库 · 参考文献',...(location?{location,path:''}:{path:directory}),permission:topic?'read':'write',status:'ready',scannedFiles:0,revision:1,createdAt:new Date().toISOString()};
     const name=path.basename(filename).replace(/[^\p{L}\p{N} ._-]/gu,'_').slice(0,160)||'paper.pdf';
     let leaf=name.toLowerCase().endsWith('.pdf')?name:name+'.pdf';
     let relative=folder?`${folder}/${leaf}`:leaf;
@@ -422,7 +497,7 @@ export async function registerWorkspaceRoutes(app:FastifyInstance,workspaceRoot:
     }
     watch(source);
     notifyResources();
-    return {topic:topic?clone(topic):undefined,resource:publicResource(item),root:clone(source),reused:false,alreadyLinked:false};
+    return {topic:topic?clone(topic):undefined,resource:publicResource(item),root:publicRoot(source),reused:false,alreadyLinked:false};
   });}
   app.post<{Params:{id:string};Querystring:{expectedRevision:string}}>('/api/workspace/topics/:id/upload',async(request,reply)=>{
     const file=await request.file();if(!file)throw new HttpError(400,'请选择 PDF 文件。');const bytes=await file.toBuffer();if(file.file.truncated)throw new HttpError(413,'文件超过 50 MB。');return reply.code(201).send(await importPdf({topicId:request.params.id,expectedRevision:Number(request.query.expectedRevision)},file.filename,bytes));
@@ -436,7 +511,7 @@ export async function registerWorkspaceRoutes(app:FastifyInstance,workspaceRoot:
   });
   app.get<{Querystring:{q:string}}>('/api/workspace/literature',async request=>{const q=stringValue(request.query.q,'检索词',500,true);return{papers:await searchLiterature(q)};});
   app.post<{Params:{id:string}}>('/api/workspace/topics/:id/download',async(request,reply)=>{const input=bodyObject(request.body),id=arxivId(input.arxivId);const bytes=await downloadLiterature(id);return reply.code(201).send(await importPdf({topicId:request.params.id,expectedRevision:Number(input.expectedRevision)},`arxiv-${id}.pdf`,bytes));});
-  app.post('/api/workspace/topics',async(request,reply)=>mutate(async()=>{const input=bodyObject(request.body),now=new Date().toISOString(),topic:ResearchTopic={id:randomUUID(),...await topicFields(input),revision:1,createdAt:now,updatedAt:now};state.topics.push(topic);await catalog.save();return reply.code(201).send(clone(topic));}));
+  app.post('/api/workspace/topics',async(request,reply)=>reply.code(201).send(await createTopic(bodyObject(request.body))));
   app.patch<{Params:{id:string}}>('/api/workspace/topics/:id',async request=>mutate(async()=>{const input=bodyObject(request.body),topic=state.topics.find(t=>t.id===request.params.id);if(!topic)throw new HttpError(404,'研究主题不存在。');revision(input.expectedRevision,topic.revision);Object.assign(topic,await topicFields(input,topic),{revision:topic.revision+1,updatedAt:new Date().toISOString()});await catalog.save();return clone(topic);}));
   app.post<{Params:{id:string}}>('/api/workspace/topics/:id/progress',async(request,reply)=>mutate(async()=>{
     const input=bodyObject(request.body),topic=state.topics.find(t=>t.id===request.params.id);if(!topic)throw new HttpError(404,'研究课题不存在。');revision(input.expectedRevision,topic.revision);
@@ -513,11 +588,65 @@ export async function registerWorkspaceRoutes(app:FastifyInstance,workspaceRoot:
     return{...resolved,path:resolvedTargetPath({root:workspaceRoot,topic:task.topic,resources:state.resources,roots:state.roots},resolved.target),revision:task.topic.revision};
   }));
   app.get('/api/workspace/roots',async()=>({roots:state.roots.map(publicRoot)}));
+  async function validateExternalSource(value:unknown,ignoreId?:string){
+    const filename=await canonicalRoot(workspaceRoot,value);
+    if(state.roots.some(item=>{
+      const current=item.id===ignoreId?undefined:resolvedSourcePath(item);
+      return current!==undefined&&overlaps(current,filename);
+    }))throw new HttpError(409,'此目录已连接或与已有来源重叠。');
+    return filename;
+  }
   app.post('/api/workspace/roots',async(request,reply)=>{
-    const item=await mutate(async()=>{const input=bodyObject(request.body),filename=await canonicalRoot(workspaceRoot,input.path);if(state.roots.some(r=>overlaps(r.path,filename)))throw new HttpError(409,'此目录已连接或与已有来源重叠。');if(input.permission!==undefined&&!['read','write'].includes(input.permission as string))throw new HttpError(400,'来源权限无效。');const item:SourceRoot={id:randomUUID(),label:input.label===undefined?path.basename(filename):stringValue(input.label,'来源名称',200,true),path:filename,permission:input.permission==='write'?'write':'read',status:'scanning',scannedFiles:0,revision:1,createdAt:new Date().toISOString()};state.roots.push(item);await catalog.save();return item;});
+    const item=await mutate(async()=>{
+      const input=bodyObject(request.body),filename=await validateExternalSource(input.path);
+      if(input.permission!==undefined&&!['read','write'].includes(input.permission as string))throw new HttpError(400,'来源权限无效。');
+      const item:CatalogSourceRoot={id:randomUUID(),label:input.label===undefined?path.basename(filename):stringValue(input.label,'来源名称',200,true),path:sourceBindings?'':filename,permission:input.permission==='write'?'write':'read',status:'scanning',scannedFiles:0,revision:1,createdAt:new Date().toISOString()};
+      if(sourceBindings){await sourceBindings.set(item.id,filename);bindSourcePath(item,filename);}
+      state.roots.push(item);
+      try{await catalog.save();}
+      catch(error){
+        state.roots.pop();
+        await sourceBindings?.set(item.id,undefined).catch(()=>{});
+        throw error;
+      }
+      return item;
+    });
     watch(item);const pending=await requestScan(item.id);return reply.code(201).send(pending);
   });
-  app.patch<{Params:{id:string}}>('/api/workspace/roots/:id',async request=>mutate(async()=>{const input=bodyObject(request.body),item=root(request.params.id);revision(input.expectedRevision,item.revision);if(input.label!==undefined)item.label=stringValue(input.label,'来源名称',200,true);if(input.permission!==undefined){if(!['read','write'].includes(input.permission as string))throw new HttpError(400,'来源权限无效。');item.permission=input.permission as 'read'|'write';}item.revision++;await catalog.save();return clone(item);}));
+  app.patch<{Params:{id:string}}>('/api/workspace/roots/:id',async request=>{
+    const {item,rebound}=await mutate(async()=>{
+      const input=bodyObject(request.body),item=root(request.params.id);
+      revision(input.expectedRevision,item.revision);
+      if(input.permission!==undefined&&!['read','write'].includes(input.permission as string))throw new HttpError(400,'来源权限无效。');
+      const label=input.label===undefined?item.label:stringValue(input.label,'来源名称',200,true);
+      let rebound=false;
+      const previous={...item};
+      const previousPath=sourceBindings?.get(item.id);
+      if(input.path!==undefined&&sourceBindings){
+        if(item.location)throw new HttpError(403,'项目资料随项目目录定位，无需绑定外部目录。');
+        const filename=await validateExternalSource(input.path,item.id);
+        rebound=previousPath!==filename||item.status==='offline';
+        if(rebound){
+          await sourceBindings.set(item.id,filename);
+          bindSourcePath(item,filename);
+          item.status='scanning';
+          delete item.error;
+        }
+      }
+      Object.assign(item,{label,permission:input.permission??item.permission,revision:item.revision+1});
+      try{await catalog.save();}
+      catch(error){
+        Object.assign(item,previous);
+        if(rebound){
+          await sourceBindings?.set(item.id,previousPath).catch(()=>{});
+          bindSourcePath(item,previousPath);
+        }
+        throw error;
+      }
+      return {item,rebound};
+    });
+    return rebound?requestScan(item.id,true):publicRoot(item);
+  });
   app.post<{Params:{id:string}}>('/api/workspace/roots/:id/scan',async(request,reply)=>reply.code(202).send(await requestScan(request.params.id)));
   app.get<{Querystring:{rootId?:string;q?:string;path?:string;topicId?:string;offset?:string;limit?:string;group?:string;starredFirst?:string;sort?:string;deduplicate?:string}}>('/api/workspace/resources',async request=>{
     const group=request.query.group;if(group!==undefined&&!isResourceGroup(group))throw new HttpError(400,'资料类型无效。');
@@ -570,10 +699,17 @@ export async function registerWorkspaceRoutes(app:FastifyInstance,workspaceRoot:
     const base=item.path,affected=state.resources.filter(r=>r.rootId===item.rootId&&(r.path===base||r.path.startsWith(base+'/'))),remove=new Set<string>();
     async function referenced(id:string){
       // Reading notes retain their resource identity, including when the source is missing.
-      try{const noteFile=await assertNoSymlinks(workspaceRoot,`workspace/reading/${id}.json`);await fs.stat(noteFile);return true;}catch(error){if((error as any).code!=='ENOENT'&&(error as HttpError).statusCode!==404)throw error;}
+      try{const noteFile=await assertNoSymlinks(internalRoot(workspaceRoot),`workspace/reading/${id}.json`);await fs.stat(noteFile);return true;}catch(error){if((error as any).code!=='ENOENT'&&(error as HttpError).statusCode!==404)throw error;}
       if(state.topics.some(t=>t.resourceIds.includes(id))||state.operations.some(o=>o.resourceId===id||o.records?.some(r=>r.id===id)))return true;
-      let directory:string;try{directory=await assertNoSymlinks(workspaceRoot,'workspace/presentations');}catch(error){if((error as HttpError).statusCode===404)return false;throw error;}
-      for(const entry of await fs.readdir(directory,{withFileTypes:true})){if(!entry.isDirectory()||entry.name.startsWith('.'))continue;try{const file=await assertNoSymlinks(workspaceRoot,`workspace/presentations/${entry.name}/presentation.json`);if((await fs.stat(file)).size>10*1024*1024)return true;const data=JSON.parse(await fs.readFile(file,'utf8')) as {sources?:{resourceId?:string}[]};if(data.sources?.some(source=>source.resourceId===id))return true;}catch{return true;}}return false;
+      for(const presentationId of await presentations.ids()){
+        try{
+          const file=await assertNoSymlinks(await presentations.root(presentationId),'presentation.json');
+          if((await fs.stat(file)).size>10*1024*1024)return true;
+          const data=JSON.parse(await fs.readFile(file,'utf8')) as {sources?:{resourceId?:string}[]};
+          if(data.sources?.some(source=>source.resourceId===id))return true;
+        }catch{return true;}
+      }
+      return false;
     }
     const planned:{record:IndexedResource;nextPath:string;tree?:Tree;duplicate?:IndexedResource}[]=[];
     for(const record of affected){let tree:Tree|undefined=actual;const suffix=record.path.slice(base.length);for(const part of suffix.split('/').filter(Boolean))tree=tree?.children?.get(part);const nextPath=targetPath+suffix,duplicate=state.resources.find(r=>r.rootId===targetRoot.id&&r.path===nextPath&&!affected.some(a=>a.id===r.id));

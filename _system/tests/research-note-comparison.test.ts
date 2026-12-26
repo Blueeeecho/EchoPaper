@@ -11,8 +11,8 @@ const render=(field:'experimentPlan'|'resultSummary',topic=latest)=>renderToStat
 
 test('protocol conflict displays original, local and current protocol rather than progress logs',()=>{
  const html=render('experimentPlan');
- for(const text of ['Original protocol','Concurrent protocol','Local &lt;script&gt;draft&lt;/script&gt;','方案与实验','结果与证据','论文写作'])assert.ok(html.includes(text),text);
- assert.ok(!html.includes('Unrelated log'));assert.ok(!html.includes('Concurrent results'));assert.ok(!html.includes('<script>'));
+ for(const text of ['Original protocol','Concurrent protocol','Local &lt;script&gt;draft&lt;/script&gt;','实验与结果','论文写作'])assert.ok(html.includes(text),text);
+ assert.equal(html.split('实验与结果').length-1,2);assert.ok(!html.includes('Unrelated log'));assert.ok(!html.includes('Concurrent results'));assert.ok(!html.includes('<script>'));
 });
 test('result conflict displays both result versions and leaves reload as an explicit non-submit action',()=>{
  const html=render('resultSummary');

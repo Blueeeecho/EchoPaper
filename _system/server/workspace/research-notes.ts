@@ -7,9 +7,10 @@ import type {ResearchTopic,SourceRoot} from '../../shared/workspace-types';
 import type {ResearchNoteDocument,ResearchNoteSection,ResearchNoteSummary,ResearchNoteTrashEntry} from '../../shared/research-notes';
 import {researchDay,validResearchDay} from '../../shared/research-calendar';
 import {assertNoSymlinks,HttpError} from '../security';
+import {internalRoot,isPortable} from '../layout.ts';
 import {atomicWrite,hash,preserveRecovery,withLock} from '../storage';
 import type {CatalogState,IndexedResource,JournalOperation} from './catalog';
-import {canonicalRoot,rootFile,sameFsPath,trashName} from './paths';
+import {canonicalRoot,PORTABLE_NOTE_FOLDERS,rootFile,sameFsPath,sourcePath,topicRelative,trashName,type CatalogSourceRoot} from './paths';
 import type {createFileOperations} from './operations';
 
 const SECTIONS={ideation:{directory:'课题笔记',field:null},experiments:{directory:'方案与实验',field:'experimentPlan'},results:{directory:'结果与证据',field:'resultSummary'}} as const;
@@ -23,13 +24,18 @@ interface Context {root:string;state:CatalogState;mutate:<T>(work:()=>Promise<T>
 export function registerResearchNoteRoutes(app:FastifyInstance,{root,state,mutate,save,watch,operations}:Context){
  function topic(id:string){const value=state.topics.find(topic=>topic.id===id);if(!value)throw new HttpError(404,'研究课题不存在。');return value;}
  function section(value:string):ResearchNoteSection {if(value!=='ideation'&&value!=='experiments'&&value!=='results')throw new HttpError(400,'研究记录分区无效。');return value;}
- const folder=(topic:ResearchTopic,section:ResearchNoteSection)=>`workspace/research-notes/${topic.id}/${SECTIONS[section].directory}`;
+ const folder=(topic:ResearchTopic,section:ResearchNoteSection)=>isPortable(root)
+  ?topicRelative(root,topic.id,PORTABLE_NOTE_FOLDERS[section])
+  :`workspace/research-notes/${topic.id}/${SECTIONS[section].directory}`;
  const journalPath=(topic:ResearchTopic,section:ResearchNoteSection)=>`workspace/research-notes/${topic.id}/${section}.requests.json`;
+ const matchesSection=(source:CatalogSourceRoot,t:ResearchTopic,s:ResearchNoteSection)=>isPortable(root)
+  ?source.location?.kind==='note'&&source.location.topicId===t.id&&source.location.section===s
+  :sameFsPath(source.path,path.join(root,folder(t,s)));
  const editable=(topic:ResearchTopic)=>{if(topic.archived)throw new HttpError(409,'课题已归档，请先恢复后编辑。');};
  function body(value:unknown):Record<string,unknown>{if(!value||typeof value!=='object'||Array.isArray(value))throw new HttpError(400,'研究记录请求格式无效。');return value as Record<string,unknown>;}
 
- async function readBytes(relative:string):Promise<NoteBytes>{
-  const filename=await assertNoSymlinks(root,relative);
+ async function readBytes(relative:string,base=root):Promise<NoteBytes>{
+  const filename=await assertNoSymlinks(base,relative);
   const handle=await fs.open(filename,constants.O_RDONLY|constants.O_NOFOLLOW);
   try{
    const before=await handle.stat();
@@ -37,7 +43,7 @@ export function registerResearchNoteRoutes(app:FastifyInstance,{root,state,mutat
    if(before.size>MAX_BYTES)throw new HttpError(413,'研究记录超过 2 MB，请分成多篇记录。');
    const bytes=await handle.readFile(),after=await handle.stat();
    if(before.size!==after.size||before.mtimeMs!==after.mtimeMs||before.ctimeMs!==after.ctimeMs)throw new HttpError(409,'读取期间文件发生变化，请重新读取。');
-   await assertNoSymlinks(root,relative);
+   await assertNoSymlinks(base,relative);
    const current=await fs.lstat(filename);
    if(current.dev!==after.dev||current.ino!==after.ino||current.size!==after.size||current.mtimeMs!==after.mtimeMs||current.ctimeMs!==after.ctimeMs)throw new HttpError(409,'读取期间文件已被其他程序替换，请重新读取。');
    if(bytes.includes(0))throw new HttpError(415,'研究记录需要 UTF-8 纯文本。');
@@ -53,9 +59,13 @@ export function registerResearchNoteRoutes(app:FastifyInstance,{root,state,mutat
    const exists=await fs.lstat(directory).catch(error=>{if(error.code==='ENOENT')return null;throw error;});
    if(!exists)return null;
   }
-  await canonicalRoot(root,directory);
-  let source=state.roots.find(source=>sameFsPath(source.path,directory));
-  if(!source){source={id:randomUUID(),path:directory,label:`${t.title} · ${SECTIONS[s].directory}`,permission:'write',status:'ready',scannedFiles:0,revision:1,createdAt:new Date().toISOString()};state.roots.push(source);}
+  if(!isPortable(root))await canonicalRoot(root,directory);
+  let source=state.roots.find(source=>matchesSection(source,t,s));
+  if(!source){
+   source={id:randomUUID(),path:directory,label:`${t.title} · ${SECTIONS[s].directory}`,permission:'write',status:'ready',scannedFiles:0,revision:1,createdAt:new Date().toISOString()};
+   if(isPortable(root)){source.location={kind:'note',topicId:t.id,section:s};source.path='';}
+   state.roots.push(source);
+  }
   return source;
  }
 
@@ -93,7 +103,7 @@ export function registerResearchNoteRoutes(app:FastifyInstance,{root,state,mutat
   if(id==='overview'){const previous=legacy(t,s);if(!previous)throw new HttpError(404,'该分区没有原有记录。');return previous;}
   const item=state.resources.find(item=>item.id===id&&t.resourceIds.includes(id));
   const source=item&&state.roots.find(source=>source.id===item.rootId);
-  if(!item||!source||!sameFsPath(source.path,path.join(root,folder(t,s)))||item.kind!=='file'||item.name.startsWith('.')||!/\.md$/i.test(item.name)||item.path!==item.name)throw new HttpError(404,'指定研究记录不存在。');
+  if(!item||!source||!matchesSection(source,t,s)||item.kind!=='file'||item.name.startsWith('.')||!/\.md$/i.test(item.name)||item.path!==item.name)throw new HttpError(404,'指定研究记录不存在。');
   await rootFile(root,source,item.path);
   const bytes=await readBytes(`${folder(t,s)}/${item.name}`);
   const indexed=index(t,source,item.name,bytes,s);
@@ -103,13 +113,13 @@ export function registerResearchNoteRoutes(app:FastifyInstance,{root,state,mutat
 
  async function journal(t:ResearchTopic,s:ResearchNoteSection):Promise<Journal>{
   try{
-   const parsed=JSON.parse((await readBytes(journalPath(t,s))).content) as Journal;
+   const parsed=JSON.parse((await readBytes(journalPath(t,s),internalRoot(root))).content) as Journal;
    const validEntry=([requestId,entry]:[string,Creation])=>/^[A-Za-z0-9_-]{1,100}$/.test(requestId)&&entry&&typeof entry==='object'&&typeof entry.id==='string'&&/^[A-Za-z0-9_-]{1,100}$/.test(entry.id)&&typeof entry.filename==='string'&&/^\d{2}_\d{2}_\d{2}(?:_\d{2,})?\.md$/.test(entry.filename)&&validResearchDay(entry.day)&&typeof entry.complete==='boolean';
    if(parsed?.version!==1||!parsed.requests||typeof parsed.requests!=='object'||Array.isArray(parsed.requests)||!Object.entries(parsed.requests).every(validEntry))throw new HttpError(409,'研究记录创建日志格式无效，请保留日志后检查。');
    return parsed;
   }catch(error){if((error as HttpError).statusCode===404||(error as NodeJS.ErrnoException).code==='ENOENT')return {version:1,requests:{}};if(error instanceof SyntaxError)throw new HttpError(409,'研究记录创建日志格式无效，请保留日志后检查。');throw error;}
  }
- const saveJournal=async(t:ResearchTopic,s:ResearchNoteSection,value:Journal)=>atomicWrite(await assertNoSymlinks(root,journalPath(t,s),true),JSON.stringify(value));
+ const saveJournal=async(t:ResearchTopic,s:ResearchNoteSection,value:Journal)=>atomicWrite(await assertNoSymlinks(internalRoot(root),journalPath(t,s),true),JSON.stringify(value));
 
  async function chooseName(directory:string,day:string,requests:Record<string,Creation>){
   const prefix=day.slice(2).replaceAll('-','_');
@@ -129,7 +139,7 @@ export function registerResearchNoteRoutes(app:FastifyInstance,{root,state,mutat
   if(source){
    const present=new Set<string>();
    let anyChanged=false;
-   for(const entry of await fs.readdir(source.path,{withFileTypes:true})){
+   for(const entry of await fs.readdir(sourcePath(root,source),{withFileTypes:true})){
     if(!entry.isFile()||entry.name.startsWith('.')||!/\.md$/i.test(entry.name))continue;
     present.add(entry.name);
     let bytes:NoteBytes;
@@ -153,7 +163,7 @@ export function registerResearchNoteRoutes(app:FastifyInstance,{root,state,mutat
   if(operation.researchNote)return operation.researchNote.topicId===t.id&&operation.researchNote.section===s?operation:undefined;
   const source=state.roots.find(item=>item.id===operation.source?.rootId);
   const record=operation.records?.find(item=>item.id===operation.resourceId);
-  return source&&sameFsPath(source.path,path.join(root,folder(t,s)))&&record?.kind==='file'&&record.path===record.name&&/\.md$/i.test(record.name)?operation:undefined;
+  return source&&matchesSection(source,t,s)&&record?.kind==='file'&&record.path===record.name&&/\.md$/i.test(record.name)?operation:undefined;
  }
  function trashEntry(operation:JournalOperation):ResearchNoteTrashEntry {
   const metadata=operation.researchNote,record=operation.records?.find(item=>item.id===operation.resourceId);
@@ -171,7 +181,7 @@ export function registerResearchNoteRoutes(app:FastifyInstance,{root,state,mutat
   const entry=trashEntry(operation);
   if(operation.researchNote?.legacyField){const content=operation.researchNote.legacyContent!;if(hash(content)!==entry.hash)throw new HttpError(409,'回收内容校验失败。');return {content,hash:entry.hash,filename:'原有记录.md'};}
   const source=state.roots.find(item=>item.id===operation.destination?.rootId);
-  if(!source||!sameFsPath(source.path,path.join(root,folder(t,s)))||operation.destination?.path!==`${trashName}/${operation.id}/content`)throw new HttpError(409,'回收路径与原笔记不匹配。');
+  if(!source||!matchesSection(source,t,s)||operation.destination?.path!==`${trashName}/${operation.id}/content`)throw new HttpError(409,'回收路径与原笔记不匹配。');
   const bytes=await readBytes(`${folder(t,s)}/${operation.destination.path}`);
   if(bytes.hash!==entry.hash)throw new HttpError(409,'回收副本已在其他位置修改，请保留当前内容。');
   return {content:bytes.content,hash:bytes.hash,filename:operation.records?.find(item=>item.id===entry.noteId)?.name||'recovered-note.md'};
@@ -219,15 +229,16 @@ export function registerResearchNoteRoutes(app:FastifyInstance,{root,state,mutat
   if(typeof input.requestId!=='string'||!/^[A-Za-z0-9_-]{1,100}$/.test(input.requestId))throw new HttpError(400,'请提供有效的创建请求编号。');
   if(input.day!==undefined&&!validResearchDay(input.day))throw new HttpError(400,'请选择有效的记录日期。');
   const source=await sourceFor(t,s,true),log=await journal(t,s);let creation=Object.hasOwn(log.requests,input.requestId)?log.requests[input.requestId]:undefined;
+  const directory=sourcePath(root,source!);
   const day=input.day===undefined?(creation?.day??researchDay(new Date())):input.day as string;
   if(creation&&creation.day!==day)throw new HttpError(409,'同一创建请求的日期已变化，请使用新的请求编号。');
   if(creation?.complete)return reply.code(201).send(await read(t,s,creation.id));
-  if(!creation){creation={id:randomUUID(),filename:await chooseName(source!.path,day,log.requests),day,complete:false};Object.defineProperty(log.requests,input.requestId,{value:creation,enumerable:true,writable:true,configurable:true});await saveJournal(t,s,log);}
+  if(!creation){creation={id:randomUUID(),filename:await chooseName(directory,day,log.requests),day,complete:false};Object.defineProperty(log.requests,input.requestId,{value:creation,enumerable:true,writable:true,configurable:true});await saveJournal(t,s,log);}
   const staged=await assertNoSymlinks(root,`${folder(t,s)}/.create-${input.requestId}.md`,true);
   try{await fs.writeFile(staged,'',{flag:'wx',mode:0o600});}catch(error){if((error as NodeJS.ErrnoException).code!=='EEXIST')throw error;}
   await assertNoSymlinks(root,`${folder(t,s)}/.create-${input.requestId}.md`);
   while(true){
-   const destination=path.join(source!.path,creation.filename);
+   const destination=path.join(directory,creation.filename);
    try{await fs.link(staged,destination);break;}
    catch(error){
     if((error as NodeJS.ErrnoException).code!=='EEXIST')throw error;
@@ -235,7 +246,7 @@ export function registerResearchNoteRoutes(app:FastifyInstance,{root,state,mutat
     if(existing.dev===stage.dev&&existing.ino===stage.ino)break;
     const already=state.resources.find(item=>item.id===creation.id&&item.rootId===source!.id&&item.path===creation.filename);
     if(already&&!existing.isSymbolicLink())break;
-    creation.filename=await chooseName(source!.path,day,log.requests);await saveJournal(t,s,log);
+    creation.filename=await chooseName(directory,day,log.requests);await saveJournal(t,s,log);
    }
   }
   const bytes=await readBytes(`${folder(t,s)}/${creation.filename}`);

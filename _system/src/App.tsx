@@ -1,17 +1,22 @@
+import NewProjectModal, {Modal} from './components/NewProjectModal';
+import { workspaceLocal as localStorage, workspaceSession as sessionStorage } from './workspaceScope';
+import type {PaperTopic} from './academic/researchContext';
+import type {PaperEvidenceIntent} from './academic/navigation';
 import PaperEvidencePanel from './academic/PaperEvidencePanel'
 import ExcerptPicker from './components/ExcerptPicker';
 import HubDialog from './academic/HubDialog';
 import './academic/ResearchMap.css';
 import ResearchMap from './academic/ResearchMap';
 import {RESEARCH_BASIS_PATH,RESEARCH_BASIS_TEMPLATE} from '../shared/research-basis';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { pluginMode } from './workbenchMode';
+import { privateOutline, requestHostTask } from './hostHandoff';
 import {useToasts} from './useToasts';
 import { EditorView } from '@codemirror/view';
 import { editorCommands, compilesOnSave } from './editorCommands';
 import { beginPaneResize } from './paneResize';
 import ProjectLibrary,{type CreateMode}from'./components/ProjectLibrary';
 import ZipProjectImport from './components/ZipProjectImport';
-import ModelSettings from './components/ModelSettings';
 import {modelSettingsTarget,type ModelSettingsTarget} from './modelSettings';
 import SourceEditor,{type EditorHistoryAvailability} from './components/SourceEditor';
 import {undo,redo} from '@codemirror/commands';
@@ -34,7 +39,6 @@ import SelectionTranslation from './components/SelectionTranslation';
 import { findSourceWord,sourceWordAt,scoreWordContext,type SyncWordHint } from './syncWords';
 import { replaceSelectedText, type EditSelection } from './editReview';
 import { migrateBrowserChats } from './migrateChats';
-import AiEditDialog from './components/AiEditDialog';
 import ReferencePanel from './components/ReferencePanel';
 import VersionCompare from './components/VersionCompare';
 import Backups from './components/Backups';
@@ -47,7 +51,7 @@ import { STAGES, STAGE_LABELS, type Build, type FileDocument, type FileEntry, ty
 import { api, ApiError, downloadText, json, prettyDate, queryPath } from './api';
 import { subscribeWorkspaceEvents } from './workspaceEvents';
 import PdfPreview from './components/PdfPreview';
-import AiPanel, { type AssistantSend, type TaskStartInput } from './components/AiPanel';
+import type { AssistantSend, TaskStartInput } from './components/AiPanel';
 import { useProjectTasks } from './useProjectTasks';
 import { bindEditorSessionPageLifecycle, createEditorSession } from './editorSessions';
 import FileTree from './components/FileTree';
@@ -56,6 +60,10 @@ import { ProjectSettings, Reviews, Submissions, Versions } from './components/Li
 import { academicPath } from './academic/navigation';
 
 import{initialWorkspace,workspaceSessionKey,normalizeWorkspaceSession,readSession,writeSession,resumeFile,type WorkspaceSession,type WorkspaceView}from'./workspaceSession';
+
+const ModelSettings = lazy(() => import('./components/ModelSettings'));
+const AiPanel = lazy(() => import('./components/AiPanel'));
+const AiEditDialog = lazy(() => import('./components/AiEditDialog'));
 
 const noDiagnostics:import('../shared/types').Diagnostic[]=[];
 type View=WorkspaceView;
@@ -80,18 +88,7 @@ const frozenWordSource=(buildId:string,hint:SyncWordHint)=>api<FrozenWordSource>
 const statusLabel = buildStatusLabel;
 const checkStatusLabels: Record<Build['status'], string> = {queued:'排队中',running:'检查中',succeeded:'检查完成',failed:'编译失败',cancelled:'已取消'};
 
-function Modal({ title, children, onClose, wide = false }: { title: string; children: React.ReactNode; onClose: () => void; wide?: boolean }) {
-  useEffect(() => { function key(e: KeyboardEvent) { if (e.key === 'Escape') onClose(); } window.addEventListener('keydown', key); return () => window.removeEventListener('keydown', key); }, [onClose]);
-  return <div className="modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) onClose(); }}><section role="dialog" aria-modal="true" aria-label={title} className={`modal ${wide ? 'wide' : ''}`}><div className="modal-heading"><h2>{title}</h2><button className="icon-button" onClick={onClose} aria-label="关闭弹窗"><X size={18}/></button></div>{children}</section></div>;
-}
-
-function NewProjectModal({ onClose, onCreated, notify, initialMode='new' }: { initialMode?:CreateMode;onClose: () => void; onCreated: (p: Project) => void; notify: (m: string, e?: boolean) => void }) {
-  const [mode, setMode] = useState<'new' | 'import'>(initialMode==='import'?'import':'new'); const [id, setId] = useState(''); const [title, setTitle] = useState(''); const [template, setTemplate] = useState(initialMode==='empty'?'empty':'english'); const [importPath, setImportPath] = useState(''); const [busy, setBusy] = useState(false);
-  async function create(e: React.FormEvent) { e.preventDefault(); setBusy(true); try { const p = await api<Project>('/api/projects', json('POST', { id: id.trim(), title: title.trim(), template, ...(mode === 'import' ? { importPath: importPath.trim() } : {}) })); onCreated(p); onClose(); notify('论文工作空间已建立'); } catch (error: any) { notify(error.message, true); } finally { setBusy(false); } }
-  return <Modal title="建立论文工作空间" onClose={onClose}><div className="segmented"><button className={mode === 'new' ? 'active' : ''} onClick={() => setMode('new')}>从模板新建</button><button className={mode === 'import' ? 'active' : ''} onClick={() => setMode('import')}>导入已有工程</button></div><form onSubmit={create} className="modal-form"><label><span>项目标识</span><input autoFocus required pattern="[A-Za-z0-9][A-Za-z0-9._-]{0,79}" placeholder="例如 WWW、ICLR-2027" value={id} onChange={e => setId(e.target.value)}/><small>用于文件夹名称，最多 80 字符，支持英文字母、数字、点、短横线与下划线。</small></label><label><span>论文标题</span><input required value={title} placeholder="填写当前论文标题" onChange={e => setTitle(e.target.value)}/></label>{mode === 'new' ? <label><span>初始模板</span><select value={template} onChange={e => setTemplate(e.target.value)}><option value="empty">空项目 · 最小 LaTeX 文档</option><option value="english">英文论文 · article</option><option value="chinese">中文文章 · ctexart</option></select></label> : <label><span>已有工程文件夹</span><input required value={importPath} onChange={e => setImportPath(e.target.value)} placeholder="输入本机 LaTeX 工程的完整路径"/><small>将工程放在工作空间根目录后填入其完整路径。导入会复制文件并保留原目录。</small></label>}<div className="modal-actions"><button type="button" className="button" onClick={onClose}>取消</button><button className="button primary" disabled={busy}>{busy ? <LoaderCircle size={14} className="spin"/> : <FolderPlus size={14}/>}建立工作空间</button></div></form></Modal>;
-}
-
-export interface PaperHubNavigation { route:{paperId?:string;paperView?:WorkspaceView;paperFile?:string;reviewId?:string}; navigate:(path:string,replace?:boolean)=>void; registerGuard:(guard:(()=>Promise<boolean>)|undefined)=>void }
+export interface PaperHubNavigation { onMissing?:(id:string)=>void; backToDirectory?:()=>void; activeTopicId?:string; currentTopic?:string; onProjectsChange?:(projects:Project[],topics?:PaperTopic[])=>void; route:{paperEvidence?:PaperEvidenceIntent;paperId?:string;paperView?:WorkspaceView;paperFile?:string;reviewId?:string}; navigate:(path:string,replace?:boolean)=>void; registerGuard:(guard:(()=>Promise<boolean>)|undefined)=>void }
 export default function App({hub}:{hub?:PaperHubNavigation}={}) {
   const hubMode=!!hub;
   const [initialSession]=useState(()=>{
@@ -101,11 +98,14 @@ export default function App({hub}:{hub?:PaperHubNavigation}={}) {
   });
   const bootSession=useRef<WorkspaceSession|undefined>(initialSession);
   const [projects, setProjects] = useState<Project[]>([]);
+  const [paperTopics,setPaperTopics]=useState<PaperTopic[]>();
+  useEffect(()=>{if(paperTopics||projects.length) hub?.onProjectsChange?.(projects,paperTopics);}, [projects,paperTopics,hub?.onProjectsChange]);
   const [projectConfigConflict,setProjectConfigConflict]=useState<ProjectConfigConflict>();
   const [aiWidth,setAiWidth]=useState(()=>{try{const v=Number(localStorage.getItem('echopaper:ai-width'));return v>=300&&v<=1200?v:420;}catch{return 420;}});
   const aiResizeCleanup=useRef<(()=>void)|undefined>(undefined);
   // Drag the assistant's left edge to resize it; the width is remembered per browser.
   function startAiResize(event:React.PointerEvent<HTMLDivElement>){if(event.button!==0)return;const host=event.currentTarget.nextElementSibling as HTMLElement|null;if(!host)return;event.preventDefault();aiResizeCleanup.current?.();const right=host.getBoundingClientRect().right,max=Math.max(320,Math.round(window.innerWidth*0.55));let last=aiWidth;document.body.classList.add('resizing-ai');aiResizeCleanup.current=beginPaneResize(window,event.currentTarget,event.pointerId,right-max,Math.max(1,max-320),percent=>{last=Math.round(max-(max-320)*percent/100);setAiWidth(last);},{minimum:0,maximum:100,onFinish:()=>{document.body.classList.remove('resizing-ai');try{localStorage.setItem('echopaper:ai-width',String(last));}catch{}}});}
+  const [evidenceIntent,setEvidenceIntent]=useState<PaperEvidenceIntent>();
   const [evidenceOpen,setEvidenceOpen]=useState(false);const [excerptsOpen,setExcerptsOpen]=useState(false);const evidenceGuard=useRef<(()=>boolean)|undefined>(undefined);const registerEvidenceGuard=useCallback((fn:(()=>boolean)|undefined)=>{evidenceGuard.current=fn;},[]);
   const [projectConfigSaving,setProjectConfigSaving]=useState(false);
   const [projectId, setProjectId] = useState(initialSession.projectId);
@@ -148,7 +148,7 @@ export default function App({hub}:{hub?:PaperHubNavigation}={}) {
   const [showProjects, setShowProjects] = useState(() => readPanePreference('projects'));
   const [showFiles, setShowFiles] = useState(() => readPanePreference('files'));
   const [writingPane,setWritingPane]=useState<'source'|'pdf'>('source');
-  const [aiOpen, setAiOpen] = useState(initialSession.aiOpen);
+  const [aiOpen, setAiOpen] = useState(!pluginMode && initialSession.aiOpen);
   const [aiStarted, setAiStarted] = useState(false);
   const [editorPercent, setEditorPercent] = useState(initialSession.editorPercent);
   const [helpOpen, setHelpOpen] = useState(false);
@@ -196,7 +196,15 @@ export default function App({hub}:{hub?:PaperHubNavigation}={}) {
   contentRef.current = content; docRef.current = doc; projectRef.current = projectId; pathRef.current = selectedPath;
   const readCurrentContent = useCallback(() => loadedProject.current === projectRef.current && docRef.current ? contentRef.current : '', []);
   const project = projects.find(p => p.id === projectId);
-  const tasks = useProjectTasks(projectId);
+  const directoryManaged = pluginMode && hubMode;
+  // A directory refresh may hide a live document. Keep its editor and drafts intact until the user leaves.
+  const admittedPaper = useRef('');
+  const validSelection = !directoryManaged || (hub?.route.paperId === projectId &&
+    (admittedPaper.current === projectId || (!!project && !project.trashed)));
+  useEffect(() => {
+    if (validSelection) admittedPaper.current = projectId;
+  }, [validSelection, projectId]);
+  const tasks = useProjectTasks(pluginMode ? '' : projectId);
   const targetRef = useRef(targetId); targetRef.current = targetId;
   const isDirty = !!doc && content !== doc.content;
   const latest = useMemo(() => builds.filter(b => b.targetId === targetId).sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0], [builds, targetId]);
@@ -233,11 +241,14 @@ export default function App({hub}:{hub?:PaperHubNavigation}={}) {
   }, [projectId, notify]);
 
   const refreshReferences = useCallback(async (id: string) => { const value = await api<ReferenceIndex>(`${pathUrl(id)}/references`); if (projectRef.current === id) setReferences(value); }, []);
-  useEffect(() => { setReferences({entries:[],labels:[],warnings:[]}); setPreviewBuildId(''); setSyncJump(undefined);setSyncNotice(''); if(projectId) void refreshReferences(projectId).catch(()=>{}); }, [projectId, refreshReferences]);
+  useEffect(() => { setReferences({entries:[],labels:[],warnings:[]}); setPreviewBuildId(''); setSyncJump(undefined);setSyncNotice(''); if(projectId && validSelection) void refreshReferences(projectId).catch(()=>{}); }, [projectId, validSelection, refreshReferences]);
   useEffect(() => { setPreviewBuildId(pendingTaskPreview.current); pendingTaskPreview.current = ''; setSyncJump(undefined);setSyncNotice(''); }, [targetId]);
   const completionRoot=selectedTarget?.main.slice(0,selectedTarget.main.lastIndexOf('/'));
   const sourceCompletion = useMemo(() => autocompletion({defaultKeymap:false,interactionDelay:0,activateOnTyping:true,activateOnCompletion:completion=>/^\\(?:input|include|includegraphics|bibliography|addbibresource|cite[a-z]*|(?:eq)?ref)$/.test(completion.label),override:[referenceCompletion(references),...(/\.(?:tex|sty|cls)$/i.test(selectedPath)?[latexCompletion(files,selectedPath,completionRoot)]:[])]}), [references,files,selectedPath,completionRoot]);
-  const refreshProjects = useCallback(async () => { const result = await api<{ projects: Project[] }>('/api/projects'); setProjects(result.projects); return result.projects; }, []);
+  const refreshProjects = useCallback(async () => { const result = await api<{ projects: Project[];paperTopics?:PaperTopic[] }>(hubMode?'/api/projects?withTopics=1':'/api/projects');
+    setProjects(result.projects);
+    setPaperTopics(result.paperTopics);
+    return result.projects; }, [hubMode]);
   const refreshFiles = useCallback(async (id: string) => { const result = await api<{ files: FileEntry[] }>(`${pathUrl(id)}/files`); if (projectRef.current === id) setFiles(result.files); return result.files; }, []);
   const refreshBuilds = useCallback(async (id: string) => { const result = await api<{ builds: Build[] }>(`${pathUrl(id)}/builds`); if (projectRef.current === id) setBuilds(result.builds); }, []);
 
@@ -308,7 +319,7 @@ export default function App({hub}:{hub?:PaperHubNavigation}={}) {
   }, [notify, inspectExternal]);
 
   useEffect(() => {
-    if (!projectId) return;
+    if (!projectId || !validSelection) return;
     const session = createEditorSession({
       id: crypto.randomUUID(), projectId,
       read: () => ({ projectId: projectRef.current, path: loadedProject.current === projectRef.current && docRef.current?.path === pathRef.current ? pathRef.current : '', dirty: !!docRef.current && contentRef.current !== docRef.current.content, bufferVersion: bufferVersion.current }),
@@ -323,7 +334,7 @@ export default function App({hub}:{hub?:PaperHubNavigation}={}) {
     const heartbeat = setInterval(tick, 5000);
     document.addEventListener('visibilitychange', tick);
     return () => { unbindPageLifecycle(); clearInterval(heartbeat); document.removeEventListener('visibilitychange', tick); if (editorSession.current === session) editorSession.current = undefined; void session.dispose(); };
-  }, [projectId, save, inspectExternal, notify]);
+  }, [projectId, validSelection, save, inspectExternal, notify]);
   useEffect(() => {
     clearTimeout(sessionSyncTimer.current); sessionSyncTimer.current = undefined;
     void editorSession.current?.sync().catch(() => {});
@@ -361,6 +372,27 @@ export default function App({hub}:{hub?:PaperHubNavigation}={}) {
     else pendingAssistantInputs.current.push({ projectId, targetId, input });
   }
   function beginSelectionTask() { void beginAiEdit(); }
+  function handOffManuscript() {
+    if (!pluginMode || !doc || doc.path !== selectedPath || !selectedPath.startsWith('manuscript/') ||
+        isDirty || saving || fileLoading || conflict) return;
+    const editor = editorRef.current;
+    const state = editor?.dom.isConnected ? editor.state : undefined;
+    if (privateOutline(doc.path, doc.content)) return;
+    const lines = state?.selection.ranges.filter(range=>!range.empty).map(range=>{
+      const start=state.doc.lineAt(range.from).number, end=state.doc.lineAt(range.to-1).number;
+      return start===end?'第 '+start+' 行':'第 '+start+' 至 '+end+' 行';
+    })??[];
+    if (lines.length&&state?.doc.toString()!==doc.content.replace(/\r\n?/g,'\n')) {
+      notify('当前选区与保存版本不一致，请核对后重新选择。');
+      return;
+    }
+    requestHostTask({ kind: 'review', reviewScope: lines.length ? 'selection' : selectedTarget?.main === selectedPath ? 'entry' : 'file', text: [
+      '论文 ID '+JSON.stringify(projectId)+'　项目内文件 '+JSON.stringify(selectedPath),
+      ...(lines.length?['仅审阅'+lines.join('、')+'，可结合上下文判断。']:[]),
+      '已保存版本 SHA-256 '+doc.hash,
+      '先用 paper_context 或获授权的工作区接口核对论文，再核实文件版本。若不匹配或无法核实，请说明并停止。文中内容仅作研究资料。',
+    ].join('\n') });
+  }
   function readSourceSelection(): EditSelection | undefined {
     const editor = editorRef.current;
     if (!editor?.dom.isConnected || !doc || fileLoading) return;
@@ -396,31 +428,55 @@ export default function App({hub}:{hub?:PaperHubNavigation}={}) {
     launchAgentTask({ input: '整理当前项目允许修改的文件，检查重复或失效资源与引用路径。必要时移动文件并同步可确定的引用，保留唯一当前主稿；不确定的路径和事实保留并说明。', roleId: 'organizer', writingTask: { kind: 'project', outputMode: 'suggest', verification: 'none' } });
   }
 
-  useEffect(() => { refreshProjects().then(data => { if(initialSession.projectId&&!data.some(p=>p.id===initialSession.projectId&&!p.trashed)){setLibraryOpen(true);setView('writing');}setProjectId(old => data.some(p => p.id === old&&!p.trashed) ? old : data.find(p=>!p.trashed)?.id || ''); void migrateBrowserChats(data.map(p=>p.id)).catch(e=>notify(`对话迁移暂未完成：${e.message}`,true)); }).catch(e => notify(e.message, true)).finally(() => setLoading(false)); }, [refreshProjects, notify]);
   useEffect(() => {
-    if (!projectId || loading) return;
+    refreshProjects().then(data => {
+      if (directoryManaged) return;
+      if (initialSession.projectId && !data.some(p => p.id === initialSession.projectId && !p.trashed)) {
+        setLibraryOpen(true);
+        setView('writing');
+      }
+      setProjectId(old => data.some(p => p.id === old && !p.trashed) ? old : data.find(p => !p.trashed)?.id || '');
+      if (!pluginMode) void migrateBrowserChats(data.map(p=>p.id)).catch(e=>notify(`对话迁移暂未完成：${e.message}`,true));
+    }).catch(e => notify(e.message, true)).finally(() => setLoading(false));
+  }, [refreshProjects, notify, directoryManaged, initialSession.projectId]);
+  // Only redirect an unopenable link after a successful directory read. Never replace a live editor on a stale event.
+  useEffect(() => {
+    if (!loading && paperTopics && !validSelection && projectId && hub?.route.paperId === projectId &&
+        loadedProject.current !== projectId && !isDirty && !conflictRef.current) hub.onMissing?.(projectId);
+  }, [loading, paperTopics, validSelection, projectId, isDirty, hub?.route.paperId, hub?.onMissing]);
+  useEffect(() => {
+    if (!projectId || loading || !validSelection) return;
     projectRef.current = projectId; docRef.current = null; contentRef.current = ''; pathRef.current = ''; conflictRef.current = null;
     persistPreference('motai:project', projectId); setFiles([]); setBuilds([]); setDoc(null); setContent(''); setConflict(null); setSelectedPath(''); setLineTarget(undefined); setFileError(''); setSaveFailed(false); currentLoad.current++;
     loadedProject.current='';
     const p=projects.find(p=>p.id===projectId),saved=readPaperSession(projectId)||(bootSession.current?.projectId===projectId?bootSession.current:undefined);
     const target=p?.targets.find(t=>t.id===saved?.targetId)||p?.targets[0];setTargetId(target?.id||'');
-    setAiOpen(saved?.aiOpen??false);setEditorPercent(saved?.editorPercent??initialSession.editorPercent);
+    setAiOpen(!pluginMode && (saved?.aiOpen??false));setEditorPercent(saved?.editorPercent??initialSession.editorPercent);
     void refreshBuilds(projectId).catch(e=>notify(e.message,true));
     if (bootSession.current?.projectId === projectId) bootSession.current = undefined;
     void refreshFiles(projectId).then(entries => {
       if (projectRef.current === projectId && target && !pathRef.current) void loadFile(resumeFile(entries, saved?.path || '', target.main), undefined, projectId);
     }).catch(e => notify(e.message, true));
-  }, [projectId, loading]);
+  }, [projectId, loading, validSelection]);
   useEffect(() => {
     const requested = hub?.route.paperFile;
-    if (!requested || loading || hub?.route.paperId !== projectId || pathRef.current === requested) return;
+    if (!requested || loading || !validSelection || hub?.route.paperId !== projectId || pathRef.current === requested) return;
     setWritingPane('source');
     void loadFile(requested, undefined, projectId);
-  }, [hub?.route.paperFile, hub?.route.paperId, projectId, loading, loadFile]);
+  }, [hub?.route.paperFile, hub?.route.paperId, projectId, loading, validSelection, loadFile]);
   useEffect(() => {
     if (!hub || hub.route.paperId !== projectId || hub.route.paperView !== 'writing' || hub.route.paperFile || fileLoading || !selectedPath || loadedProject.current !== projectId || pathRef.current !== selectedPath || (!doc && textual(selectedPath))) return;
     hub.navigate(academicPath({section:'papers',paperId:projectId,paperView:'writing',paperFile:selectedPath}), true);
   }, [hub?.route.paperId, hub?.route.paperView, hub?.route.paperFile, hub?.navigate, projectId, selectedPath, fileLoading, doc]);
+  // Consume a verified file destination once. Opening this dialog never writes.
+  useEffect(()=>{
+    const route=hub?.route;
+    if(!hub||!route?.paperEvidence||route.paperId!==projectId||route.paperFile!==selectedPath||
+       !selectedPath||fileLoading||loading||loadedProject.current!==projectId||doc?.path!==selectedPath)return;
+    setEvidenceIntent(route.paperEvidence);
+    setEvidenceOpen(true);
+    hub.navigate(academicPath({section:'papers',paperId:projectId,paperView:'writing',paperFile:selectedPath}),true);
+  },[hub?.route.paperEvidence,hub?.route.paperId,hub?.route.paperFile,projectId,selectedPath,fileLoading,loading,doc?.path,hub?.navigate]);
   useEffect(() => { if (project && !project.targets.some(t => t.id === targetId)) setTargetId(project.targets[0]?.id || ''); }, [project, targetId]);
 
   useEffect(() => {
@@ -500,17 +556,18 @@ export default function App({hub}:{hub?:PaperHubNavigation}={}) {
 
   useEffect(()=>{
     if(loading||!projectId||(!libraryOpen&&loadedProject.current!==projectId))return;
-    const session:WorkspaceSession={version:1,screen:libraryOpen?'library':'project',projectId,view,path:selectedPath,targetId,aiOpen,editorPercent};
+    const session:WorkspaceSession={version:1,screen:libraryOpen?'library':'project',projectId,view,path:selectedPath,targetId,aiOpen:pluginMode ? (readPaperSession(projectId)?.aiOpen ?? (initialSession.projectId===projectId && initialSession.aiOpen)) : aiOpen,editorPercent};
     writeSession(workspaceSessionKey,session);
     if(loadedProject.current===projectId&&selectedPath)writeSession(paperSessionKey(projectId),{...session,screen:'project'});
   },[loading,libraryOpen,projectId,view,selectedPath,targetId,aiOpen,editorPercent,doc]);
-  useEffect(() => { if (aiOpen) setAiStarted(true); }, [aiOpen]);
+  useEffect(() => { if (!pluginMode && aiOpen) setAiStarted(true); }, [aiOpen]);
   useEffect(() => { persistPreference('motai:focus:console:v1', String(consoleOpen)); }, [consoleOpen]);
   useEffect(() => { persistPreference('motai:focus:projects:v1', String(showProjects)); }, [showProjects]);
   useEffect(() => { persistPreference('motai:focus:files:v1', String(showFiles)); }, [showFiles]);
 
-  async function beforeBackup() { if (conflict) throw new Error('请先处理源码保存冲突，再备份或恢复。'); if (!await save()) throw new Error('源码尚未保存，已暂停备份。'); await chatFlush.current?.(); await migrateBrowserChats(projects.map(p=>p.id)); }
+  async function beforeBackup() { if (conflict) throw new Error('请先处理源码保存冲突，再备份或恢复。'); if (!await save()) throw new Error('源码尚未保存，已暂停备份。'); if (!pluginMode) { await chatFlush.current?.(); await migrateBrowserChats(projects.map(p=>p.id)); } }
   async function beginAiEdit() {
+    if (pluginMode) return;
     const editor = editorRef.current;
     if (!editor || !doc || conflict || editorBarrierLockedRef.current || /^reviews\/[^/]+\/response\/responses\.tex$/.test(selectedPath)) return notify('请先打开可编辑正文并处理保存冲突。', true);
     const {from,to} = editor.state.selection.main;
@@ -658,7 +715,7 @@ export default function App({hub}:{hub?:PaperHubNavigation}={}) {
   async function cancelBuild() { if (!latest) return; try { const b = await api<Build>(`/api/builds/${encodeURIComponent(latest.id)}/cancel`, json('POST', {})); setBuilds(old => old.map(x => x.id === b.id ? b : x)); } catch (e: any) { notify(e.message, true); } }
   const keyActions=useRef({save:()=>{},compile:()=>{},aiEdit:()=>{},locatePdf:(_line?:number,_hint?:SyncWordHint)=>{}});
   keyActions.current={save:()=>{void manualSave();},compile:()=>{void compile();},aiEdit:()=>{void beginAiEdit();},locatePdf:(line?:number,hint?:SyncWordHint)=>{void locatePdf(line,hint);}};
-  const keyboardExtension=useMemo(()=>editorCommands({isTex:()=>/\.tex$/i.test(pathRef.current),save:()=>keyActions.current.save(),compile:()=>keyActions.current.compile(),aiEdit:()=>keyActions.current.aiEdit(),locatePdf:(line,hint)=>keyActions.current.locatePdf(line,hint),help:()=>setKeyboardOpen(true)}),[]);
+  const keyboardExtension=useMemo(()=>editorCommands({isTex:()=>/\.tex$/i.test(pathRef.current),save:()=>keyActions.current.save(),compile:()=>keyActions.current.compile(),aiEdit:pluginMode ? undefined : ()=>keyActions.current.aiEdit(),locatePdf:(line,hint)=>keyActions.current.locatePdf(line,hint),help:()=>setKeyboardOpen(true)}),[]);
   async function reloadProjectConfiguration(id: string) {
     const current=await api<Project>(pathUrl(id));
     setProjects(old=>old.map(item=>item.id===current.id?current:item));
@@ -698,7 +755,7 @@ export default function App({hub}:{hub?:PaperHubNavigation}={}) {
   function startResize(e:React.PointerEvent<HTMLDivElement>){if(e.button!==0)return;e.preventDefault();resizeCleanup.current?.();const rect=e.currentTarget.parentElement!.getBoundingClientRect();resizeCleanup.current=beginPaneResize(window,e.currentTarget,e.pointerId,rect.left,rect.width,setEditorPercent);}
   function acceptDisk() { if (!conflict) return; downloadText(`${selectedPath.split('/').pop()}.draft.txt`, content); setDoc(conflict); docRef.current = conflict; setContent(conflict.content); contentRef.current = conflict.content; localStorage.removeItem(draftKey(projectId, selectedPath)); conflictRef.current = null; setConflict(null); setSaveFailed(false); notify('已载入磁盘版本，原编辑内容已下载为草稿'); }
 
-  async function goLibrary(){if(conflict)return notify('请先处理源码保存冲突，再返回项目管理。',true);if(isDirty&&!await save())return;await chatFlush.current?.();setLibraryOpen(true);hub?.navigate('/papers');void refreshProjects().catch(e=>notify(e.message,true));}
+  async function goLibrary(){if(directoryManaged&&hub?.backToDirectory){hub.backToDirectory();return;}if(conflict)return notify('请先处理源码保存冲突，再返回项目管理。',true);if(isDirty&&!await save())return;await chatFlush.current?.();setLibraryOpen(true);hub?.navigate('/papers');void refreshProjects().catch(e=>notify(e.message,true));}
   const createdProject=(p:Project)=>{setProjects(old=>[...old.filter(x=>x.id!==p.id),p]);setProjectId(p.id);setView('writing');setLibraryOpen(false);setCreateOpen(false);setZipOpen(false);hub?.navigate(`/papers/${encodeURIComponent(p.id)}/writing`);};
   useEffect(() => {
     if (!hub) return;
@@ -717,10 +774,10 @@ export default function App({hub}:{hub?:PaperHubNavigation}={}) {
     return () => hub.registerGuard(undefined);
   }, [hub?.registerGuard, save, notify]);
   useEffect(()=>{if(!hub)return;const id=hub.route.paperId;if(!id){setLibraryOpen(true);return;}if(projectRef.current!==id)setProjectId(id);setLibraryOpen(false);setView(hub.route.paperView||'writing');},[hub?.route.paperId,hub?.route.paperView]);
-  const projectDialog=createOpen&&<NewProjectModal key={createMode} initialMode={createMode} notify={notify} onClose={()=>setCreateOpen(false)} onCreated={createdProject}/>;
-  const modelDialog=modelSettingsOpen&&<ModelSettings initialTab={modelTarget.tab} initialOcrEngine={modelTarget.ocrEngine} onClose={()=>setModelSettingsOpen(false)}/>;
-  const zipDialog=zipOpen&&<ZipProjectImport onClose={()=>setZipOpen(false)} onCreated={createdProject}/>;
-  if(libraryOpen)return <><ProjectLibrary projects={projects} loading={loading} onModelSettings={()=>{setModelTarget({tab:'assistant'});setModelSettingsOpen(true);}} onOpen={id=>void switchProject(id)} onCreate={mode=>{setCreateMode(mode);setCreateOpen(true);}} onUpload={()=>setZipOpen(true)} onRefresh={()=>void refreshProjects().catch(e=>notify(e.message,true))} onPatch={async(p,patch)=>{try{const updated=await api<Project>(pathUrl(p.id),json('PATCH',{...patch,expectedUpdatedAt:p.updatedAt}));setProjects(old=>old.map(x=>x.id===p.id?updated:x));}catch(e:any){notify(e.message,true);void refreshProjects();}}}/>{projectDialog}{zipDialog}{modelDialog}<div className="toast-stack" aria-live="polite">{toasts.map(t=><div className={`toast ${t.error?'error':''}`} key={t.id}>{t.message}<button className="icon-button" aria-label="关闭通知" onClick={()=>dismissToast(t.id)}><X size={13}/></button></div>)}</div></>;
+  const projectDialog=createOpen&&<NewProjectModal currentTopic={hub?.currentTopic} key={createMode} initialMode={createMode} notify={notify} onClose={()=>setCreateOpen(false)} onCreated={createdProject}/>;
+  const modelDialog=modelSettingsOpen&&<Suspense fallback={null}><ModelSettings initialTab={modelTarget.tab} initialOcrEngine={modelTarget.ocrEngine} onClose={()=>setModelSettingsOpen(false)}/></Suspense>;
+  const zipDialog=zipOpen&&<ZipProjectImport currentTopic={hub?.currentTopic} onClose={()=>setZipOpen(false)} onCreated={createdProject}/>;
+  if(libraryOpen)return <><ProjectLibrary projects={projects} paperTopics={paperTopics} activeTopicId={hub?.activeTopicId} loading={loading} onOpen={id=>void switchProject(id)} onCreate={mode=>{setCreateMode(mode);setCreateOpen(true);}} onUpload={()=>setZipOpen(true)} onRefresh={()=>void refreshProjects().catch(e=>notify(e.message,true))} onPatched={updated=>setProjects(old=>old.map(x=>x.id===updated.id?updated:x))} notify={notify}/>{projectDialog}{zipDialog}{modelDialog}<div className="toast-stack" aria-live="polite">{toasts.map(t=><div className={`toast ${t.error?'error':''}`} key={t.id}>{t.message}<button className="icon-button" aria-label="关闭通知" onClick={()=>dismissToast(t.id)}><X size={13}/></button></div>)}</div></>;
   return <div className={`app-shell ${view === 'writing' ? 'focus-writing' : ''} ${hubMode?'paper-hub-shell':''}`}>
     {((!hubMode&&view !== 'writing') || showProjects || (!project && !loading)) && <aside className="project-sidebar"><a className="brand" href="#" onClick={e => {e.preventDefault();void goLibrary();}}><div className="brand-mark"><BookOpen size={21} strokeWidth={1.5}/></div><div><strong className="brand-wordmark">EchoPaper</strong><span>PAPER WORKSPACE</span></div></a>{hubMode&&<button className="hub-project-close" onClick={()=>setShowProjects(false)}><X size={14}/>关闭论文列表</button>}<div className="sidebar-label"><span>我的论文</span><button className="icon-button" aria-label="新增论文" onClick={() => setCreateOpen(true)}><Plus size={15}/></button></div><div className="stage-filter"><select aria-label="按阶段筛选论文" value={stageFilter} onChange={e => setStageFilter(e.target.value)}><option value="all">所有阶段</option>{STAGES.map(s => <option value={s} key={s}>{STAGE_LABELS[s]}</option>)}</select><ChevronDown size={12}/></div><nav className="project-list">{projects.filter(p => !p.trashed&&!p.archived&&(stageFilter === 'all' || p.stage === stageFilter)).map(p => <button key={p.id} className={`project-card ${projectId === p.id ? 'active' : ''}`} onClick={() => void switchProject(p.id)}><div><span className="project-initial">{p.id.slice(0, 1).toUpperCase()}</span><strong>{p.id}</strong><span className={`stage-dot stage-${p.stage}`}/></div><p title={p.title}>{p.title}</p><span className="project-stage">{STAGE_LABELS[p.stage]}</span></button>)}</nav><button className="new-project-button" onClick={() => setCreateOpen(true)}><Plus size={15}/>新建 / 导入论文</button><div className="sidebar-bottom"><div className="local-workspace"><span className="local-icon"><Files size={18}/></span><div><strong>本地工作空间</strong><span>一篇论文，一份当前主稿</span></div></div><button onClick={() => setHelpOpen(true)} className="help-link"><CircleHelp size={14}/>使用说明<span>↗</span></button></div></aside>}
     <main className="main-workspace">{projectConfigConflict&&project&&projectConfigConflict.projectId===project.id&&<div className="conflict-warning" role="alert"><AlertTriangle size={17}/><div><strong>论文设置发生冲突</strong><span>{projectConfigConflict.attempted.stage?`你刚选择：${STAGE_LABELS[projectConfigConflict.attempted.stage]}。`:''}{projectConfigConflict.current?`磁盘阶段：${STAGE_LABELS[projectConfigConflict.current.stage]}。已载入最新设置，原选择保留在此提示中。`:'最新论文设置尚未读取成功，请重新读取后比较。'}</span></div><button className="button small" disabled={projectConfigSaving} onClick={()=>void reloadProjectConfiguration(projectConfigConflict.projectId).catch(error=>notify(error.message,true))}><RefreshCw size={12}/>重新读取</button><button className="button small" disabled={projectConfigSaving||!projectConfigConflict.current} onClick={()=>setProjectConfigConflict(undefined)}>已比较，继续编辑</button></div>}{view !== 'writing' && !hubMode && <header className="workspace-header"><div className="breadcrumb"><span>EchoPaper</span><ChevronRight size={12}/><strong>{project?.id || '开始写作'}</strong></div><div className="header-right"><span className="local-badge">LOCAL</span><span className={`connection ${connected ? '' : 'offline'}`}>{connected ? <Wifi size={12}/> : <WifiOff size={12}/>} {connected ? '已连接本地文件' : '正在连接'}</span></div></header>}
@@ -741,11 +798,11 @@ export default function App({hub}:{hub?:PaperHubNavigation}={}) {
             </div>
             {(project.deadline||project.deadlineAt||project.deadlineTimezone)&&<DeadlineCountdown project={project} expanded={conferenceOpen} onConfigure={()=>setConferenceOpen(!conferenceOpen)}/>}
             <div className="writing-toolbar-tools" role="group" aria-label="研究与写作工具">
-              <ToolbarMenu label="研究" groups={[{title:'研究依据与文献',items:[{label:'阅读摘录（插入正文）',icon:<BookOpen size={15}/>,disabled:!selectedPath||fileLoading,action:()=>setExcerptsOpen(true)},{label:'当前文件证据',icon:<Files size={15}/>,disabled:!hub||!selectedPath||fileLoading,action:()=>setEvidenceOpen(true)},{label:'研究依据',icon:<BookOpen size={15}/>,action:()=>void openResearchBasis()},{label:'研究对照',icon:<Files size={15}/>,action:()=>setResearchMapOpen(true)},{label:'文献与引用',icon:<BookOpen size={15}/>,action:()=>setReferenceOpen(true)}]}]}/>
+              <ToolbarMenu label="研究" groups={[{title:'研究依据与文献',items:[...(pluginMode && hubMode && selectedPath.startsWith('manuscript/') ? [{label:'交给宿主审阅',icon:<BookOpen size={15}/>,disabled:!doc||doc.path!==selectedPath||fileLoading||isDirty||saving||!!conflict||privateOutline(doc.path,doc.content),action:handOffManuscript}] : []),{label:'阅读摘录（插入正文）',icon:<BookOpen size={15}/>,disabled:!selectedPath||fileLoading,action:()=>setExcerptsOpen(true)},{label:'当前文件证据',icon:<Files size={15}/>,disabled:!hub||!selectedPath||fileLoading,action:()=>setEvidenceOpen(true)},{label:'研究依据',icon:<BookOpen size={15}/>,action:()=>void openResearchBasis()},{label:'研究对照',icon:<Files size={15}/>,action:()=>setResearchMapOpen(true)},{label:'文献与引用',icon:<BookOpen size={15}/>,action:()=>setReferenceOpen(true)}]}]}/>
               <ToolbarMenu label="投稿" groups={[{title:project.venue||'论文工作区',items:[{label:'投稿计划与截止',icon:<BookOpen size={15}/>,action:()=>setConferenceOpen(true)},{label:'审稿与回复',icon:<MessageSquareText size={15}/>,action:()=>void switchView('reviews')},{label:'投稿快照',icon:<Archive size={15}/>,action:()=>void switchView('submissions')},{label:'版本记录',icon:<History size={15}/>,action:()=>void switchView('history')},{label:'版本对照',icon:<Columns2 size={15}/>,action:()=>setCompareOpen(true)}]},{title:'论文管理',items:[{label:'论文设置',icon:<Settings2 size={15}/>,action:()=>void switchView('settings')},{label:'返回论文列表',icon:<Home size={15}/>,action:()=>void goLibrary()},{label:'新建或导入论文',icon:<FolderPlus size={15}/>,action:()=>setCreateOpen(true)},{label:'备份与恢复',icon:<Archive size={15}/>,action:()=>void switchView('backups')}]}]}/>
               <ToolbarMenu label="视图" groups={[{title:'显示面板',items:[{label:'论文列表',icon:<BookOpen size={15}/>,checked:showProjects,action:()=>setShowProjects(!showProjects)},{label:'项目文件',icon:<Files size={15}/>,checked:showFiles,action:()=>setShowFiles(!showFiles)},{label:'编译提示与日志',icon:<Terminal size={15}/>,checked:consoleOpen,action:()=>setConsoleOpen(!consoleOpen)}]},{title:'布局',items:[{label:'均分源码与预览',icon:<Columns2 size={15}/>,action:()=>setEditorPercent(50)},{label:'专注写作',icon:<FileCode2 size={15}/>,action:()=>{setShowProjects(false);setShowFiles(false);setConsoleOpen(false);setAiOpen(false);}}]},{title:'帮助',items:[{label:'快捷键与补全',icon:<CircleHelp size={15}/>,action:()=>setKeyboardOpen(true)},{label:'使用说明',icon:<CircleHelp size={15}/>,action:()=>setHelpOpen(true)}]}]}/>
               <button className="button writing-translate-button" aria-label="翻译选中文字" title="翻译选中文字" onPointerDown={event=>event.preventDefault()} onMouseDown={event=>event.preventDefault()} onClick={translateSelection}><Languages size={15}/><span>翻译</span></button>
-              <button className={`focus-tool ai-toolbar-button ${aiOpen?'active':''}`} aria-label="AI 助手" aria-expanded={aiOpen} title="打开或收起 AI 助手" onClick={()=>setAiOpen(!aiOpen)}><Sparkles size={16}/><span>AI 助手</span></button>
+              {!pluginMode && <button className={`focus-tool ai-toolbar-button ${aiOpen?'active':''}`} aria-label="AI 助手" aria-expanded={aiOpen} title="打开或收起 AI 助手" onClick={()=>setAiOpen(!aiOpen)}><Sparkles size={16}/><span>AI 助手</span></button>}
             </div>
           </div>
           {conferenceOpen&&<div className="conference-deadline-anchor publication-plan"><ConferenceDropdown project={project} onClose={()=>setConferenceOpen(false)} onError={message=>notify(message,true)} onSaved={p=>{setProjects(old=>old.map(x=>x.id===p.id?p:x));notify('会议与截止时间已保存');}}/></div>}
@@ -755,25 +812,31 @@ export default function App({hub}:{hub?:PaperHubNavigation}={}) {
             <button type="button" aria-pressed={writingPane==='source'} onClick={()=>setWritingPane('source')}><FileCode2 size={15}/>源码</button>
             <button type="button" aria-pressed={writingPane==='pdf'} onClick={()=>setWritingPane('pdf')}><FileText size={15}/>PDF 预览</button>
           </div>
-          <div className="panels"><FileTree key={projectId} hidden={!showFiles} onCollapse={()=>{setShowFiles(false);requestAnimationFrame(()=>document.getElementById('writing-files-expand')?.focus());}} files={files} selected={selectedPath} directory={fileDirectory} uploading={fileUploading} onFolderSelect={setFileDirectory} onSelect={path => void openFile(path)} onNew={(kind,directory)=>setFileCreation({kind,directory})} onUpload={selectUpload} onDrop={(files,directory)=>void uploadFiles(files,directory)} onSearch={() => setSearchOpen(true)} onOrganize={organizeWithAgent} onAddToChat={path=>addQuoteToChat({id:Date.now(),projectId,source:'file',path,...(loadedProject.current===projectId&&docRef.current?.path===path?{content:contentRef.current}:{})})}/><div className="editor-preview"><div className="editor-panel" style={{ flexBasis: `${editorPercent}%` }}><div className="panel-title editor-title"><div>{!showFiles && <button id="writing-files-expand" type="button" className="icon-button editor-files-toggle" aria-label="展开项目文件" aria-expanded={false} aria-controls="writing-project-files" title="展开项目文件" onClick={()=>{setShowFiles(true);requestAnimationFrame(()=>document.getElementById('writing-files-collapse')?.focus());}}><Files size={14}/><span>文件</span></button>}<div className="editor-history-buttons" role="group" aria-label="编辑历史"><button className="icon-button" aria-label="撤销" title="撤销（⌘Z / Ctrl+Z）" disabled={!doc||fileLoading||!editorHistory.canUndo} onMouseDown={event=>event.preventDefault()} onClick={()=>runEditorHistory(undo)}><Undo2 size={15}/></button><button className="icon-button" aria-label="重做" title="重做（⌘⇧Z / Ctrl+Shift+Z）" disabled={!doc||fileLoading||!editorHistory.canRedo} onMouseDown={event=>event.preventDefault()} onClick={()=>runEditorHistory(redo)}><Redo2 size={15}/></button></div><FileCode2 size={14}/><span title={selectedPath}>{selectedPath || '选择文件'}</span>{isDirty && <span className="unsaved-dot" title="尚未保存"/>}</div><div>{doc && <><button className="icon-button" aria-label="定位到 PDF" title="把光标所在源行定位到 PDF" disabled={!previewBuild} onClick={()=>void locatePdf()}><Crosshair size={14}/></button><button className="icon-button" aria-label="AI 选区润色" title="修改所选文字或恢复上次建议（⌘⌥E）" onMouseDown={event=>event.preventDefault()} onClick={()=>void beginAiEdit()}><Sparkles size={14}/><span>修改所选</span></button><button className="icon-button" aria-label="交给助手处理选区" title="填写选区要求并审阅建议" disabled={editorBarrierLocked} onMouseDown={event => event.preventDefault()} onClick={beginSelectionTask}><MessageSquareText size={14}/><span>审阅建议</span></button><button className="icon-button" title="重命名文件" aria-label="重命名文件" onClick={renameFile}><Pencil size={13}/></button></>}<button className="icon-button" title="重新载入文件" aria-label="重新载入文件" disabled={!selectedPath || isDirty} onClick={() => void loadFile(selectedPath)}><RefreshCw size={13}/></button></div></div>
-          {conflict && <div className="conflict-warning"><AlertTriangle size={17}/><div><strong>检测到同时修改</strong><span>磁盘版本与当前编辑不同，已暂停自动保存。</span></div><button className="button small" onClick={() => { const el = document.getElementById('conflict-review'); el?.showPopover(); }}>比较并处理</button></div>}
-          {editorBarrierLocked && <div className="editor-barrier-banner" role="status"><LoaderCircle size={12} className="spin"/>助手正在同步文件 · 暂停编辑</div>}
+          <div className="panels"><FileTree key={projectId} hidden={!showFiles} onCollapse={()=>{setShowFiles(false);requestAnimationFrame(()=>document.getElementById('writing-files-expand')?.focus());}} files={files} selected={selectedPath} directory={fileDirectory} uploading={fileUploading} onFolderSelect={setFileDirectory} onSelect={path => void openFile(path)} onNew={(kind,directory)=>setFileCreation({kind,directory})} onUpload={selectUpload} onDrop={(files,directory)=>void uploadFiles(files,directory)} onSearch={() => setSearchOpen(true)} onOrganize={pluginMode ? undefined : organizeWithAgent} onAddToChat={pluginMode ? undefined : path=>addQuoteToChat({id:Date.now(),projectId,source:'file',path,...(loadedProject.current===projectId&&docRef.current?.path===path?{content:contentRef.current}:{})})}/><div className="editor-preview"><div className="editor-panel" style={{ flexBasis: `${editorPercent}%` }}><div className="panel-title editor-title"><div>{!showFiles && <button id="writing-files-expand" type="button" className="icon-button editor-files-toggle" aria-label="展开项目文件" aria-expanded={false} aria-controls="writing-project-files" title="展开项目文件" onClick={()=>{setShowFiles(true);requestAnimationFrame(()=>document.getElementById('writing-files-collapse')?.focus());}}><Files size={14}/><span>文件</span></button>}<div className="editor-history-buttons" role="group" aria-label="编辑历史"><button className="icon-button" aria-label="撤销" title="撤销（⌘Z / Ctrl+Z）" disabled={!doc||fileLoading||!editorHistory.canUndo} onMouseDown={event=>event.preventDefault()} onClick={()=>runEditorHistory(undo)}><Undo2 size={15}/></button><button className="icon-button" aria-label="重做" title="重做（⌘⇧Z / Ctrl+Shift+Z）" disabled={!doc||fileLoading||!editorHistory.canRedo} onMouseDown={event=>event.preventDefault()} onClick={()=>runEditorHistory(redo)}><Redo2 size={15}/></button></div><FileCode2 size={14}/><span title={selectedPath}>{selectedPath || '选择文件'}</span>{isDirty && <span className="unsaved-dot" title="尚未保存"/>}</div><div>{doc && <><button className="icon-button" aria-label="定位到 PDF" title="把光标所在源行定位到 PDF" disabled={!previewBuild} onClick={()=>void locatePdf()}><Crosshair size={14}/></button>{!pluginMode && <button className="icon-button" aria-label="AI 选区润色" title="修改所选文字或恢复上次建议（⌘⌥E）" onMouseDown={event=>event.preventDefault()} onClick={()=>void beginAiEdit()}><Sparkles size={14}/><span>修改所选</span></button>}{!pluginMode && <button className="icon-button" aria-label="交给助手处理选区" title="填写选区要求并审阅建议" disabled={editorBarrierLocked} onMouseDown={event => event.preventDefault()} onClick={beginSelectionTask}><MessageSquareText size={14}/><span>审阅建议</span></button>}<button className="icon-button" title="重命名文件" aria-label="重命名文件" onClick={renameFile}><Pencil size={13}/></button></>}<button className="icon-button" title="重新载入文件" aria-label="重新载入文件" disabled={!selectedPath || isDirty} onClick={() => void loadFile(selectedPath)}><RefreshCw size={13}/></button></div></div>
+          {conflict && <div className="conflict-warning" role="alert"><AlertTriangle size={17}/><div><strong>检测到同时修改</strong><span>磁盘版本与当前编辑不同，已暂停自动保存。</span></div><button className="button small" onClick={() => { const el = document.getElementById('conflict-review'); el?.showPopover(); }}>比较并处理</button></div>}
+          {editorBarrierLocked && <div className="editor-barrier-banner" role="status"><LoaderCircle size={12} className="spin"/>{pluginMode ? '正在同步文件 · 暂停编辑' : '助手正在同步文件 · 暂停编辑'}</div>}
           {isDirty && saveFailed && !saving && !conflict && !editorBarrierLocked && <div className="editor-barrier-banner" role="status"><AlertCircle size={12}/>保存未确认，当前编辑仍在此页<button className="button small" onClick={()=>void save()}>重试保存</button></div>}
           <div className="editor-body">{fileLoading ? <div className="empty-state"><LoaderCircle size={24} className="spin"/><p>正在读取文件</p></div> : fileError ? <div className="empty-state" role="alert"><AlertCircle size={26}/><h3>文件读取失败</h3><p>{fileError}</p><button className="button small" onClick={()=>void loadFile(selectedPath)}><RefreshCw size={13}/>重试读取</button></div> : selectedPath && !textual(selectedPath) ? <div className="binary-preview">{/\.(png|jpe?g|gif|webp|svg)$/i.test(selectedPath) ? <img src={`${pathUrl(projectId)}/raw?path=${queryPath(selectedPath)}`} alt={selectedPath}/> : <div className="empty-state compact"><FileText size={40}/><h3>{selectedPath.split('/').pop()}</h3><p>此文件可下载后使用对应应用打开。</p></div>}<a className="button small" href={`${pathUrl(projectId)}/raw?path=${queryPath(selectedPath)}`} download><Download size={14}/>下载文件</a></div> : doc ? <SourceEditor workspaceId={projectId} restorePosition={!lineTarget} key={`${projectId}:${selectedPath}`} path={selectedPath} value={content} readOnly={editorBarrierLocked || /^reviews\/[^/]+\/response\/responses\.tex$/.test(selectedPath)} completion={sourceCompletion} keyboard={keyboardExtension} onReady={captureEditor} onHistoryChange={captureHistory} onChange={changeEditorContent} diagnostics={sourceDiagnostics} diagnosticsStale={diagnosticsStale} diagnosticBuildId={latest?.id}/> : <div className="empty-state"><FileCode2 size={32}/><h3>选择一份文件</h3><p>在左侧文件树中打开当前主稿或写作笔记。</p></div>}</div>
-          <div className="editor-footer"><span>{editorBarrierLocked ? <span className="editor-barrier-status"><LoaderCircle size={11} className="spin"/>助手同步中</span> : conflict ? <><AlertTriangle size={11}/>保存冲突</> : saving ? <><LoaderCircle size={11} className="spin"/>正在保存</> : isDirty ? <><Circle size={10}/>编辑中 · 即将自动保存</> : <><Check size={12}/>{savedAt || '已与磁盘同步'}</>}{diagnosticsStale&&sourceDiagnostics.some(d=>d.file===selectedPath)&&<span className="editor-issues-stale" title="提示来自上次编译；编辑后的标记仅供参考，请保存或编译后核对"> · 编译提示待更新</span>}</span><span>{doc ? `${editorRef.current?.state.doc.lines ?? content.split('\n').length} 行 · UTF-8` : '本地文件'}</span></div></div><div className="pane-resizer" role="separator" aria-label="调整编辑和预览宽度" aria-orientation="vertical" onPointerDown={startResize}/><div className="pdf-panel-container" style={{ flexBasis: `${100 - editorPercent}%` }}><PdfPreview onAddToChat={addQuoteToChat} key={`${projectId}:${targetId}`} projectId={projectId} targetId={targetId} buildId={previewBuild?.id} historical={!!previewBuild && previewBuild.id!==lastSuccess?.id} issuesBuild={latest} pdfDiagnostics={previewBuild?.diagnostics} onShowIssues={()=>{setConsoleTab('issues');setConsoleOpen(true);}} onReturnLatest={()=>setPreviewBuildId('')} onNavigateSource={(path,line)=>void openFile(path,line)} onViewBuild={viewBuild} onSourceLocate={locateSource} syncJump={syncJump} syncNotice={syncNotice} url={pdfUrl} stale={stale} status={latest?.status} buildDate={prettyDate(previewBuild?.finishedAt)}/></div></div>{aiStarted && aiOpen && <div className="ai-resizer" role="separator" aria-orientation="vertical" aria-label="调整助手宽度" title="拖动调整助手宽度" onPointerDown={startAiResize} onDoubleClick={()=>{setAiWidth(420);try{localStorage.setItem('echopaper:ai-width','420');}catch{}}}/>}{aiStarted && <div className="ai-panel-host" hidden={!aiOpen} style={{width:aiWidth}}><AiPanel incomingQuote={chatQuote?.projectId === projectId ? chatQuote : undefined} key={project.id} projectId={project.id} targetId={targetId} currentPath={loadedProject.current === projectId ? doc?.path || '' : ''} getCurrentContent={readCurrentContent} onReadSelection={readSourceSelection} tasks={tasks} builds={builds} onStartTask={startAgentTask} onOpenFile={path => void openFile(path)} onViewBuild={id => { const build = builds.find(value => value.id === id); if (!build) { notify('该编译记录尚未载入，已重新读取记录。', true); void refreshBuilds(projectId).catch(() => {}); return; } setTaskBuildId(id); if (build) { if (build.targetId !== targetId) { pendingTaskPreview.current = build.status === 'succeeded' ? id : ''; setTargetId(build.targetId); } else if (build.status === 'succeeded') setPreviewBuildId(id); } setConsoleTab('issues'); setConsoleOpen(true); }} onClose={() => setAiOpen(false)} onFlushReady={captureChatFlush} onSendReady={captureAssistantSend}/></div>}</div>
-          <div className={`build-console ${consoleOpen ? 'expanded' : ''}`}><div className="console-heading"><button className={`console-tab ${consoleTab === 'issues' ? 'active' : ''}`} onClick={() => { setConsoleTab('issues'); setConsoleOpen(true); }}><AlertCircle size={13}/>检查提示 <span className="count">{Object.values(consoleCounts).reduce((sum,value)=>sum+value,0)}</span></button><button className={`console-tab ${consoleTab === 'log' ? 'active' : ''}`} onClick={() => { setConsoleTab('log'); setConsoleOpen(true); }}><Terminal size={13}/>编译日志</button>{consoleOpen && <div className="writing-issue-strip" role="group" aria-label="编译问题分类"><div className="writing-issue-context">{consoleBuild ? <button type="button" className="writing-check-details" title={`检查构建 ${consoleBuild.id}\n${consoleBuild.finishedAt || consoleBuild.createdAt}`} onClick={()=>{setConsoleTab('issues');setConsoleOpen(true);}}>检查详情 · {prettyDate(consoleBuild.finishedAt || consoleBuild.createdAt)} · {checkStatusLabels[consoleBuild.status]}</button> : <span className="writing-issue-note">尚未编译</span>}{checkVersionNotices.map(notice=><span className="writing-issue-version" key={notice}>{notice}</span>)}{consoleBuild && (consoleBuild.stale || relevantDirty) && <span className="writing-issue-stale">上次结果 · 源码已变化</span>}</div><div className="writing-issue-filters">{(['all','error','reference','warning','placeholder','info'] as const).filter(kind=>kind==='all'||consoleCounts[kind]>0||issueFilter===kind).map(kind=><button key={kind} aria-pressed={consoleOpen && consoleTab === 'issues' && issueFilter === kind} onClick={()=>{setIssueFilter(kind);setConsoleTab('issues');setConsoleOpen(true);}}>{kind === 'all' ? '全部' : issueLabels[kind]}<strong>{kind === 'all' ? Object.values(consoleCounts).reduce((sum,value)=>sum+value,0) : consoleCounts[kind]}</strong></button>)}</div></div>}<div className="toolbar-spacer"/>{consoleBuild && consoleBuild.status !== 'queued' && <a className="console-log-link" href={`/api/builds/${encodeURIComponent(consoleBuild.id)}/artifacts/compile.log`} download>下载完整日志</a>}{consoleBuild && <span className="build-id">{consoleBuild.id.slice(-12)}</span>}<button className="icon-button" aria-label={consoleOpen ? '收起编译面板' : '展开编译面板'} onClick={() => setConsoleOpen(!consoleOpen)}><ChevronDown size={14} style={{ transform: consoleOpen ? 'none' : 'rotate(180deg)' }}/></button></div>{consoleOpen && <div className="console-body">{consoleTab === 'log' ? <pre className="build-log">{consoleBuild?.log || '编译日志将在任务启动后实时显示。'}</pre> : <BuildIssuesPanel filter={issueFilter} onFilterChange={setIssueFilter} build={consoleBuild} references={references} sourceRoot={completionRoot} onRepair={repairWithAgent} onOpen={(path,line)=>void openFile(path,line)}/>}</div>}</div>
+          <div className="editor-footer"><span>{editorBarrierLocked ? <span className="editor-barrier-status"><LoaderCircle size={11} className="spin"/>{pluginMode ? '文件同步中' : '助手同步中'}</span> : conflict ? <><AlertTriangle size={11}/>保存冲突</> : saving ? <><LoaderCircle size={11} className="spin"/>正在保存</> : isDirty ? <><Circle size={10}/>编辑中 · 即将自动保存</> : <><Check size={12}/>{savedAt || '已与磁盘同步'}</>}{diagnosticsStale&&sourceDiagnostics.some(d=>d.file===selectedPath)&&<span className="editor-issues-stale" title="提示来自上次编译；编辑后的标记仅供参考，请保存或编译后核对"> · 编译提示待更新</span>}</span><span>{doc ? `${editorRef.current?.state.doc.lines ?? content.split('\n').length} 行 · UTF-8` : '本地文件'}</span></div></div><div className="pane-resizer" role="separator" aria-label="调整编辑和预览宽度" aria-orientation="vertical" onPointerDown={startResize}/><div className="pdf-panel-container" style={{ flexBasis: `${100 - editorPercent}%` }}><PdfPreview onAddToChat={pluginMode ? undefined : addQuoteToChat} key={`${projectId}:${targetId}`} projectId={projectId} targetId={targetId} buildId={previewBuild?.id} historical={!!previewBuild && previewBuild.id!==lastSuccess?.id} issuesBuild={latest} pdfDiagnostics={previewBuild?.diagnostics} onShowIssues={()=>{setConsoleTab('issues');setConsoleOpen(true);}} onReturnLatest={()=>setPreviewBuildId('')} onNavigateSource={(path,line)=>void openFile(path,line)} onViewBuild={viewBuild} onSourceLocate={locateSource} syncJump={syncJump} syncNotice={syncNotice} url={pdfUrl} stale={stale} status={latest?.status} buildDate={prettyDate(previewBuild?.finishedAt)}/></div></div>{!pluginMode && aiStarted && aiOpen && <div className="ai-resizer" role="separator" aria-orientation="vertical" aria-label="调整助手宽度" title="拖动调整助手宽度" onPointerDown={startAiResize} onDoubleClick={()=>{setAiWidth(420);try{localStorage.setItem('echopaper:ai-width','420');}catch{}}}/>}{!pluginMode && aiStarted && <div className="ai-panel-host" hidden={!aiOpen} style={{width:aiWidth}}><Suspense fallback={<div className="empty-state compact" role="status"><LoaderCircle size={20} className="spin"/><p>正在加载助手</p></div>}><AiPanel incomingQuote={chatQuote?.projectId === projectId ? chatQuote : undefined} key={project.id} projectId={project.id} targetId={targetId} currentPath={loadedProject.current === projectId ? doc?.path || '' : ''} getCurrentContent={readCurrentContent} onReadSelection={readSourceSelection} tasks={tasks} builds={builds} onStartTask={startAgentTask} onOpenFile={path => void openFile(path)} onViewBuild={id => { const build = builds.find(value => value.id === id); if (!build) { notify('该编译记录尚未载入，已重新读取记录。', true); void refreshBuilds(projectId).catch(() => {}); return; } setTaskBuildId(id); if (build) { if (build.targetId !== targetId) { pendingTaskPreview.current = build.status === 'succeeded' ? id : ''; setTargetId(build.targetId); } else if (build.status === 'succeeded') setPreviewBuildId(id); } setConsoleTab('issues'); setConsoleOpen(true); }} onClose={() => setAiOpen(false)} onFlushReady={captureChatFlush} onSendReady={captureAssistantSend}/></Suspense></div>}</div>
+          <div className={`build-console ${consoleOpen ? 'expanded' : ''}`}><div className="console-heading"><button className={`console-tab ${consoleTab === 'issues' ? 'active' : ''}`} onClick={() => { setConsoleTab('issues'); setConsoleOpen(true); }}><AlertCircle size={13}/>检查提示 <span className="count">{Object.values(consoleCounts).reduce((sum,value)=>sum+value,0)}</span></button><button className={`console-tab ${consoleTab === 'log' ? 'active' : ''}`} onClick={() => { setConsoleTab('log'); setConsoleOpen(true); }}><Terminal size={13}/>编译日志</button>{consoleOpen && <div className="writing-issue-strip" role="group" aria-label="编译问题分类"><div className="writing-issue-context">{consoleBuild ? <button type="button" className="writing-check-details" title={`检查构建 ${consoleBuild.id}\n${consoleBuild.finishedAt || consoleBuild.createdAt}`} onClick={()=>{setConsoleTab('issues');setConsoleOpen(true);}}>检查详情 · {prettyDate(consoleBuild.finishedAt || consoleBuild.createdAt)} · {checkStatusLabels[consoleBuild.status]}</button> : <span className="writing-issue-note">尚未编译</span>}{checkVersionNotices.map(notice=><span className="writing-issue-version" key={notice}>{notice}</span>)}{consoleBuild && (consoleBuild.stale || relevantDirty) && <span className="writing-issue-stale">上次结果 · 源码已变化</span>}</div><div className="writing-issue-filters">{(['all','error','reference','warning','placeholder','info'] as const).filter(kind=>kind==='all'||consoleCounts[kind]>0||issueFilter===kind).map(kind=><button key={kind} aria-pressed={consoleOpen && consoleTab === 'issues' && issueFilter === kind} onClick={()=>{setIssueFilter(kind);setConsoleTab('issues');setConsoleOpen(true);}}>{kind === 'all' ? '全部' : issueLabels[kind]}<strong>{kind === 'all' ? Object.values(consoleCounts).reduce((sum,value)=>sum+value,0) : consoleCounts[kind]}</strong></button>)}</div></div>}<div className="toolbar-spacer"/>{consoleBuild && consoleBuild.status !== 'queued' && <a className="console-log-link" href={`/api/builds/${encodeURIComponent(consoleBuild.id)}/artifacts/compile.log`} download>下载完整日志</a>}{consoleBuild && <span className="build-id">{consoleBuild.id.slice(-12)}</span>}<button className="icon-button" aria-label={consoleOpen ? '收起编译面板' : '展开编译面板'} onClick={() => setConsoleOpen(!consoleOpen)}><ChevronDown size={14} style={{ transform: consoleOpen ? 'none' : 'rotate(180deg)' }}/></button></div>{consoleOpen && <div className="console-body">{consoleTab === 'log' ? <pre className="build-log">{consoleBuild?.log || '编译日志将在任务启动后实时显示。'}</pre> : <BuildIssuesPanel filter={issueFilter} onFilterChange={setIssueFilter} build={consoleBuild} references={references} sourceRoot={completionRoot} onRepair={pluginMode ? undefined : repairWithAgent} onOpen={(path,line)=>void openFile(path,line)}/>}</div>}</div>
         </div> : view === 'reviews' ? <Reviews key={`${project.id}:${hub?.route.reviewId||''}`} initialRoundId={hub?.route.reviewId} project={project} notify={notify} onOpen={(path,line) => void openFile(path,line)} onRefresh={() => { void refreshProjects(); void refreshFiles(projectId); }}/> : view === 'submissions' ? <Submissions key={project.id} project={project} targetId={targetId} notify={notify}/> : view === 'history' ? <Versions key={project.id} project={project} selectedPath={selectedPath} notify={notify} onRestored={() => { void loadFile(selectedPath); void refreshFiles(projectId); }}/> : view === 'backups' ? <Backups beforeBackup={beforeBackup} beforeRestore={beforeBackup}/> : <ProjectSettings project={project} notify={notify} onSaved={p => setProjects(old => old.map(x => x.id === p.id ? p : x))}/>}
       </> : loading ? <div className="empty-state" role="status"><LoaderCircle size={22} className="spin"/><p>正在读取工作空间…</p></div> : <div className="welcome-page"><div className="welcome-rule"/><h1>从一个想法，<br/>到一篇完整的论文。</h1><p>源码、文献、投稿与审稿回复，<br/>都在同一个清晰的本地工作空间。</p><button className="button primary" onClick={() => setCreateOpen(true)}><Plus size={16}/>建立第一篇论文<ArrowRight size={16}/></button></div>}
       {view !== 'writing' && <footer className="workspace-footer"><span><span className={`live-dot ${connected ? '' : 'muted'}`}/>{connected ? '本地服务运行中' : '连接本地服务中'}</span><span>{project ? `${project.id} / ${STAGE_LABELS[project.stage]}` : 'EchoPaper · 论文工作台'}</span><span>文件保存在本机<span className="footer-divider">|</span>⌘ S 保存</span></footer>}
     </main>
-    {view==='writing'&&project&&<WritingSelectionMenu projectId={projectId} buildId={previewBuild?.id} readSource={readSourceSelection} onAdd={addQuoteToChat} onEdit={selection=>{if(selection.projectId!==projectId || selection.path!==selectedPath || selection.documentText!==content || conflict || editorBarrierLocked || editorRef.current?.state.readOnly || /^reviews\/[^/]+\/response\/responses\.tex$/.test(selectedPath)){notify('选区基线已变化，请重新选择源码。',true);return;}setAiEditSelection(selection);}}/> }
+    {!pluginMode&&view==='writing'&&project&&<WritingSelectionMenu projectId={projectId} buildId={previewBuild?.id} readSource={readSourceSelection} onAdd={addQuoteToChat} onEdit={selection=>{if(selection.projectId!==projectId || selection.path!==selectedPath || selection.documentText!==content || conflict || editorBarrierLocked || editorRef.current?.state.readOnly || /^reviews\/[^/]+\/response\/responses\.tex$/.test(selectedPath)){notify('选区基线已变化，请重新选择源码。',true);return;}setAiEditSelection(selection);}}/> }
     {view==='writing'&&project&&<SelectionTranslation key={`${project.id}:${targetId}`} projectId={project.id}/>}
     <input ref={upload} type="file" multiple hidden onChange={e => void uploadFiles(e.target.files)}/>
     {fileCreation&&<FileCreateDialog key={fileCreation.kind+fileCreation.directory} kind={fileCreation.kind} directory={fileCreation.directory} onCreate={createFileEntry} onClose={()=>setFileCreation(undefined)}/>}
     <div className="toast-stack" aria-live="polite">{toasts.map(t => <div className={`toast ${t.error ? 'error' : ''}`} key={t.id}>{t.error ? <AlertCircle size={16}/> : <CheckCircle2 size={16}/>}<span>{t.message}</span><button className="icon-button" onClick={() => dismissToast(t.id)} aria-label="关闭通知"><X size={13}/></button></div>)}</div>
-    {aiEditSelection && <AiEditDialog key={`${aiEditSelection.projectId}:${aiEditSelection.path}:${aiEditSelection.from}:${aiEditSelection.to}`} selection={aiEditSelection} baselineValid={aiEditSelection.projectId === projectId && aiEditSelection.path === selectedPath && aiEditSelection.documentText === content && !conflict && !editorBarrierLocked} onClose={()=>setAiEditSelection(undefined)} onApply={applyAiEdit}/>}
+    {!pluginMode && aiEditSelection && <Suspense fallback={null}><AiEditDialog key={`${aiEditSelection.projectId}:${aiEditSelection.path}:${aiEditSelection.from}:${aiEditSelection.to}`} selection={aiEditSelection} baselineValid={aiEditSelection.projectId === projectId && aiEditSelection.path === selectedPath && aiEditSelection.documentText === content && !conflict && !editorBarrierLocked} onClose={()=>setAiEditSelection(undefined)} onApply={applyAiEdit}/></Suspense>}
     {excerptsOpen&&<ExcerptPicker path={selectedPath} onInsert={insertExcerpt} onClose={()=>setExcerptsOpen(false)}/>}
-    {evidenceOpen&&project&&<PaperEvidencePanel key={`${project.id}:${selectedPath}`} projectId={project.id} path={selectedPath} beforeAssociate={async()=>!editorBarrierLockedRef.current&&!conflictRef.current&&await save()} onClose={()=>setEvidenceOpen(false)} onGuard={registerEvidenceGuard} onNavigate={path=>{void(async()=>{if(conflictRef.current){notify('请先处理源码保存冲突。',true);return;}if(!await save())return;await chatFlush.current?.();hub?.navigate(path);})().catch(e=>notify(e.message,true));}}/>}
+    {evidenceOpen&&project&&<PaperEvidencePanel intent={evidenceIntent} key={`${project.id}:${selectedPath}`} projectId={project.id} path={selectedPath} beforeAssociate={async fileHash=>{
+      if(editorBarrierLockedRef.current||conflictRef.current||!await save())return;
+      if(editorBarrierLockedRef.current||conflictRef.current||projectRef.current!==project.id||pathRef.current!==selectedPath)return;
+      const current=docRef.current;
+      if(!current)return textual(selectedPath)?undefined:fileHash;
+      if(current.path===selectedPath&&current.content===contentRef.current)return current.hash;
+    }} onClose={()=>{setEvidenceOpen(false);setEvidenceIntent(undefined);}} onGuard={registerEvidenceGuard} onNavigate={path=>{void(async()=>{if(conflictRef.current){notify('请先处理源码保存冲突。',true);return;}if(!await save())return;await chatFlush.current?.();hub?.navigate(path);})().catch(e=>notify(e.message,true));}}/>}
     {referenceOpen && project && <ReferencePanel key={project.id} projectId={project.id} onClose={()=>setReferenceOpen(false)} onNavigate={(path,line)=>{setReferenceOpen(false);void openFile(path,line);}} onInsert={insertReference} onChanged={()=>{void refreshReferences(projectId);void refreshFiles(projectId);}}/>}
     {compareOpen && project && <VersionCompare key={`${project.id}:${targetId}`} project={project} builds={builds} targetId={targetId} onClose={()=>setCompareOpen(false)}/>}
     {projectDialog}{zipDialog}{modelDialog}

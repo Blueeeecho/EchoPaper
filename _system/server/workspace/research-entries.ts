@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import {getProject} from '../projects';
 import {registeredRoot,assertNoSymlinks} from '../security';
 import {fingerprintFile} from './source-fingerprint';
-import {checkSourceChain,chainSummary} from './source-chain';
+import {checkSourceChain,sourceReviewer} from './source-chain';
 import type {FastifyInstance} from 'fastify';
 import {randomUUID} from 'node:crypto';
 import type {CatalogState} from './catalog';
@@ -32,16 +32,40 @@ export function registerResearchEntryRoutes(app:FastifyInstance,{root,state,muta
   for(const raw of sources){const target=normalizeWorkTarget(raw);if(!target)throw new HttpError(400,'来源对象无效。');if(target.kind==='research-entry'&&target.entryId===id)throw new HttpError(400,'条目不能以自身作为来源。');const key=JSON.stringify(target);if(seen.has(key))throw new HttpError(400,'来源对象重复。');seen.add(key);
    const previous=old?.sources.find(s=>JSON.stringify(s.target)===key);result.sources.push(previous&&!input.refreshSources?structuredClone(previous):await captureWorkTarget(context(t),target));
   }
+  // A Markdown file can change without advancing the topic revision. Check the
+  // actual fingerprint we will persist, even when other sources were added.
+  if(input.expectedSource!==undefined){
+   const check=object(input.expectedSource),target=normalizeWorkTarget(check.target);
+   if(old||kind!=='evidence'||!target||!['resource','topic-note'].includes(target.kind)||
+      typeof check.hash!=='string'||!/^[a-f0-9]{64}$/.test(check.hash))throw new HttpError(400,'请提供提取证据时的实验记录和版本。');
+   const source=result.sources.find(s=>JSON.stringify(s.target)===JSON.stringify(target));
+   if(!source)throw new HttpError(400,'待核对的实验记录不在来源列表中。');
+   if(source.fingerprint!==check.hash)throw new HttpError(409,'实验记录在提取后已变化，证据未保存。请核对原记录后重新提取。');
+  }
   const usages=input.usages===undefined?old?.usages||[]:input.usages;
   if(!Array.isArray(usages)||usages.length>100)throw new HttpError(400,'使用位置无效或超过100项。');
   if(kind!=='evidence'&&usages.length)throw new HttpError(400,'请将论文使用位置关联到证据条目。');
   const refresh=input.refreshUsageKeys===undefined?[]:input.refreshUsageKeys;if(!Array.isArray(refresh)||refresh.length>100||refresh.some(k=>typeof k!=='string'||k.length>5000))throw new HttpError(400,'使用位置更新选项无效。');
+  const expected=input.expectedUsage===undefined?undefined:object(input.expectedUsage);
+  let verified=false;
+  if(expected&&(!old||kind!=='evidence'||!safeWorkId(expected.paperId)||!safeWorkFile(expected.path)||
+   typeof expected.hash!=='string'||!/^[a-f0-9]{64}$/.test(expected.hash)))throw new HttpError(400,'请提供关联论文的文件版本。');
   const keys=new Set<string>();result.usages=[];
   for(const raw of usages){const u=object(raw);if(!safeWorkId(u.paperId)||!safeWorkFile(u.path)||typeof u.purpose!=='string'||!Object.hasOwn(USAGE_PURPOSES,u.purpose))throw new HttpError(400,'论文使用位置无效。');
    const value={paperId:u.paperId,path:u.path,purpose:u.purpose as ResearchUsage['purpose'],location:u.location===undefined?'':string(u.location,'位置说明',500).trim()},key=usageKey(value);if(keys.has(key))throw new HttpError(400,'论文使用位置重复。');keys.add(key);
    const prior=old?.usages?.find(p=>usageKey(p)===key);if(prior&&!refresh.includes(key))result.usages.push(structuredClone(prior));
-   else{const captured=await captureWorkTarget(context(t),{kind:'paper-file',paperId:value.paperId,path:value.path});result.usages.push({...value,label:captured.label,fingerprint:captured.fingerprint,capturedAt:captured.capturedAt});}
+   else{
+    const captured=await captureWorkTarget(context(t),{kind:'paper-file',paperId:value.paperId,path:value.path});
+    if(expected){
+     if(expected.paperId!==value.paperId||expected.path!==value.path)throw new HttpError(400,'待核对的论文文件不匹配。');
+     if(expected.hash!==captured.fingerprint)throw new HttpError(409,'论文文件已变化，请重新打开并核对使用位置。');
+     verified=true;
+    }
+    result.usages.push({...value,label:captured.label,fingerprint:captured.fingerprint,capturedAt:captured.capturedAt});}
   }
+  if(expected&&!verified)throw new HttpError(400,'没有可核对的新关联或版本。');
+  if(expected?.sourceState!==undefined&&old&&expected.sourceState!==(await sourceReviewer(context(t))(old)).state)
+   throw new HttpError(409,'所选证据的来源状态已变化，关联未保存。');
   if(refresh.some(key=>!keys.has(key)))throw new HttpError(400,'使用位置已改变，请重新读取。');
   if(kind==='experiment'&&result.state==='completed'&&!result.observation.trim())throw new HttpError(400,'请填写运行与观察后再标记运行已结束。');
   if(kind==='evidence'&&result.state!=='unassessed'&&(!result.observation.trim()||!result.conclusion.trim()||!result.sources.length))throw new HttpError(400,'作出证据判断前，请填写观察、结论并关联来源。');
@@ -64,16 +88,35 @@ export function registerResearchEntryRoutes(app:FastifyInstance,{root,state,muta
  }));
  app.get<{Params:Params&{index:string};Querystring:{revision?:string}}>('/api/workspace/topics/:id/entries/:entryId/sources/:index/open',async r=>mutate(async()=>{const t=topic(r.params.id),e=version(entry(t,r.params.entryId),r.query.revision);if(!/^\d{1,2}$/.test(r.params.index))throw new HttpError(400,'来源编号无效。');const source=e.sources[Number(r.params.index)];if(!source)throw new HttpError(404,'来源不存在。');const resolved=await resolveWorkTarget(context(t),source.target);return{path:resolvedTargetPath(context(t),resolved.target)};}));
  app.get<{Params:Params&{index:string};Querystring:{revision?:string}}>('/api/workspace/topics/:id/entries/:entryId/usages/:index/open',async r=>mutate(async()=>{const t=topic(r.params.id),e=version(entry(t,r.params.entryId),r.query.revision);if(!/^(0|[1-9]\d?)$/.test(r.params.index))throw new HttpError(400,'使用位置编号无效。');const u=e.usages?.[Number(r.params.index)];if(!u)throw new HttpError(404,'论文使用位置不存在。');await resolveWorkTarget(context(t),{kind:'paper-file',paperId:u.paperId,path:u.path});return{path:workTargetPath(t.id,{kind:'paper-file',paperId:u.paperId,path:u.path})};}));
+ app.get<{Params:{id:string};Querystring:{revision?:string;offset?:string}}>('/api/workspace/topics/:id/evidence-review',async r=>mutate(async()=>{
+  const t=topic(r.params.id),{revision,offset='0'}=r.query;
+  if(t.archived||String(t.revision)!==revision)throw new HttpError(409,'课题已变化，请刷新后重新核对。');
+  if(typeof offset!=='string'||!/^(0|[1-9]\d{0,2})$/.test(offset))throw new HttpError(400,'核对位置无效。');
+  const active=(t.workEntries||[]).filter(e=>e.kind==='evidence'&&!e.archived);
+  const start=Number(offset);
+  if(start>active.length)throw new HttpError(400,'核对位置超出范围。');
+  // Release the workspace lock between small batches. Reuse identical source
+  // reads within this batch only. A separate review always rereads originals.
+  const summarize=sourceReviewer(context(t));
+  const items=[];
+  for(const entry of active.slice(start,start+8)){
+   const {state}=await summarize(entry);
+   items.push({id:entry.id,revision:entry.revision,state});
+  }
+  return{revision:t.revision,total:active.length,items};
+ }));
  app.get<{Params:{id:string};Querystring:{path?:string}}>('/api/projects/:id/research-evidence',async r=>mutate(async()=>{
   const project=await getProject(root,r.params.id);if(project.archived||project.trashed)throw new HttpError(409,'论文已归档或移入回收站。');if(!safeWorkFile(r.query.path))throw new HttpError(400,'请选择当前论文中的有效文件。');
   const paperRoot=await registeredRoot(root,r.params.id),file=r.query.path,filename=await assertNoSymlinks(paperRoot,file);const fingerprint=await fingerprintFile(filename,()=>assertNoSymlinks(paperRoot,file));
   const contexts=[];
-  for(const t of state.topics.filter(t=>!t.archived&&t.paperIds.includes(project.id))){const entries=[];
-   for(const e of (t.workEntries||[]).filter(e=>!e.archived&&e.kind==='evidence')){const summary=chainSummary(await checkSourceChain(context(t),e,e.id));entries.push({id:e.id,title:e.title,state:e.state,revision:e.revision,usages:e.usages||[],sourceState:summary.state,sourceMessage:summary.message,links:(e.usages||[]).filter(u=>u.paperId===project.id&&u.path===file).map(u=>({usage:u,state:u.fingerprint===fingerprint?'current':'changed'}))});}
+  for(const t of state.topics.filter(t=>!t.archived&&t.paperIds.includes(project.id))){const entries=[];const summarize=sourceReviewer(context(t));
+   for(const e of (t.workEntries||[]).filter(e=>!e.archived&&e.kind==='evidence')){const summary=await summarize(e);entries.push({id:e.id,title:e.title,state:e.state,revision:e.revision,usages:e.usages||[],sourceState:summary.state,sourceMessage:summary.message,
+    observationPreview:e.observation.length>220?e.observation.slice(0,220).replace(/[\uD800-\uDBFF]$/,'')+'…':e.observation,
+    links:(e.usages||[]).filter(u=>u.paperId===project.id&&u.path===file).map(u=>({usage:u,state:u.fingerprint===fingerprint?'current':'changed'}))});}
    contexts.push({topicId:t.id,title:t.title,revision:t.revision,entries});
   }
   const basis=await assertNoSymlinks(paperRoot,'notes/research-basis.md').then(f=>fs.stat(f).then(s=>s.isFile())).catch(()=>false);
-  return{projectId:project.id,file,contexts,basisPath:basis?`/papers/${encodeURIComponent(project.id)}/writing?file=notes%2Fresearch-basis.md`:undefined,reviewPath:`/papers/${encodeURIComponent(project.id)}/reviews`,presentationPath:`/presentations?paper=${encodeURIComponent(project.id)}`};
+  return{projectId:project.id,file,fileHash:fingerprint,contexts,basisPath:basis?`/papers/${encodeURIComponent(project.id)}/writing?file=notes%2Fresearch-basis.md`:undefined,reviewPath:`/papers/${encodeURIComponent(project.id)}/reviews`,presentationPath:`/presentations?paper=${encodeURIComponent(project.id)}`};
  }));
 
 }

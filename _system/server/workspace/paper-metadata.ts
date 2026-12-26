@@ -1,3 +1,4 @@
+import {internalRoot} from '../layout.ts';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import type {DocumentLayout} from '../../shared/bilingual';
@@ -452,7 +453,7 @@ export function createPaperMetadataService(workspaceRoot: string) {
   let saveTimer: ReturnType<typeof setTimeout> | undefined;
 
   async function cacheFilePath() {
-    return assertNoSymlinks(workspaceRoot, 'workspace/reading-layout/_paper-meta-cache.json', true);
+    return assertNoSymlinks(internalRoot(workspaceRoot),'workspace/reading-layout/_paper-meta-cache.json', true);
   }
 
   async function ensureDiskLoaded() {

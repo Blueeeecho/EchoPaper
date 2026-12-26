@@ -1,3 +1,8 @@
+import { internalRoot, workspaceManifest, topicDirectory } from './layout.ts';
+import { createHash } from 'node:crypto';
+import { claimWorkbench } from './plugin/coordination.ts';
+import { registerHostHandoff } from './plugin/host-handoff.ts';
+import { attachPluginWriter } from './plugin/workbench.ts';
 import {registerReadingRoutes} from './workspace/reading';
 import {registerReadingProcessingRoutes} from './workspace/reading-processing';
 import {registerBilingualRoutes} from './workspace/bilingual';
@@ -25,14 +30,12 @@ import { createDirectory, document, listFiles, renameDocument, saveDocument, sea
 import { checkpoint, diff, history, restore } from './history.ts';
 import { createReview, listReviews, updateReview } from './reviews.ts';
 import { registerAiRoutes, type AiOptions } from './ai.ts';
-import {registerAgentRoutes} from './agents/routes';
 import {registerEditorSessionRoutes} from './agents/editor-barrier';
 import {withProjectMutation} from './storage';
 import { registerAnnotationRoutes } from './annotations.ts';
 import { registerReferenceRoutes } from './references.ts';
 import { registerCompareRoutes } from './compare.ts';
 import { registerBackupRoutes, recoverPendingRestore } from './backups.ts';
-import { registerChatRoutes } from './chats.ts';
 import { registerSyncRoutes } from './synctex.ts';
 import { registerConferenceRoutes } from './conferences.ts';
 import {registerAnalysisRoutes} from './workspace/analysis-routes.ts';
@@ -40,13 +43,29 @@ import {registerKnowledgeGraphRoutes} from './workspace/knowledge-graph-routes.t
 import { registerWorkspaceRoutes } from './workspace/index';
 import { registerPresentationRoutes } from './presentations/index';
 
-export interface AppOptions { workspaceRoot?: string; buildService?: BuildService; watch?: boolean; exitOnShutdown?: boolean; ai?: AiOptions; desktop?: { revealFile:(filename:string)=>Promise<void>; restart:()=>Promise<void> } }
+export interface AppOptions { externalHarness?: boolean; pluginOwner?: boolean; workspaceRoot?: string; buildService?: BuildService; watch?: boolean; exitOnShutdown?: boolean; ai?: AiOptions; desktop?: { revealFile:(filename:string)=>Promise<void>; restart:()=>Promise<void> } }
 const defaultRoot = fileURLToPath(new URL('../../', import.meta.url));
 const mimeTypes: Record<string,string> = { '.json': 'application/json; charset=utf-8', '.pdf': 'application/pdf', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.svg': 'image/svg+xml', '.webp': 'image/webp', '.tex': 'text/plain; charset=utf-8', '.bib': 'text/plain; charset=utf-8', '.md': 'text/plain; charset=utf-8' };
 export async function createApp(options: AppOptions = {}) {
   const workspaceRoot = path.resolve(options.workspaceRoot ?? process.env.WORKBENCH_ROOT ?? defaultRoot);
+  const owner = (options.pluginOwner ?? options.exitOnShutdown) ? await claimWorkbench(workspaceRoot) : undefined;
+  try {
+    return await assembleApp(options, workspaceRoot, owner);
+  } catch (error) {
+    await owner?.close();
+    throw error;
+  }
+}
+
+async function assembleApp(options:AppOptions, workspaceRoot:string, owner?:Awaited<ReturnType<typeof claimWorkbench>>) {
+  const manifest = workspaceManifest(workspaceRoot);
+  const portable = !!manifest;
+  const sessionKey = createHash('sha256').update([manifest?.workspaceId??'legacy', workspaceRoot].join('|')).digest('hex').slice(0,32);
+  const externalHarness = portable || (options.externalHarness ?? (process.env.ECHOPAPER_EXTERNAL_HARNESS === '1'));
+  const ai = {...options.ai, externalHarness};
   await recoverPendingRestore(workspaceRoot);
   const app = Fastify({ logger: process.env.WORKBENCH_LOG === '1', bodyLimit: 5 * 1024 * 1024, requestTimeout: 0 });
+  if (owner) app.addHook('onClose', async () => owner.close());
   const clients = new Set<ServerResponse>();
   const emit = (event: WorkspaceEvent) => { const data = `data: ${JSON.stringify(event)}\n\n`; for (const client of clients) { try { client.write(data); } catch { clients.delete(client); } } };
   const builds = options.buildService ?? createBuildService({ workspaceRoot, emit });
@@ -67,7 +86,11 @@ export async function createApp(options: AppOptions = {}) {
   app.addHook('onRequest', async (request,reply) => {
     let host: URL; try { host = new URL(`http://${request.headers.host ?? ''}`); } catch { return reply.code(403).send({error:'访问地址无效。'}); }
     if (!['127.0.0.1','localhost','[::1]'].includes(host.hostname)) return reply.code(403).send({error:'工作台仅允许本机地址访问。'});
+    const requested = request.headers['x-echopaper-workspace'];
+    if (requested !== undefined && requested !== sessionKey)
+      return reply.code(409).send({error:'此页面所属的工作区已变化，请保留草稿并重新打开原工作区。'});
     if (!['GET','HEAD','OPTIONS'].includes(request.method) && request.headers.origin) {
+      if (portable && !requested) return reply.code(409).send({error:'工作区已切换，请重新打开对应的页面。'});
       let origin: URL; try { origin = new URL(request.headers.origin); } catch { return reply.code(403).send({error:'请求来源无效。'}); }
       if (!['http:','https:'].includes(origin.protocol) || origin.host !== host.host) return reply.code(403).send({error:'不允许其他网页修改本地论文。'});
     }
@@ -75,13 +98,14 @@ export async function createApp(options: AppOptions = {}) {
     if (request.url.startsWith('/api/')) reply.header('Cache-Control','no-store');
   });
   await app.register(multipart, { limits: { fileSize: 50 * 1024 * 1024, files: 1 } });
-  app.get('/api/health', async () => ({ ok: true, workspaceRoot, pid: process.pid,capabilities:{agentTasks:true,agentConversations:true,agentEventPurposes:true,chatLifecycle:true,modelConfigVersion:2,isolatedTranslation:true,academicWorkspace:true,presentations:true,researchProgressAmendment:true,researchInference:true,researchCalendar:true} }));
-  if (!options.desktop) registerDevSyncRoutes(app, workspaceRoot);
+  app.get('/api/health', async () => ({ ok: true, workspaceRoot, pid: process.pid,...(manifest?{workspaceId:manifest.workspaceId,layoutVersion:2}:{}),capabilities:{externalHarness,agentTasks:!externalHarness,agentConversations:!externalHarness,agentEventPurposes:!externalHarness,chatLifecycle:!externalHarness,...(!externalHarness ? {modelConfigVersion:2} : {}),isolatedTranslation:true,academicWorkspace:true,presentations:true,researchProgressAmendment:true,researchInference:!externalHarness,researchCalendar:true} }));
+  if (!externalHarness && !options.desktop && process.env.ECHOPAPER_DEV_SYNC === '1') registerDevSyncRoutes(app, workspaceRoot);
   app.get('/api/settings', async () => ({ compiler: tectonicExecutable(), workspaceRoot }));
   let readingResource:((id:string)=>Promise<unknown>)|undefined;
-  const registry=await registerAiRoutes(app, workspaceRoot, {...options.ai,validateResource:async id=>{if(!readingResource)throw new Error('资料服务尚未就绪');return readingResource(id);},onChanged:(purpose)=>{options.ai?.onChanged?.(purpose);emit({type:'ai.config.changed',projectId:'',purpose});}});
+  const registry=await registerAiRoutes(app, workspaceRoot, {...ai,validateResource:async id=>{if(!readingResource)throw new Error('资料服务尚未就绪');return readingResource(id);},onChanged:(purpose)=>{options.ai?.onChanged?.(purpose);emit({type:'ai.config.changed',projectId:'',purpose});}});
+  if (externalHarness) registerHostHandoff(app,workspaceRoot);
   registerEditorSessionRoutes(app,workspaceRoot,emit);
-  const agents=await registerAgentRoutes(app,workspaceRoot,{registry,builds,emit,ai:options.ai});
+  const agents=externalHarness ? undefined : await (await import('./agents/routes')).registerAgentRoutes(app,workspaceRoot,{registry,builds,emit,ai:options.ai});
   const workspace=await registerWorkspaceRoutes(app,workspaceRoot,{watch:options.watch,onEvent:emit} as {watch?:boolean;onEvent?:(event:WorkspaceEvent)=>void});
   readingResource=workspace.resourceFile;
   registerReadingRoutes(app,workspaceRoot,workspace);
@@ -92,11 +116,21 @@ export async function createApp(options: AppOptions = {}) {
     )).text,
   });
   registerTopicNotebookRoutes(app,workspaceRoot,async id=>(await workspace.overview()).topics.some(t=>t.id===id));
-  registerResearchInferenceRoutes(app,workspaceRoot,registry,workspace,options.ai);
-  const literatureAnalysis=registerAnalysisRoutes(app,workspaceRoot,{workspace,registry,ai:options.ai});
-  registerKnowledgeGraphRoutes(app,workspaceRoot,workspace);
+  if (!externalHarness) registerResearchInferenceRoutes(app,workspaceRoot,registry,workspace,options.ai);
+  const literatureAnalysis=registerAnalysisRoutes(app,workspaceRoot,{workspace,registry,ai});
+  registerKnowledgeGraphRoutes(app,workspaceRoot,workspace,{externalHarness});
   app.addHook('onClose',async()=>{literatureAnalysis.close();});
-  const presentations=await registerPresentationRoutes(app,workspaceRoot,{registry,ai:options.ai,resourceFile:workspace.resourceFile});
+  const presentations=await registerPresentationRoutes(app,workspaceRoot,{linkTopic:workspace.linkCreatedPresentation,registry,ai,resourceFile:workspace.resourceFile});
+  if (portable) app.post<{Params:{id:string}}>('/api/workspace/topics/:id/reveal',async request=>{
+    const id=request.params.id;
+    if (!workspace.topics().some(topic=>topic.id===id)) throw new HttpError(404,'未找到科研项目。');
+    const directory=topicDirectory(workspaceRoot,id);
+    if (options.desktop) await options.desktop.revealFile(directory);
+    else if (process.platform==='darwin') await promisify(execFile)('/usr/bin/open',[directory]);
+    else if (process.platform==='win32') await promisify(execFile)('explorer.exe',[directory]);
+    else await promisify(execFile)('xdg-open',[directory]);
+    return {revealed:true};
+  });
   app.post<{Params:{id:string}}>('/api/workspace/resources/:id/reveal',async request=>{
     const resource=await workspace.resourceFile(request.params.id);
     if (options.desktop) await options.desktop.revealFile(resource.filename);
@@ -108,15 +142,22 @@ export async function createApp(options: AppOptions = {}) {
   await registerAnnotationRoutes(app, workspaceRoot, builds, emit);
   await registerReferenceRoutes(app, workspaceRoot);
   await registerCompareRoutes(app, workspaceRoot, builds);
-  await registerChatRoutes(app, workspaceRoot, emit,{conversationBusy:(projectId,conversationId)=>agents.conversationBusy(projectId,conversationId)});
-  const backupState = await registerBackupRoutes(app, workspaceRoot, builds, emit,{agentsBusy:()=>readingProcessing.busy()||agents.busy()||workspace.busy()||presentations.busy()||literatureAnalysis.busy(),prepareAgentBackup:async()=>{await readingProcessing.checkpoint();await literatureAnalysis.checkpoint();await agents.checkpointForBackup();await workspace.checkpoint();await presentations.checkpoint();},afterWorkspaceRestore:async()=>{await readingProcessing.close(false);await workspace.close();await presentations.close();},restart:options.desktop?.restart});
+  if (agents) {
+    const {registerChatRoutes}=await import('./chats.ts');
+    await registerChatRoutes(app, workspaceRoot, emit,{conversationBusy:(projectId,conversationId)=>agents.conversationBusy(projectId,conversationId)});
+  }
+  const backupState = await registerBackupRoutes(app, workspaceRoot, builds, emit,{agentsBusy:()=>readingProcessing.busy()||agents?.busy()||workspace.busy()||presentations.busy()||literatureAnalysis.busy(),prepareAgentBackup:async()=>{await readingProcessing.checkpoint();await literatureAnalysis.checkpoint();await agents?.checkpointForBackup();await workspace.checkpoint();await presentations.checkpoint();},afterWorkspaceRestore:async()=>{await readingProcessing.close(false);await workspace.close();await presentations.close();},restart:options.desktop?.restart});
   workspaceLocked = backupState.isLocked;
-  await registerProjectImportRoutes(app,workspaceRoot,emit);
+  if (owner) attachPluginWriter(app, workspaceRoot, builds, owner, fileChanged);
+  await registerProjectImportRoutes(app,workspaceRoot,emit,workspace);
   await registerSyncRoutes(app, workspaceRoot, builds);
-  await registerConferenceRoutes(app, workspaceRoot);
-  app.get('/api/projects', async () => ({ projects: await listProjects(workspaceRoot) }));
+  await registerConferenceRoutes(app, internalRoot(workspaceRoot));
+  app.get<{Querystring:{withTopics?:string}}>('/api/projects', async request => ({
+    projects: await listProjects(workspaceRoot),
+    ...(request.query.withTopics==='1' ? {paperTopics:workspace.paperTopics()} : {}),
+  }));
   app.get<{Params:{id:string}}>('/api/projects/:id', async request => getProject(workspaceRoot,request.params.id));
-  app.post<{ Body: {id?:string;title?:string;template?:string;importPath?:string} }>('/api/projects', async (request,reply) => { const project = await createProject(workspaceRoot,request.body ?? {}); emit({type:'project.changed',projectId:project.id}); return reply.code(201).send(project); });
+  app.post<{ Body: {id?:string;title?:string;template?:string;importPath?:string;topicId?:string} }>('/api/projects', async (request,reply) => { const project = await createProject(workspaceRoot,request.body ?? {},undefined,workspace); emit({type:'project.changed',projectId:project.id}); return reply.code(201).send(project); });
   app.patch<{Params:{id:string};Body:Partial<Project>}>('/api/projects/:id', async request => { const project = await patchProject(workspaceRoot,request.params.id,request.body ?? {}); emit({type:'project.changed',projectId:project.id}); return project; });
   app.get<{Params:{id:string}}>('/api/projects/:id/files', async request => ({ files: await listFiles(await registeredRoot(workspaceRoot,request.params.id)) }));
   app.post<{Params:{id:string};Body:{path:string;expectedHash:null}}>('/api/projects/:id/directories',async request=>{const body=request.body??{};const result=await createDirectory(await registeredRoot(workspaceRoot,request.params.id),body.path,body.expectedHash);fileChanged(request.params.id,result.path);return result;});
@@ -178,11 +219,19 @@ export async function createApp(options: AppOptions = {}) {
       if(options.exitOnShutdown)void closing.finally(()=>process.exit(0));
     },50).unref();
   });
-  const dist=path.resolve(process.env.WORKBENCH_DIST_DIR || path.join(workspaceRoot,'_system','dist'));
+  const dist=path.resolve(process.env.WORKBENCH_DIST_DIR || (portable ? fileURLToPath(new URL('../dist/',import.meta.url)) : path.join(workspaceRoot,'_system','dist')));
   const index=path.join(dist,'index.html');
   async function sendIndex(reply:FastifyReply) {
     if(await fs.stat(index).then(s=>s.isFile()).catch(()=>false)){
-      return reply.header('Cache-Control','no-store').type('text/html; charset=utf-8').send(createReadStream(index));
+      reply.header('Cache-Control','no-store').type('text/html; charset=utf-8');
+      if (!externalHarness) return reply.send(createReadStream(index));
+      const html=await fs.readFile(index,'utf8');
+      const marker='<meta name="echopaper-harness" content="external">'+
+        '<meta name="echopaper-workspace" content="'+sessionKey+'">'+
+        (portable?'<meta name="echopaper-layout" content="2">':'');
+      return reply.send(/<head\b[^>]*>/i.test(html)
+        ? html.replace(/<head\b[^>]*>/i, head => head + marker)
+        : marker + html);
     }
     return reply.code(503).type('text/plain; charset=utf-8').send('网页尚未构建。请在 _system 中运行 npm run build。');
   }
@@ -196,23 +245,24 @@ export async function createApp(options: AppOptions = {}) {
     }
     return sendIndex(reply);
   });
-  const papersRoot=path.join(workspaceRoot,'papers');
+  const papersRoot=portable?workspaceRoot:path.join(workspaceRoot,'papers');
   await fs.mkdir(papersRoot,{recursive:true});
   const watcher=options.watch===false ? null : watchDirectoryTree(papersRoot,{
     debounceMs:100,
-    ignore:(relative)=>{const parts=relative.split('/').filter(Boolean); return parts.some((part,index)=>part.startsWith('.') || (index>0 && ['build','submissions'].includes(part)));},
+    ignore:(relative)=>{const parts=relative.split('/').filter(Boolean); if (portable && parts[1]!=='写作') return true; return parts.some((part,index)=>part.startsWith('.') || (index>0 && ['build','submissions'].includes(part)));},
     onChange:(changedPaths)=>{
       for(const rel of changedPaths){
         const parts=rel.split('/').filter(Boolean);
         if(parts.length<2 || parts[0].startsWith('.'))continue;
-        const [id,...rest]=parts;
+        const [id,...rest]=portable?parts.slice(2):parts;
+        if (!id || !rest.length) continue;
         if(rest.join('/')==='project.json')emit({type:'project.changed',projectId:id});
         else fileChanged(id,rest.join('/'));
       }
     },
   });
   app.addHook('preClose',async()=>{ for(const client of clients) client.end(); clients.clear(); await watcher?.close(); });
-  app.addHook('onClose',async()=>{ await presentations.close();await workspace.close();await agents.close(); await builds.close(); });
+  app.addHook('onClose',async()=>{ await presentations.close();await workspace.close();await agents?.close(); await builds.close(); });
   return app;
 }
 const invoked = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
