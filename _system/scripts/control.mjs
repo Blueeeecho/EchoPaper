@@ -73,6 +73,9 @@ function runtimeEnvironment(root, runtime, external, port) {
     WORKBENCH_PORT: String(port),
     ECHOPAPER_EXTERNAL_HARNESS: external ? '1' : '0',
     ...(packaged && process.platform === 'darwin' ? {
+      // Archive helpers must leave the signed application bundle untouched.
+      PYTHONDONTWRITEBYTECODE: '1',
+      PYTHONNOUSERSITE: '1',
       ECHOPAPER_PYTHON_PATH: path.join(tools, 'python/bin/python3'),
       ECHOPAPER_GIT_PATH: '/usr/bin/git',
       TECTONIC_PATH: path.join(tools, 'tectonic/tectonic'),
