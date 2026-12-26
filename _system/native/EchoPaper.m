@@ -1,5 +1,4 @@
 #import <AppKit/AppKit.h>
-#include <math.h>
 
 @interface EchoPaperApp : NSObject <NSApplicationDelegate, NSWindowDelegate>
 @property(nonatomic,strong) NSWindow *window;
@@ -12,7 +11,6 @@
 @property(nonatomic,strong) NSTask *startup;
 @property(nonatomic) BOOL probing;
 @property(nonatomic) BOOL openAfterReady;
-@property(nonatomic) BOOL forceBrowserOpen;
 @property(nonatomic) BOOL openingBrowser;
 @property(nonatomic,strong) NSURL *workspaceAccessURL;
 @end
@@ -35,35 +33,37 @@
 - (void)applicationDidFinishLaunching:(NSNotification *)notification {
     [self stage:@"application launched"];
     [self buildMenus];
-    self.window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0,0,560,380) styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable backing:NSBackingStoreBuffered defer:NO];
-    self.window.title=@"EchoPaper";self.window.delegate=self;self.window.releasedWhenClosed=NO;
+    self.window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0,0,460,336) styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable backing:NSBackingStoreBuffered defer:NO];
+    self.window.title=@"EchoPaper 工作台";self.window.delegate=self;self.window.releasedWhenClosed=NO;
+    self.window.titleVisibility=NSWindowTitleHidden;
+    self.window.titlebarAppearsTransparent=YES;
     self.window.appearance=[NSAppearance appearanceNamed:NSAppearanceNameAqua];
-    self.window.backgroundColor=[NSColor colorWithRed:0.96 green:0.97 blue:0.99 alpha:1];
+    self.window.backgroundColor=[NSColor colorWithRed:0.98 green:0.976 blue:0.96 alpha:1];
     self.overlay=self.window.contentView;
     NSImageView *icon=[[NSImageView alloc] initWithFrame:NSZeroRect];
     icon.image=NSApp.applicationIconImage;
     icon.translatesAutoresizingMaskIntoConstraints=NO;
-    [NSLayoutConstraint activateConstraints:@[[icon.widthAnchor constraintEqualToConstant:76],[icon.heightAnchor constraintEqualToConstant:76]]];
+    [NSLayoutConstraint activateConstraints:@[[icon.widthAnchor constraintEqualToConstant:84],[icon.heightAnchor constraintEqualToConstant:84]]];
     NSTextField *title=[NSTextField labelWithString:@"EchoPaper"];
-    title.font=[NSFont systemFontOfSize:30 weight:NSFontWeightSemibold];
-    title.textColor=[NSColor colorWithRed:78.0/255 green:95.0/255 blue:135.0/255 alpha:1];
+    title.font=[NSFont systemFontOfSize:26 weight:NSFontWeightSemibold];
+    title.textColor=[NSColor colorWithRed:32.0/255 green:77.0/255 blue:121.0/255 alpha:1];
     self.status=[NSTextField labelWithString:@"正在检查本地服务…"];
     self.status.font=[NSFont systemFontOfSize:14];
-    self.address=[NSTextField labelWithString:@"本地论文写作与 LaTeX 工作台"];
+    self.address=[NSTextField labelWithString:@"本地科研工作台"];
     self.address.textColor=[NSColor secondaryLabelColor];self.address.selectable=YES;
     self.progress=[NSProgressIndicator new];self.progress.style=NSProgressIndicatorStyleSpinning;
     self.progress.controlSize=NSControlSizeSmall;
     self.openButton=[NSButton buttonWithTitle:@"打开工作台" target:self action:@selector(openInBrowser:)];
     self.openButton.bezelStyle=NSBezelStyleRounded;self.openButton.keyEquivalent=@"\r";self.openButton.enabled=NO;
     self.openButton.bezelColor=title.textColor;
-    self.openButton.toolTip=@"已打开时前置浏览器；网页已关闭时可从「文件」菜单重新打开网页。";
+    self.openButton.toolTip=@"在默认浏览器中打开当前工作区";
     NSButton *retry=[NSButton buttonWithTitle:@"重新检查" target:self action:@selector(reload:)];
-    NSButton *folder=[NSButton buttonWithTitle:@"文章目录" target:self action:@selector(openWorkspace:)];
+    NSButton *folder=[NSButton buttonWithTitle:@"打开文件夹" target:self action:@selector(openWorkspace:)];
     NSStackView *buttons=[NSStackView stackViewWithViews:@[self.openButton,retry,folder]];buttons.spacing=12;
-    NSTextField *hint=[NSTextField labelWithString:@"编辑与 PDF 预览将在浏览器中打开。"];
+    NSTextField *hint=[NSTextField labelWithString:@"退出启动台后，浏览器里的工作台仍可继续使用。"];
     hint.font=[NSFont systemFontOfSize:11];hint.textColor=[NSColor secondaryLabelColor];
     NSStackView *stack=[NSStackView stackViewWithViews:@[icon,title,self.status,self.address,self.progress,buttons,hint]];
-    stack.orientation=NSUserInterfaceLayoutOrientationVertical;stack.spacing=14;stack.translatesAutoresizingMaskIntoConstraints=NO;
+    stack.orientation=NSUserInterfaceLayoutOrientationVertical;stack.spacing=10;stack.translatesAutoresizingMaskIntoConstraints=NO;
     [self.overlay addSubview:stack];
     [NSLayoutConstraint activateConstraints:@[[stack.centerXAnchor constraintEqualToAnchor:self.overlay.centerXAnchor],[stack.centerYAnchor constraintEqualToAnchor:self.overlay.centerYAnchor]]];
     [self.window center];[self.window makeKeyAndOrderFront:nil];[NSApp activateIgnoringOtherApps:YES];
@@ -95,7 +95,6 @@
     [self item:application title:@"退出 EchoPaper" action:@selector(terminate:) key:@"q" target:NSApp modifiers:NSEventModifierFlagCommand];
     NSMenu *file = [self menu:@"文件" on:main];
     [self item:file title:@"打开工作台" action:@selector(openInBrowser:) key:@"o" target:self modifiers:NSEventModifierFlagCommand | NSEventModifierFlagShift];
-    [self item:file title:@"重新打开网页" action:@selector(reopenInBrowser:) key:@"" target:self modifiers:NSEventModifierFlagCommand];
     [self item:file title:@"打开文章工作目录" action:@selector(openWorkspace:) key:@"" target:self modifiers:NSEventModifierFlagCommand];
     [file addItem:[NSMenuItem separatorItem]];
     [self item:file title:@"关闭窗口" action:@selector(performClose:) key:@"w" target:nil modifiers:NSEventModifierFlagCommand];
@@ -113,41 +112,32 @@
     NSApp.mainMenu = main;
 }
 - (void)startWorkbench {
-    if (self.startup.running || self.probing) return;
+    if (self.startup || self.probing || self.openingBrowser || self.window.attachedSheet) return;
     self.progress.hidden=NO;self.openButton.enabled=NO;
     self.status.textColor=[NSColor labelColor];
     [self.progress startAnimation:nil];
     self.status.stringValue = @"正在启动本地论文工作台…";
     self.probing = YES;
     [self stage:@"health probe before startup"];
-    [self probeExistingWorkbench:^(NSURL *found){
+    [self probeExistingWorkbench:^(NSURL *found, NSString *problem){
         self.probing = NO;
-        if(found)[self showWorkbench:found];
+        if(problem)[self showStartupError:problem];
+        else if(found)[self showWorkbench:found];
         else [self prepareControllerStartup];
     }];
 }
 - (void)showWorkbench:(NSURL *)url {
-    self.workbenchURL=url;self.status.stringValue=@"● 本地服务运行中";
+    self.workbenchURL=url;self.status.stringValue=@"插件模式 · 本地服务运行中";
     self.status.textColor=[NSColor colorWithRed:0.17 green:0.40 blue:0.30 alpha:1];
     self.address.stringValue=url.absoluteString;
     [self.progress stopAnimation:nil];self.progress.hidden=YES;self.openButton.enabled=YES;
-    [self stage:@"service ready (checking alone does not open a browser)"];
-    if(self.openAfterReady){BOOL force=self.forceBrowserOpen;self.openAfterReady=NO;self.forceBrowserOpen=NO;[self presentWorkbench:force];}
+    [self stage:@"plugin workbench ready"];
+    if(self.openAfterReady){self.openAfterReady=NO;[self presentWorkbench];}
 }
-- (void)presentWorkbench:(BOOL)force {
+- (void)presentWorkbench {
     if(!self.workbenchURL || self.openingBrowser)return;
     NSURL *url=self.workbenchURL;
-    NSUserDefaults *defaults=[NSUserDefaults standardUserDefaults];
-    NSDictionary *sessions=[defaults dictionaryForKey:@"EchoPaperBrowserSessions"] ?: @{};
-    NSDictionary *record=sessions[self.workspace.path];
-    if(!force && [record isKindOfClass:[NSDictionary class]] && [record[@"url"] isEqual:url.absoluteString]){
-        NSRunningApplication *browser=[NSRunningApplication runningApplicationWithProcessIdentifier:[record[@"pid"] intValue]];
-        BOOL sameLaunch=browser && !browser.terminated && browser.launchDate && fabs(browser.launchDate.timeIntervalSince1970-[record[@"launch"] doubleValue])<1;
-        if(sameLaunch && [browser.bundleIdentifier isEqual:record[@"bundle"]] && [browser activateWithOptions:NSApplicationActivateIgnoringOtherApps]){
-            [self stage:@"existing browser activated without opening or reloading a tab"];
-            return;
-        }
-    }
+    // A running browser may have closed the workbench tab. Always request the URL.
     self.openingBrowser=YES;
     NSWorkspaceOpenConfiguration *configuration=[NSWorkspaceOpenConfiguration configuration];
     configuration.activates=YES;configuration.createsNewApplicationInstance=NO;
@@ -155,14 +145,11 @@
         dispatch_async(dispatch_get_main_queue(),^{
             self.openingBrowser=NO;
             if(error || !browser){self.status.stringValue=@"服务已运行，请复制地址在浏览器打开";[self stage:@"browser could not be opened"];return;}
-            NSMutableDictionary *updated=[([defaults dictionaryForKey:@"EchoPaperBrowserSessions"] ?: @{}) mutableCopy];
-            updated[self.workspace.path]=@{@"url":url.absoluteString,@"pid":@(browser.processIdentifier),@"launch":@(browser.launchDate.timeIntervalSince1970),@"bundle":browser.bundleIdentifier ?: @""};
-            [defaults setObject:updated forKey:@"EchoPaperBrowserSessions"];
-            [self stage:force ? @"new browser tab explicitly requested" : @"browser opened for the first time in this browser session"];
+            [self stage:@"plugin workbench opened in default browser"];
         });
     }];
 }
-- (void)probeExistingWorkbench:(void (^)(NSURL *))completion {
+- (void)probeExistingWorkbench:(void (^)(NSURL *, NSString *))completion {
     // Reuse the live service through HTTP first. This avoids touching protected
     // Desktop files when opening another window of an already-running workspace.
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0), ^{
@@ -171,22 +158,34 @@
         configuration.timeoutIntervalForResource = 1;
         NSURLSession *session = [NSURLSession sessionWithConfiguration:configuration];
         NSURL *found = nil;
+        NSString *problem = nil;
         for(NSInteger port=4173;port<4204;port++){
             NSURL *url = [NSURL URLWithString:[NSString stringWithFormat:@"http://127.0.0.1:%ld",(long)port]];
             dispatch_semaphore_t done = dispatch_semaphore_create(0);
-            __block BOOL matches = NO;
+            __block BOOL matches = NO, plugin = NO;
             NSURLSessionDataTask *task = [session dataTaskWithURL:[url URLByAppendingPathComponent:@"api/health"] completionHandler:^(NSData *data,NSURLResponse *response,NSError *error){
-                if(data && !error){NSDictionary *value = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];matches = [value isKindOfClass:[NSDictionary class]] && [value[@"workspaceRoot"] isEqual:self.workspace.path] && [value[@"ok"] boolValue];}
+                if(data && !error && [(NSHTTPURLResponse *)response statusCode]==200){
+                    NSDictionary *value = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
+                    matches = [value isKindOfClass:[NSDictionary class]] &&
+                        [value[@"workspaceRoot"] isEqual:self.workspace.path] && [value[@"ok"] isEqual:@YES];
+                    if(matches){
+                        NSDictionary *caps=value[@"capabilities"];
+                        plugin=[caps isKindOfClass:[NSDictionary class]] && [caps[@"externalHarness"] isEqual:@YES];
+                    }
+                }
                 dispatch_semaphore_signal(done);
             }];
             [task resume];
-            if(dispatch_semaphore_wait(done,dispatch_time(DISPATCH_TIME_NOW,1200*NSEC_PER_MSEC)) != 0)[task cancel];
-            if(matches){found=url;break;}
+            if(dispatch_semaphore_wait(done,dispatch_time(DISPATCH_TIME_NOW,1200*NSEC_PER_MSEC)) != 0){[task cancel];continue;}
+            if(!matches)continue;
+            if(plugin)found=[NSURL URLWithString:[url.absoluteString stringByAppendingString:@"/?plugin=1"]];
+            else problem=@"这个工作区正在使用独立模式。请先保存编辑并停止原有工作台，再点「重试」。";
+            break;
         }
         [session invalidateAndCancel];
         dispatch_async(dispatch_get_main_queue(), ^{
             [self stage:found ? @"health probe matched workspace" : @"health probe found no matching service"];
-            completion(found);
+            completion(found,problem);
         });
     });
 }
@@ -201,13 +200,13 @@
     self.status.stringValue = @"首次启动服务，请允许访问文章工作目录";
     NSOpenPanel *panel = [NSOpenPanel openPanel];
     panel.title=@"允许 EchoPaper 访问文章工作目录";
-    panel.message=@"选择「文章修改」文件夹，以便 EchoPaper 读取稿件并启动本地编译服务。后续将复用这次选择。";
+    panel.message=[NSString stringWithFormat:@"请选择「%@」文件夹。EchoPaper 将在这里启动本地工作台，并记住这次选择。",self.workspace.lastPathComponent];
     panel.prompt=@"允许访问";panel.canChooseFiles=NO;panel.canChooseDirectories=YES;panel.allowsMultipleSelection=NO;
     panel.directoryURL=self.workspace;
     [panel beginSheetModalForWindow:self.window completionHandler:^(NSModalResponse response){
         NSURL *url=panel.URL;
         if(response != NSModalResponseOK){[self.progress stopAnimation:nil];self.status.stringValue=@"已取消启动。使用「重新检查」可重试。";return;}
-        if(![url.path isEqual:self.workspace.path]){[self showStartupError:@"请选择应用对应的「文章修改」工作目录。若已移动目录，请先重新构建桌面应用以更新路径。"];return;}
+        if(![url.path isEqual:self.workspace.path]){[self showStartupError:[NSString stringWithFormat:@"请选取当前工作目录 %@。若已移动目录，请重新构建启动台。",self.workspace.path]];return;}
         self.workspaceAccessURL=url;[url startAccessingSecurityScopedResource];
         [self stage:@"workspace selected through system folder picker"];
         NSData *bookmark=[url bookmarkDataWithOptions:NSURLBookmarkCreationWithSecurityScope includingResourceValuesForKeys:nil relativeToURL:nil error:NULL];
@@ -232,7 +231,7 @@
     [[NSFileManager defaultManager] createFileAtPath:outputPath contents:[NSData data] attributes:@{NSFilePosixPermissions:@0600}];
     NSFileHandle *output=[NSFileHandle fileHandleForWritingAtPath:outputPath];
     task.executableURL = [NSURL fileURLWithPath:node];
-    task.arguments = @[script.path,@"start",@"--no-open"];
+    task.arguments = @[script.path,@"start",@"--plugin",@"--no-open"];
     // Node resolves the script's workspace from import.meta.url. Starting its
     // bootstrap in a protected Desktop cwd can block getcwd() before JS runs.
     task.currentDirectoryURL = [NSURL fileURLWithPath:NSHomeDirectory() isDirectory:YES];
@@ -250,9 +249,12 @@
         dispatch_async(dispatch_get_main_queue(), ^{
             if(self.startup != finished){[self stage:@"controller completion ignored after cancellation"];return;}
             self.startup=nil;
+            self.probing=YES;
             // Controller exit, not pipe EOF or localized stdout, drives readiness.
-            [self probeExistingWorkbench:^(NSURL *found){
-                if(found)[self showWorkbench:found];
+            [self probeExistingWorkbench:^(NSURL *found, NSString *problem){
+                self.probing=NO;
+                if(problem)[self showStartupError:problem];
+                else if(found)[self showWorkbench:found];
                 else [self showStartupError:text.length ? text : @"控制器已退出，但对应工作目录的服务未通过健康检查。请查看运行日志后重试。"];
             }];
         });
@@ -261,11 +263,11 @@
         NSError *failure = nil;
         if (![task launchAndReturnError:&failure]) { [self stage:[NSString stringWithFormat:@"controller launch failed: %@",failure.localizedDescription]];dispatch_async(dispatch_get_main_queue(), ^{self.startup = nil;[self showStartupError:failure.localizedDescription];});return; }
         [self stage:[NSString stringWithFormat:@"controller launched pid=%d",task.processIdentifier]];
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,45*NSEC_PER_SEC),dispatch_get_main_queue(), ^{
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,300*NSEC_PER_SEC),dispatch_get_main_queue(), ^{
             if(self.startup == task){
                 [self stage:@"controller readiness timed out"];
                 if(task.running)[task terminate];self.startup = nil;
-                [self showStartupError:@"启动超过45秒，已停止等待。请检查是否有系统文件访问许可提示，然后重试。运行日志位于工作目录的 _system/runtime/。"];
+                [self showStartupError:@"启动超过 5 分钟，已停止等待。请检查网络连接和文件访问许可后重试。"];
             }
         });
     });
@@ -287,10 +289,17 @@
 - (void)openWorkspace:(id)sender {[[NSWorkspace sharedWorkspace] openURL:self.workspace];}
 - (void)openReadme:(id)sender {[[NSWorkspace sharedWorkspace] openURL:[self.workspace URLByAppendingPathComponent:@"README.md"]];}
 - (void)openLogs:(id)sender {[[NSWorkspace sharedWorkspace] openURL:[self.workspace URLByAppendingPathComponent:@"_system/runtime" isDirectory:YES]];}
-- (void)openInBrowser:(id)sender {self.openAfterReady=YES;[self startWorkbench];}
-- (void)reopenInBrowser:(id)sender {self.openAfterReady=YES;self.forceBrowserOpen=YES;[self startWorkbench];}
+- (void)openInBrowser:(id)sender {
+    if(self.openingBrowser || self.window.attachedSheet)return;
+    self.openAfterReady=YES;
+    [self startWorkbench];
+}
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)sender {return YES;}
-- (BOOL)applicationShouldHandleReopen:(NSApplication *)sender hasVisibleWindows:(BOOL)flag {[self stage:@"app icon reopened: showing launcher only"];[self.window makeKeyAndOrderFront:nil];[NSApp activateIgnoringOtherApps:YES];[self startWorkbench];return YES;}
+- (BOOL)applicationShouldHandleReopen:(NSApplication *)sender hasVisibleWindows:(BOOL)flag {
+    [self.window makeKeyAndOrderFront:nil];
+    [self openInBrowser:nil];
+    return YES;
+}
 - (void)applicationWillTerminate:(NSNotification *)notification {if(self.startup.running)[self.startup terminate];[self.workspaceAccessURL stopAccessingSecurityScopedResource];/* The shared local server remains available to other windows. */}
 
 @end

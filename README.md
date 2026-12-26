@@ -41,6 +41,8 @@ cd EchoPaper
 
 **Easiest way**: double-click `启动工作台.command` on macOS or `启动工作台.bat` on Windows. To stop the server, use the matching `停止工作台` script. First launch (or moving between macOS and Windows) needs internet access to install the locked npm dependencies from `registry.npmmirror.com` and their platform binaries. If the browser doesn't open, use the local address printed by the launcher. It normally uses `http://127.0.0.1:4173`, but picks another port if needed.
 
+**Mac app icon** — Run `_system/scripts/build-macos-app.sh` once to install **EchoPaper 工作台** in your user Applications folder and create a desktop shortcut. Open the blue book icon to start or reuse this workspace in plugin mode. The workbench opens in your default browser. See the [macOS launcher guide](_system/native/README.md) for prerequisites and custom install paths.
+
 **Prefer the terminal?**
 
 ```sh
