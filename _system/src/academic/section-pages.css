@@ -241,12 +241,6 @@
 #root .academic-app .academic-library-page .reference-rows .reference-row-main:hover .reference-name {
   color: var(--accent);
 }
-#root .academic-app .academic-library-page .reference-rows .reference-number.is-cached {
-  background: #e6eff8;
-  color: var(--accent-text);
-  font-variant-numeric: tabular-nums;
-  box-shadow: inset 0 0 0 1px #c5d8e9;
-}
 
 @media (max-width: 720px) {
   #root .academic-app .presentation-directory > .presentations-heading { flex-flow: row wrap; justify-content: space-between; gap: 10px; }
