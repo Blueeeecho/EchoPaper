@@ -1,9 +1,10 @@
+import ResearchStageLabel from './ResearchStageLabel';
 import ResearchTextEditor from './ResearchTextEditor';
 import ResearchEntries,{type EvidenceSeed} from './ResearchEntries';
 import {academicPath} from './navigation';
 import ResearchNotes from './ResearchNotes';
 import {useEffect,useState,useRef,useCallback} from 'react';
-import {ArrowUpRight,BookOpen,FileText,ListChecks} from 'lucide-react';
+import {ArrowUpRight,BookOpen,FileText,ListChecks,FolderOpen} from 'lucide-react';
 import {RESEARCH_STAGES,RESEARCH_STAGE_OPTIONS,visibleResearchStage,type ResearchProgress,type ResearchTopic,type WorkspaceOverview,type ResearchStage} from '../../shared/workspace-types';
 import {api,json,prettyDate} from '../api';
 import HubDialog from './HubDialog';
@@ -40,9 +41,22 @@ export default function ResearchNotebook({section,notebookView,noteId,overview,t
   committed=true;await onRefresh();setEditing(undefined);onError('记录已保存');
  }catch(e:any){if(committed){setEditing(undefined);onError('记录已保存，页面刷新失败。请刷新工作台，不要重复提交。');}else setError(`${amending&&[404,405].includes(e.status)?'更正接口或记录不可用，请核对记录是否存在及后端是否已更新。':e.message} 本次输入仍保留，未自动覆盖其他修改。${e.status===409?'请重读当前记录并比较；不会自动重试。':''}`);}finally{setBusy(false);}}
  async function changeStage(value:ResearchStage){if(!topic||stageBusy||noteGuard.current&&!await noteGuard.current())return;setStageBusy(true);try{const current=(await api<{topics:ResearchTopic[]}>('/api/workspace/topics')).topics.find(item=>item.id===topic.id);if(!current)throw Error('课题已不存在，请重新读取。');await api(`/api/workspace/topics/${topic.id}`,json('PATCH',{expectedRevision:current.revision,stage:value}));await onRefresh();}catch(e:any){onError(e.message);}finally{setStageBusy(false);}}
- return <section className={`academic-page research-notebook research-notebook-${section}`}><div className="academic-page-heading"><div><div className="research-page-title"><h1>{page.title}</h1>{topic&&section!=='progress'&&<select className="research-notes-stage" aria-label="课题当前阶段" value={topic.stage?visibleResearchStage(topic.stage):''} disabled={stageBusy} onChange={event=>void changeStage(event.target.value as ResearchStage)}><option value="" disabled>尚未标注阶段</option>{RESEARCH_STAGE_OPTIONS.map(value=><option key={value} value={value}>{RESEARCH_STAGES[value]}</option>)}</select>}</div>{section!=='progress'&&<p>{notebook.description}</p>}</div></div>
+ return <section className={`academic-page research-notebook research-notebook-${section}`}><div className="academic-page-heading"><div><div className="research-page-title"><h1>{page.title}</h1>{topic&&section!=='progress'&&<select className="research-notes-stage" aria-label="课题当前阶段" value={topic.stage?visibleResearchStage(topic.stage):''} disabled={stageBusy} onChange={event=>void changeStage(event.target.value as ResearchStage)}><option value="" disabled>尚未标注阶段</option>{RESEARCH_STAGE_OPTIONS.map(value=><option key={value} value={value}>{RESEARCH_STAGES[value]}</option>)}</select>}</div>{section!=='progress'&&(topic
+  ? <p className="notebook-context"><FolderOpen size={14} aria-hidden="true"/>{topic.title}</p>
+  : <p>{notebook.description}</p>)}</div></div>
  {section==='progress'&&overview&&!topicId&&!topic&&<ProgressCalendar onNavigate={onNavigate} selectedDay={day} onSelectDay={value=>onNavigate(`/progress?${new URLSearchParams({... (topicId?{topic:topicId}:{}),day:value})}`)} onSavingChange={setCalendarBusy} topics={topics} onRefresh={onRefresh} onEditingChange={setCalendarDirty}/>}
- {!overview?<p role="status">正在读取课题…</p>:!topic?section==='progress'&&!topicId?null:<div className="academic-empty"><BookOpen size={30}/><h2>{topicId?'未找到指定课题':topics.length?'先选择要继续的课题':'先明确一个研究问题'}</h2><p>{topics.length?'在上方选择当前课题；系统不会自动切到另一课题。':'建立课题后，方案、证据和进度会保存在同一课题中，并可关联已有论文与资料。'}</p><button className="academic-primary" onClick={()=>onNavigate('/topics')}>进入问题与选题<ArrowUpRight size={14}/></button></div>:<>
+ {!overview?<p role="status">正在读取课题…</p>:!topic?section==='progress'&&!topicId?null:
+  <div className="notebook-topic-picker">
+   <h2>{topicId?'无法打开原课题':topics.length?'选择课题':'还没有课题'}{topics.length>0&&<small>{topics.length}</small>}</h2>
+   {topics.length>0?<div>{topics.map(item=>
+    <button key={item.id} onClick={()=>onNavigate(academicPath({section,topicId:item.id,notebookView,researchEntryId:entryId,entryRevision}))}>
+     <span className="notebook-topic-name"><FolderOpen size={17} aria-hidden="true"/>{item.title}</span>
+     <ResearchStageLabel stage={item.stage}/>
+     <small><BookOpen size={14} aria-hidden="true"/>{item.resourceIds.length} 份资料</small>
+     <ArrowUpRight size={16} aria-hidden="true"/>
+    </button>)}</div>
+    :<button className="academic-primary" onClick={()=>onNavigate('/topics')}>新建课题<ArrowUpRight size={14}/></button>}
+  </div>:<>
  {section==='progress'&&<ProgressCalendar onNavigate={onNavigate} selectedDay={day} onSelectDay={value=>onNavigate(`/progress?${new URLSearchParams({... (topicId?{topic:topicId}:{}),day:value})}`)} onSavingChange={setCalendarBusy} topics={[topic]} onRefresh={onRefresh} onEditingChange={setCalendarDirty}/>}
  {section==='progress'?<details className="research-history-records"><summary>逐条记录与历史更正</summary><div className="research-log">{topic.progressEntries?.length?[...topic.progressEntries].reverse().map(entry=><article key={entry.id} id={`progress-${entry.id}`}><time dateTime={entry.createdAt}>{prettyDate(entry.createdAt)}</time>{entry.amendsId&&<p>更正记录（不计为新增实验） · <a href={`#progress-${entry.amendsId}`} onClick={e=>{e.preventDefault();const node=document.getElementById(`progress-${entry.amendsId}`);node?.querySelector('details')?.setAttribute('open','');node?.scrollIntoView({block:'center'});}}>查看原记录</a></p>}{entry.supersededBy?<><p>已更正 · <a href={`#progress-${entry.supersededBy}`} onClick={e=>{e.preventDefault();document.getElementById(`progress-${entry.supersededBy}`)?.scrollIntoView({block:'center'});}}>查看后续版本</a></p><details><summary>查看保留的原文</summary><p>{entry.content}</p>{entry.nextStep&&<p>下一步：{entry.nextStep}</p>}</details></>:<><p>{entry.content}</p>{entry.nextStep&&<div><strong>下一步</strong><p>{entry.nextStep}</p></div>}<button className="academic-secondary" onClick={()=>amend(entry)}>更正记录</button></>}</article>):<div className="research-record-empty"><h2>{progress.empty}</h2><p>{progress.hint}</p><button className="academic-secondary" onClick={edit}>记录第一次进展</button></div>}</div></details>:<div className="notebook-layout">
   <nav className="notebook-tabs" role="tablist" aria-label="实验与结果">

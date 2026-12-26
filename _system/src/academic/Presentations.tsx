@@ -546,16 +546,18 @@ export default function Presentations({ presentationId, paperId, topic, initialS
       </footer>
     </form>
   </Dialog>;
-  if (!presentationId) return <section className="presentations-root">{header}{messages}{paperId && <section className="presentation-paper-context"><FileText size={17}/><div><h2>{currentPaper?.title || (paperError ? '论文不可用' : '正在读取论文…')}</h2>{paperError ? <p role="alert">{paperError}</p> : currentPaper && <p>主稿 {currentPaper.targets[0].main}</p>}<div className="presentation-paper-actions"><button className="presentation-button" onClick={() => onNavigate(`/papers/${encodeURIComponent(paperId)}/writing`)}>返回论文</button><button className="presentation-button" onClick={() => onNavigate('/presentations')}>全部汇报</button></div></div></section>}{readError && <div className="presentation-retry presentation-list-retry" role="alert"><span>{readError}</span><button className="presentation-button small" onClick={() => setLoadRevision(value => value + 1)}><RefreshCw size={13}/>重试列表</button></div>}{loading ? <div className="presentation-loading" role="status"><LoaderCircle className="presentation-spin"/>正在读取演示项目…</div> : visibleSummaries.length ? <div className="presentation-library">
+  if (!presentationId) return <section className="presentations-root presentation-directory">{header}{messages}{paperId && <section className="presentation-paper-context"><FileText size={17}/><div><h2>{currentPaper?.title || (paperError ? '论文不可用' : '正在读取论文…')}</h2>{paperError ? <p role="alert">{paperError}</p> : currentPaper && <p>主稿 {currentPaper.targets[0].main}</p>}<div className="presentation-paper-actions"><button className="presentation-button" onClick={() => onNavigate(`/papers/${encodeURIComponent(paperId)}/writing`)}>返回论文</button><button className="presentation-button" onClick={() => onNavigate('/presentations')}>全部汇报</button></div></div></section>}{readError && <div className="presentation-retry presentation-list-retry" role="alert"><span>{readError}</span><button className="presentation-button small" onClick={() => setLoadRevision(value => value + 1)}><RefreshCw size={13}/>重试列表</button></div>}{loading ? <div className="presentation-loading" role="status"><LoaderCircle className="presentation-spin"/>正在读取演示项目…</div> : visibleSummaries.length ? <div className="presentation-library">
     <div className="presentation-library-label">{visibleSummaries.length} 份演示</div>
-    <div className="presentation-deck-grid">{visibleSummaries.map(item=><button className="presentation-deck-card" key={item.id} onClick={()=>onNavigate(`/presentations/${encodeURIComponent(item.id)}${paperId?`?paper=${encodeURIComponent(paperId)}`:''}`)}>
-     <span className="presentation-deck-icon"><Presentation size={18}/></span>
-     <span className="presentation-deck-info">
+    <div className="presentation-deck-grid">{visibleSummaries.map(item=><button className="presentation-deck-card" data-draft={!item.slideCount} title={item.title} key={item.id} onClick={()=>onNavigate(`/presentations/${encodeURIComponent(item.id)}${paperId?`?paper=${encodeURIComponent(paperId)}`:''}`)}>
+     <span className="deck-cover">
+      <span><Presentation size={16}/>{item.slideCount ? `${item.slideCount} 页` : '暂无页面'}</span>
       <strong>{item.title}</strong>
-      <small>{item.slideCount} 页 · {languageLabels[item.language]} · {prettyDate(item.updatedAt)}</small>
+     </span>
+     <span className="presentation-deck-info">
+      <small>{languageLabels[item.language]} · {prettyDate(item.updatedAt)}</small>
       {item.latestJob&&<small className={`presentation-deck-job ${item.latestJob.status}`}>{statusLabels[item.latestJob.status]} · {item.latestJob.kind==='export'?'文件生成':item.latestJob.kind==='outline'?'大纲':'单页重写'}</small>}
      </span>
-     <ChevronRight className="presentation-deck-arrow" size={16}/>
+     <span className="presentation-deck-action">{item.slideCount?'继续编辑':'继续准备'}<ChevronRight className="presentation-deck-arrow" size={16}/></span>
     </button>)}</div>
    </div> : !readError && <div className="presentation-library-empty">
     <Presentation size={27}/>

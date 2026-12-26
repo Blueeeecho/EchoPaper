@@ -1,3 +1,4 @@
+import ResearchStageLabel from './ResearchStageLabel';
 import ResearchTextEditor from './ResearchTextEditor';
 import ResearchMap from './ResearchMap';
 import {RESEARCH_BASIS_TEMPLATE} from '../../shared/research-basis';
@@ -74,7 +75,7 @@ export default function Topics({initialTopicId,overview,papers,decks,onRefresh,o
   <div className="topic-hero-main">
    <div className="topic-hero-meta">
     <h1>{topic.title}</h1>
-    {topic.stage&&<span className="topic-stage">{RESEARCH_STAGES[topic.stage]}</span>}
+    {topic.stage&&<ResearchStageLabel stage={topic.stage}/>}
     {topic.archived&&<span className="topic-stage">已归档</span>}
    </div>
    {topic.description&&<p className="topic-question">{topic.description}</p>}
@@ -163,16 +164,20 @@ function TopicRow({topic,onOpen}:{topic:ResearchTopic;onOpen:()=>void}){
  const open=t.openIdeaCount??(notebook?.ideas.filter(idea=>(idea.kind==='question'||idea.kind==='hypothesis'||idea.kind==='todo')&&!idea.done).length||0);
  const keyRefs=t.keyRefCount??(notebook?.keyRefs.length||0);
  return <button ref={buttonRef} className="topic-directory-row" onClick={onOpen}>
+  <span className="topic-directory-heading-row">
+   <ResearchStageLabel stage={topic.stage}/>
+   <time dateTime={topic.updatedAt}>{prettyDate(topic.updatedAt)}</time>
+  </span>
   <span className="topic-directory-main">
-   <strong>{topic.title}</strong>
+   <strong title={topic.title}>{topic.title}</strong>
    {topic.description&&<span className="topic-directory-description">{topic.description}</span>}
    {latest&&<span className="topic-directory-idea"><b>{IDEA_KIND_LABELS[latest.kind]}</b> {latest.text.replace(/[#*_`>]/g,'').slice(0,120)}</span>}
   </span>
-  <span className="topic-directory-meta">
-   <span className="topic-stage">{topic.stage?RESEARCH_STAGES[topic.stage]:'未标注阶段'}</span>
-   <span>{topic.resourceIds.length} 份资料{keyRefs>0&&` · ${keyRefs} 篇重点文献`}{open>0&&` · ${open} 个待解决问题`}</span>
-   <time dateTime={topic.updatedAt}>{prettyDate(topic.updatedAt)}</time>
+  <span className="topic-directory-footer">
+   <span><BookOpen size={14} aria-hidden="true"/>{topic.resourceIds.length} 份资料</span>
+   {keyRefs>0&&<span>{keyRefs} 篇重点文献</span>}
+   {open>0&&<span className="topic-open-questions">{open} 个待解决问题</span>}
+   <ChevronRight size={16} aria-hidden="true"/>
   </span>
-  <ChevronRight size={15}/>
  </button>;
 }

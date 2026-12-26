@@ -105,3 +105,74 @@
   #root .academic-app .work-calendar { max-width: none; }
   #root .academic-app .daily-report > header { flex-wrap: wrap; gap: 5px 10px; }
 }
+
+/* The calendar picks a date. The adjacent page holds that day's work. */
+#root .academic-app .progress-calendar > :is(.work-calendar, .daily-report) {
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  background: var(--bg-surface);
+}
+#root .academic-app .progress-calendar .work-calendar h2 {
+  color: var(--section-ink);
+  font: 650 19px/1.35 var(--font-sans);
+}
+#root .academic-app .progress-calendar .work-calendar-days > button[aria-pressed=true] {
+  color: white;
+  background: var(--accent);
+  border-color: var(--accent);
+}
+#root .academic-app .progress-calendar .work-calendar-days > button[aria-pressed=true] > span { color: inherit; }
+#root .academic-app .progress-calendar .work-calendar-days > button.outside:not([aria-pressed=true]) {
+  color: #777c84;
+}
+#root .academic-app .progress-calendar .daily-report > header {
+  padding: 16px 18px;
+  border: none;
+  background: linear-gradient(110deg, #193954, #244f79);
+  color: white;
+}
+#root .academic-app .progress-calendar .daily-title h2 {
+  font: 650 21px/1.4 var(--font-sans);
+  color: white;
+  margin-inline: 6px;
+}
+#root .academic-app .progress-calendar .daily-title h2 small,
+#root .academic-app .progress-calendar .daily-report .daily-save-state { color: #dae9f8; }
+#root .academic-app .progress-calendar .daily-title button,
+#root .academic-app .progress-calendar button.daily-export {
+  color: white;
+  background: #ffffff0c;
+  border: 1px solid #ffffff48;
+  border-radius: 6px;
+}
+#root .academic-app .progress-calendar button.daily-export { padding: 0 10px; }
+#root .academic-app .progress-calendar .daily-report > header button:hover { background: #ffffff20; }
+#root .academic-app .progress-calendar .daily-report .daily-topic-choice {
+  padding: 13px 18px;
+  background: #f2f6fa;
+  color: var(--text-secondary);
+}
+#root .academic-app .progress-calendar .daily-report h3 {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  color: var(--section-ink);
+  font-size: 16px;
+}
+.daily-report-section h3 svg { color: var(--accent); }
+#root .academic-app .progress-calendar .daily-report-section h3 > span {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--section-muted);
+  font-variant-numeric: tabular-nums;
+}
+#root .academic-app .daily-report-section .daily-empty {
+  margin: 0;
+  padding: 4px 0 6px 25px;
+  color: var(--section-muted);
+  font-size: 13px;
+}
+#root .academic-app .progress-calendar .daily-report > header button:focus-visible {
+  outline: 2px solid white;
+  outline-offset: 2px;
+}

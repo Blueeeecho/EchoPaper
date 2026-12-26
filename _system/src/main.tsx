@@ -6,5 +6,6 @@ import './styles/base.css';
 import './styles.css';
 import './academic/research-workflow.css';
 import './design-system.css';
+import './academic/section-pages.css';
 
 createRoot(document.getElementById('root')!).render(<React.StrictMode><AcademicHub /></React.StrictMode>);

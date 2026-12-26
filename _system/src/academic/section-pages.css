@@ -1,0 +1,292 @@
+/* Shared hierarchy for workbench sections. Keep the home layout, writing
+   editor, document reader and slide canvas independent of directory styles. */
+#root .academic-app :is(.topic-workspace-page, .research-notebook, .paper-list-v2, .presentation-directory) {
+  --section-ink: #1c2c40;
+  --section-muted: #626b78;
+  --section-gutter: clamp(16px, 3vw, 42px);
+}
+#root .academic-app :is(.academic-page.topic-workspace-page, .academic-page.research-notebook, .project-library.paper-list-v2) {
+  max-width: none;
+  padding-top: clamp(16px, 2.4vw, 28px);
+  padding-inline: max(var(--section-gutter), (100% - 1280px) / 2);
+}
+#root .academic-app .presentation-directory > :is(.presentations-heading, .presentation-library) {
+  max-width: none;
+  padding-inline: max(var(--section-gutter), (100% - 1280px) / 2);
+}
+#root .academic-app :is(.topic-workspace-page, .research-notebook) > .academic-page-heading,
+#root .academic-app .project-library.paper-list-v2 .paper-list-head,
+#root .academic-app .presentation-directory > .presentations-heading {
+  align-items: center;
+  padding-bottom: 0;
+  margin-bottom: 18px;
+  border-bottom: none;
+}
+#root .academic-app :is(.topic-workspace-page, .research-notebook) > .academic-page-heading h1,
+#root .academic-app .project-library.paper-list-v2 .paper-list-head h1,
+#root .academic-app .presentation-directory > .presentations-heading h1 {
+  margin: 0;
+  color: var(--section-ink);
+  font: 650 clamp(24px, 2.1vw, 30px)/1.25 var(--font-serif);
+  letter-spacing: -.02em;
+}
+#root .academic-app .presentation-directory > .presentation-library { padding-top: 0; }
+#root .academic-app .topic-heading-actions { flex-wrap: wrap; }
+#root .academic-app .topic-heading-actions .topic-archive-tabs { margin: 0; }
+#root .academic-app :is(.topic-archive-tabs, .notebook-tabs, .paper-filter-pills) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  align-items: center;
+  border: 0;
+}
+#root .academic-app :is(.topic-archive-tabs, .notebook-tabs, .paper-filter-pills) > button {
+  display: inline-flex;
+  gap: 7px;
+  align-items: center;
+  justify-content: center;
+  padding: 0 12px;
+  min-height: 34px;
+  border: none;
+  border-radius: 7px;
+  color: var(--text-secondary);
+  font: 550 13px/1.4 var(--font-sans);
+  box-shadow: none;
+}
+#root .academic-app :is(.topic-archive-tabs, .notebook-tabs, .paper-filter-pills) > button:hover {
+  background: var(--bg-subtle);
+}
+#root .academic-app :is(.topic-archive-tabs, .notebook-tabs, .paper-filter-pills) > button:is(.active, [aria-selected=true], [aria-pressed=true]) {
+  background: var(--accent);
+  color: white;
+}
+#root .academic-app :is(.topic-archive-tabs, .paper-filter-pills) > button:is(.active, [aria-pressed=true]) :is(span, small) {
+  color: white;
+  background: #ffffff24;
+  padding: 1px 6px;
+  border-radius: 5px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Topic stage stays readable without colour. */
+.research-stage-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  justify-self: start;
+  flex-shrink: 0;
+  padding: 4px 8px;
+  font: 550 12px/1.45 var(--font-sans);
+  border-radius: 6px;
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+}
+.research-stage-label[data-stage=ideation] { color: #81551f; background: #fbf0dd; }
+.research-stage-label[data-stage=experiments] { color: #21605b; background: #e6f2ed; }
+.research-stage-label[data-stage=writing] { color: var(--accent); background: var(--accent-tint); }
+/* A compact notebook index leaves room for the record and evidence editors. */
+.notebook-topic-picker {
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  border-radius: 12px;
+  overflow: auto;
+  container: notebook-picker / inline-size;
+}
+.notebook-topic-picker h2 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  padding: 16px 20px;
+  font: 650 16px/1.4 var(--font-sans);
+  color: var(--section-ink);
+  background: #f2f5f9;
+}
+.notebook-topic-picker h2 small {
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--accent-text);
+  padding: 1px 7px;
+  border-radius: 6px;
+  background: #e0e9f4;
+}
+.notebook-topic-picker > .academic-primary { margin: 20px; }
+#root .academic-app .notebook-topic-picker > div > button {
+  width: 100%;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 110px 96px 16px;
+  gap: 12px;
+  align-items: center;
+  padding: 16px 20px;
+  text-align: start;
+  border: 0;
+  border-top: 1px solid var(--border-subtle);
+  border-radius: 0;
+  background: transparent;
+  color: var(--section-ink);
+  cursor: pointer;
+}
+#root .academic-app .notebook-topic-picker > div > button:is(:hover, :focus-visible) {
+  background: #f6f9fc;
+  color: var(--accent);
+  outline-offset: -3px;
+}
+.notebook-topic-name, .notebook-topic-picker button small, .research-notebook .notebook-context {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+.notebook-topic-name { font: 600 15px/1.5 var(--font-sans); }
+.notebook-topic-picker .notebook-topic-name svg, .notebook-context svg {
+  flex-shrink: 0;
+  color: var(--accent);
+}
+.notebook-topic-picker button small { color: var(--section-muted); font-size: 12.5px; }
+#root .academic-app .research-notebook .academic-page-heading .notebook-context {
+  display: flex;
+  color: var(--text-secondary);
+  font-size: 13.5px;
+  margin-top: 7px;
+}
+#root .academic-app .research-notes-workspace .research-note-row[aria-current=page] {
+  background: #e4edf7;
+  color: var(--accent-text);
+  box-shadow: inset 3px 0 var(--accent);
+}
+#root .academic-app .research-notes-workspace .research-note-rename {
+  font-weight: 650;
+  font-size: 15px;
+  color: var(--section-ink);
+}
+@container notebook-picker (width < 580px) {
+  #root .academic-app .notebook-topic-picker > div > button {
+    grid-template-columns: auto 1fr 16px;
+    padding: 14px;
+    gap: 10px;
+  }
+  .notebook-topic-name { grid-column: 1 / 3; }
+  .notebook-topic-picker button > svg { grid-area: 1 / 3 / 3; }
+}
+
+/* Put the destination by the page title and keep processing feedback in place. */
+#root .academic-app .academic-library-page > .academic-page-heading {
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  padding-bottom: 0;
+  margin-bottom: 16px;
+}
+.academic-library-page .library-title {
+  flex: 1 1 290px;
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 3px 16px;
+}
+#root .academic-app .academic-library-page .library-title .library-destination {
+  margin: 0;
+  color: var(--section-muted);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+#root .academic-app .academic-library-page .library-document-head {
+  gap: 5px 12px;
+  padding: 5px 14px;
+  border-radius: 11px 11px 0 0;
+  background: #f0f4f8;
+  border: 1px solid #dbe2eb;
+  border-bottom: 0;
+}
+#root .academic-app .academic-library-page .library-document-head > .library-view-tabs {
+  flex: 1 1 auto;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  gap: 3px;
+  scrollbar-width: thin;
+}
+#root .academic-app .library-document-head .library-view-tabs button {
+  white-space: nowrap;
+  flex: none;
+  gap: 5px;
+  height: 33px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  font-size: 13px;
+}
+#root .academic-app .library-document-head .library-view-tabs button:hover { background: var(--bg-surface); }
+#root .academic-app .library-document-head .library-view-tabs button[aria-selected=true] {
+  color: white;
+  background: var(--accent);
+}
+#root .academic-app .library-document-head .library-view-tabs button[aria-selected=true] small { color: #ebf4ff; }
+#root .academic-app .academic-library-page .library-document-head > .academic-file-toolbar {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: auto;
+  align-items: center;
+  min-height: 34px;
+  padding: 2px 0;
+  background: none;
+  border: 0;
+  gap: 6px;
+}
+#root .academic-app .academic-library-page .library-document-head .library-toolbar-spacer { display: block; flex: 1; }
+#root .academic-app .academic-library-page .reference-rows .reference-name {
+  color: var(--section-ink);
+  font-size: 14.5px;
+  font-weight: 630;
+}
+#root .academic-app .academic-library-page .reference-rows .reference-row-main:hover .reference-name {
+  color: var(--accent);
+}
+#root .academic-app .academic-library-page .reference-rows .reference-number.is-cached {
+  background: #e6eff8;
+  color: var(--accent-text);
+  font-variant-numeric: tabular-nums;
+  box-shadow: inset 0 0 0 1px #c5d8e9;
+}
+
+@media (max-width: 720px) {
+  #root .academic-app .presentation-directory > .presentations-heading { flex-flow: row wrap; justify-content: space-between; gap: 10px; }
+  #root .academic-app .academic-library-page .library-title { flex-basis: 100%; }
+  #root .academic-app .academic-library-page .library-document-head { padding-inline: 9px; }
+  #root .academic-app .academic-library-page .library-heading-actions { max-width: 100%; }
+  #root .academic-app .topic-directory-row { padding: 14px; }
+  .presentation-deck-card .deck-cover { min-height: 112px; padding: 14px; }
+}
+
+/* Backup and service settings keep their own forms and warning colours. */
+#root :is(.academic-dialog:has(> .academic-backups), .model-settings-dialog) > header {
+  background: #f1f5f9;
+  border-bottom: 1px solid #dae3ed;
+}
+#root :is(.academic-dialog:has(> .academic-backups), .model-settings-dialog) > header h2 {
+  margin: 0;
+  font: 650 22px/1.35 var(--font-serif);
+  color: #1c2c40;
+}
+#root .academic-dialog .academic-backups { padding: 0; }
+#root .academic-backups .backups-scope > summary { color: var(--accent-text); font-weight: 600; }
+#root .academic-backups .backups-boundary { border: 0; background: var(--bg-subtle); border-radius: 8px; }
+#root .academic-backups .backups-list article { border-radius: 10px; padding: 14px 16px; }
+#root .academic-backups .backups-list article strong { font-size: 15px; color: #1c2c40; }
+#root .model-settings-dialog .model-settings-symbol {
+  color: white;
+  background: var(--accent);
+  border-radius: 9px;
+}
+#root .model-settings-dialog .model-settings-tabs {
+  padding-block: 6px;
+  gap: 6px;
+  flex-wrap: wrap;
+  height: auto;
+}
+#root .model-settings-dialog .model-settings-tabs > button { padding: 8px 12px; border-radius: 7px; }
+#root .model-settings-dialog .model-settings-tabs > button.active { background: var(--accent); color: white; }
+#root .model-settings-dialog .model-settings-tabs > button.active::after { content: none; }
+#root .model-settings-dialog .ocr-engine-choices button[aria-pressed=true] {
+  background: var(--accent-tint);
+  box-shadow: inset 3px 0 var(--accent);
+}

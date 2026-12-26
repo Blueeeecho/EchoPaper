@@ -10,3 +10,105 @@
 @media(max-width:620px){.library-sidebar{width:165px;padding:20px 9px}.library-main{padding:25px 14px}.library-project-row{padding:17px 12px}.library-file-icon{display:none}.library-search input{width:135px}.library-sort{display:none}.library-project-title{font-size:13px}.library-project-meta>span:nth-child(2){display:none}.library-topbar{padding:0 17px}.library-topbar>span{display:none}}
 
 .library-topbar>.library-settings-button{margin-left:auto}.library-topbar>.library-settings-button+.icon-button{margin-left:0}
+
+/* The library scrolls independently of the writing editor. Keep very long
+   project names from setting the intrinsic width of the whole application. */
+#root .academic-app .project-library.paper-list-v2 {
+  width: 100%;
+  min-width: 0;
+  container: paper-directory / inline-size;
+}
+#root .academic-app .paper-list-v2 .library-layout { display: flex; min-width: 0; }
+#root .academic-app .paper-list-v2 .library-projects { overflow: visible; }
+#root .academic-app .paper-list-v2 .library-project-info button.library-project-title {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+#root .academic-app .paper-list-v2 .library-project-meta { overflow-wrap: anywhere; }
+@container paper-directory (width < 600px) {
+  #root .academic-app .paper-list-v2 .library-project-row {
+    flex-wrap: wrap;
+    padding: 12px;
+    gap: 8px;
+  }
+  #root .academic-app .paper-list-v2 .library-file-icon { display: none; }
+  #root .academic-app .paper-list-v2 .library-project-info { flex: 1 0 100%; }
+  #root .academic-app .paper-list-v2 .library-row-menu { margin-left: auto; }
+  #root .academic-app .paper-list-v2 .library-controls { width: 100%; max-width: 100%; }
+  #root .academic-app .paper-list-v2 .library-search { min-width: 0; flex-basis: 100%; }
+}
+
+#root .academic-app .paper-list-v2 .library-main { scrollbar-gutter: stable; }
+
+/* Return to the last active paper. */
+.writing-priorities {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+}
+.writing-priorities:not(:empty) { margin-bottom: 18px; }
+#root .academic-app .writing-priorities .paper-resume {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+  padding: 18px 22px;
+  border: none;
+  border-radius: 12px;
+  color: white;
+  background: linear-gradient(118deg, #19344f, #214d78);
+  text-align: start;
+  cursor: pointer;
+}
+.paper-resume .research-surface {
+  position: absolute;
+  z-index: -1;
+  right: -6%;
+  bottom: -18%;
+  width: min(60%, 340px);
+  color: #a3c7eb;
+  opacity: .34;
+  mask-image: linear-gradient(100deg, transparent, black 90%);
+  pointer-events: none;
+}
+.paper-resume :is(.resume-label, .resume-action) {
+  display: inline-flex;
+  gap: 7px;
+  align-items: center;
+  font-size: 13px;
+}
+.paper-resume .resume-label { color: #d8e7f6; }
+.paper-resume strong {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  font: 600 20px/1.3 var(--font-serif);
+}
+.paper-resume .resume-action {
+  margin-top: auto;
+  border-radius: 6px;
+  padding: 6px 12px;
+  background: var(--bg-surface);
+  color: var(--accent-text);
+  font-weight: 600;
+}
+.paper-resume:hover .resume-action { background: #deebfb; }
+#root .academic-app .project-library.paper-list-v2 .library-projects { border-radius: 12px; }
+#root .academic-app .paper-list-v2 .library-project-title { color: var(--section-ink); line-height: 1.48; }
+#root .academic-app .paper-list-v2 .library-project-meta { color: var(--section-muted); }
+@container paper-directory (min-width: 640px) {
+  #root .academic-app .writing-priorities .paper-resume {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 5px 28px;
+    align-items: center;
+  }
+  .writing-priorities .resume-action { grid-area: 1 / 2 / 3; }
+  .paper-resume .resume-action { margin-top: 0; }
+}
