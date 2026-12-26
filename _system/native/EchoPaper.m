@@ -110,6 +110,7 @@ static NSString * const PreviousBookmarkKey = @"EchoPaperWorkspaceAccess";
     [self buildWindow];
     self.initialWorkspaceURL = [self workspaceAtLaunch];
     if (self.initialWorkspaceURL) [self startWorkspace:self.initialWorkspaceURL create:NO restore:NO];
+    else [self showLauncher];
 }
 
 - (NSButton *)button:(NSString *)title action:(SEL)action {
@@ -178,6 +179,12 @@ static NSString * const PreviousBookmarkKey = @"EchoPaperWorkspaceAccess";
     ]];
     [self refreshButtons];
     [self.window center];
+}
+
+// On a normal reopen the browser gets the first visible window. Keep the
+// launcher available through the Dock and present it for user decisions.
+- (void)showLauncher {
+    if (self.window.miniaturized) [self.window deminiaturize:nil];
     [self.window makeKeyAndOrderFront:nil];
     [NSApp activateIgnoringOtherApps:YES];
 }
@@ -264,6 +271,7 @@ static NSString * const PreviousBookmarkKey = @"EchoPaperWorkspaceAccess";
 
 - (void)chooseWorkspaceForCreation:(BOOL)create restore:(BOOL)restore {
     if (self.startup || self.migrationFlow || self.window.attachedSheet) return;
+    [self showLauncher];
     NSOpenPanel *panel = [NSOpenPanel openPanel];
     panel.title = create ? @"新建 EchoPaper 工作区" : @"打开 EchoPaper 工作区";
     panel.message = create ? @"请选择一个空文件夹，也可以在此新建文件夹。" : @"请选择 EchoPaper 工作区或其中一个科研项目的文件夹。";
@@ -315,6 +323,7 @@ static NSString * const PreviousBookmarkKey = @"EchoPaperWorkspaceAccess";
 
 - (void)migrateWorkspace:(id)sender {
     if (self.startup || self.openingBrowser || self.window.attachedSheet || self.migrationFlow || ![self isLegacyWorkspace]) return;
+    [self showLauncher];
     self.migrationFlow = YES;
     [self runMigrationFrom:self.workspaceURL to:nil fingerprint:nil];
 }
@@ -557,6 +566,7 @@ static NSString * const PreviousBookmarkKey = @"EchoPaperWorkspaceAccess";
 }
 
 - (void)showFailure:(NSString *)message {
+    [self showLauncher];
     [self.pendingAccessURL stopAccessingSecurityScopedResource];
     self.pendingAccessURL = nil;
     [self.progress stopAnimation:nil];
@@ -583,6 +593,7 @@ static NSString * const PreviousBookmarkKey = @"EchoPaperWorkspaceAccess";
             if (error) {
                 self.status.stringValue = @"服务已运行，请在浏览器打开以下地址。";
                 self.address.stringValue = self.workbenchURL.absoluteString;
+                [self showLauncher];
             }
         });
     }];
@@ -618,8 +629,7 @@ static NSString * const PreviousBookmarkKey = @"EchoPaperWorkspaceAccess";
     return self.migrationFlow ? NSTerminateCancel : NSTerminateNow;
 }
 - (BOOL)applicationShouldHandleReopen:(NSApplication *)sender hasVisibleWindows:(BOOL)visible {
-    [NSApp activateIgnoringOtherApps:YES];
-    [self.window makeKeyAndOrderFront:nil];
+    [self showLauncher];
     return YES;
 }
 
