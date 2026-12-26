@@ -2,7 +2,7 @@ import {useCallback, useEffect, useRef, useState} from 'react';
 import {Check, LoaderCircle, RefreshCw, Send} from 'lucide-react';
 import {hostTaskLabels, type HostChoices, type HostReceipt, type HostTask} from '../../shared/host-handoff';
 import {api, ApiError} from '../api';
-import {hostRequestEvent, reviewFocus, reviewRequest, type ReviewFocus} from '../hostHandoff';
+import {hostRequestEvent, reviewFocus, reviewRequest, type HostRequest, type ReviewFocus} from '../hostHandoff';
 import HubDialog from './HubDialog';
 import './host-task.css';
 
@@ -24,7 +24,7 @@ const hosts = [
   {id:'antigravity', label:'Antigravity', mode:'打开待发送草稿', action:'打开草稿', receipt:'draft'},
 ] as const;
 type Host = typeof hosts[number]['id'];
-type Dialog = { original:HostTask; focus:ReviewFocus; task: HostTask; choices?: HostChoices; error?: string; receipt?: HostReceipt; attempted?:boolean };
+type Dialog = { original:HostRequest; focus:ReviewFocus; task: HostTask; choices?: HostChoices; error?: string; receipt?: HostReceipt; attempted?:boolean };
 
 export async function sendHostTask(task: HostTask, target: string, ticket: string) {
   const expected = hosts.find(h => h.id === 'codex' ? /^codex:.+/.test(target) : h.id === target)?.receipt;
@@ -49,7 +49,7 @@ export default function HostTaskDialog() {
   const submitted = useRef<string | undefined>(undefined);
   const generation = useRef(0);
 
-  const lookup=useCallback((original:HostTask,focus:ReviewFocus='general',preserve?:string)=>{
+  const lookup=useCallback((original:HostRequest,focus:ReviewFocus='general',preserve?:string)=>{
     if (busy.current) return;
     const version = ++generation.current;
     const task=reviewRequest(original,focus);
@@ -75,7 +75,7 @@ export default function HostTaskDialog() {
     });
   },[]);
   useEffect(() => {
-    const requested=(event: Event)=>lookup((event as CustomEvent<HostTask>).detail);
+    const requested=(event: Event)=>lookup((event as CustomEvent<HostRequest>).detail);
     window.addEventListener(hostRequestEvent, requested);
     return () => { generation.current++; window.removeEventListener(hostRequestEvent, requested); };
   }, [lookup]);
@@ -112,40 +112,44 @@ export default function HostTaskDialog() {
   }
 
   return <HubDialog title={hostTaskLabels[task.kind]} onClose={close} closeDisabled={sending}>
-    <div className="academic-form ep-host-task">
-      {task.kind==='review'&&!dialog.attempted&&<label className="ep-review-mode">审阅重点
-        <select aria-label="审阅重点" value={focus} disabled={sending||loading}
-          onChange={e=>lookup(original,e.target.value as ReviewFocus,target)}>
-          {Object.entries(reviewFocus).map(([value,mode])=><option key={value} value={value}>{mode.label}</option>)}
-        </select>
-      </label>}
-      {loading && <p role="status"><LoaderCircle className="spin" size={15}/> 正在查找本工作区的宿主会话…</p>}
-      {!loading&&!receipt&&!dialog.attempted&&<>
-        <div className="ep-host-choice-head"><strong>本机宿主</strong>
-          <button type="button" disabled={sending} onClick={()=>lookup(original,focus,target)}><RefreshCw size={13}/>重新检测</button>
-        </div>
-        {choices&&!available.length&&<p role="status">暂未找到可用目标。可在 Codex 中打开当前工作区并开始会话，或检查本机 T3 Code、Orca 命令和 Antigravity 应用。</p>}
-        {available.length>0&&<fieldset className="ep-host-options" aria-label="选择宿主" disabled={sending}>
-          {available.map(h=><label key={h.id} className={host===h.id?'is-selected':''}>
-            <input type="radio" name="ep-host" checked={host===h.id} onChange={()=>choose(h.id)}/>
-            <span><strong>{h.label}</strong><small>{h.mode}</small></span>
-          </label>)}
-        </fieldset>}
-        {host==='codex'&&<label>Codex 会话
-          <select aria-label="目标会话" value={target} disabled={sending} onChange={e=>setTarget(e.target.value)}>
-            <option value="" disabled>选择当前工作区的会话</option>
-            {sessions.map(item=><option key={item.id} value={item.id}>{item.label.replace(/^Codex · /,'')}</option>)}
+    <div className="ep-host-task">
+      <div className="academic-form">
+        {task.kind==='review'&&!dialog.attempted&&<label className="ep-review-mode">审阅重点
+          <select aria-label="审阅重点" value={focus} disabled={sending||loading}
+            onChange={e=>lookup(original,e.target.value as ReviewFocus,target)}>
+            {Object.entries(reviewFocus).map(([value,mode])=><option key={value} value={value}>{mode.label}</option>)}
           </select>
         </label>}
-      </>}
-      {(dialog.attempted||receipt)&&selected&&<p className="ep-host-receiver">{selected.label}</p>}
-      <p className="ep-host-task-label">任务内容</p>
-      <pre tabIndex={0}>{task.text}</pre>
-      {receipt ? <p role="status"><Check size={16}/> {receipts[receipt]}</p> :
-       error ? <p role="alert">{error}</p> :
-       target === 'antigravity' ? <p>仅打开预填草稿，需在 Antigravity 中核对工作区并发送。</p> :
-       !available.length ? null :
-       <p>仅发送上方文字。所选宿主按自身权限访问材料、执行任务并回复。</p>}
+        {loading && <p role="status"><LoaderCircle className="spin" size={15}/> 正在查找本工作区的宿主会话…</p>}
+        {!loading&&!receipt&&!dialog.attempted&&<>
+          <div className="ep-host-choice-head"><strong>本机宿主</strong>
+            <button type="button" disabled={sending} onClick={()=>lookup(original,focus,target)}><RefreshCw size={13}/>重新检测</button>
+          </div>
+          {choices&&!available.length&&<p role="status">暂未找到可用目标。可在 Codex 中打开当前工作区并开始会话，或检查本机 T3 Code、Orca 命令和 Antigravity 应用。</p>}
+          {available.length>0&&<fieldset className="ep-host-options" aria-label="选择宿主" disabled={sending}>
+            {available.map(h=><label key={h.id} className={host===h.id?'is-selected':''}>
+              <input type="radio" name="ep-host" checked={host===h.id} onChange={()=>choose(h.id)}/>
+              <span><strong>{h.label}</strong><small>{h.mode}</small></span>
+            </label>)}
+          </fieldset>}
+          {host==='codex'&&<label>Codex 会话
+            <select aria-label="目标会话" value={target} disabled={sending} onChange={e=>setTarget(e.target.value)}>
+              <option value="" disabled>选择当前工作区的会话</option>
+              {sessions.map(item=><option key={item.id} value={item.id}>{item.label.replace(/^Codex · /,'')}</option>)}
+            </select>
+          </label>}
+        </>}
+        {(dialog.attempted||receipt)&&selected&&<p className="ep-host-receiver">{selected.label}</p>}
+        <p className="ep-host-task-label">任务内容</p>
+        <pre tabIndex={0}>{task.text}</pre>
+      </div>
+      <div className="ep-host-note">
+        {receipt ? <p role="status"><Check size={16}/> {receipts[receipt]}</p> :
+         error ? <p role="alert">{error}</p> :
+         target === 'antigravity' ? <p>仅打开预填草稿，需在 Antigravity 中核对工作区并发送。</p> :
+         !available.length ? null :
+         <p>只发送上方文字。宿主按已有权限读取资料并回复。</p>}
+      </div>
       <footer>
         <button type="button" className="academic-secondary" disabled={sending} onClick={close}>{done ? '关闭' : '取消'}</button>
         {!done && !!available.length && <button type="button" className="academic-primary" disabled={sending || !selected} onClick={() => void send()}>

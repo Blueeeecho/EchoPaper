@@ -119,6 +119,43 @@ test('multiple papers require a choice, and the destination alone cannot save a 
  await expect(button(page,'研究菜单')).toBeVisible();
  await expect(modal).toHaveCount(0);
 });
+test('format review follows only the selected entry and stays an explicit preview',async({page})=>{
+ let sends=0;
+ await page.route('**/api/host/targets',route=>{
+  const payload=route.request().postDataJSON();
+  expect(Object.keys(payload).sort()).toEqual(['kind','text']);
+  expect(payload.text).not.toContain('Example');
+  return route.fulfill({json:{ticket:'check',targets:[{id:'t3',label:'T3 Code'}]}});
+ });
+ await page.route('**/api/host/send',route=>{sends++;return route.abort();});
+ await page.goto(base+'/?plugin=1#/papers/First/writing?file=manuscript%2Fmain.tex');
+ await expect(page.locator('.cm-content').filter({hasText:'Example'}).first()).toBeVisible();
+ await button(page,'研究菜单').click();
+ await page.getByText('交给宿主审阅',{exact:true}).click();
+ await page.getByLabel('审阅重点').selectOption({label:'写作格式'});
+ const preview=page.locator('.ep-host-task pre');
+ await expect(preview).toContainText('从当前编译入口沿 \\input');
+ await expect(preview).toContainText('paper_context.writingGuide');
+ await expect(preview).toContainText('tab_and_fig');
+ await expect(preview).toContainText('三条自然贡献');
+ await expect(preview).toContainText('主表顺序');
+ const viewport=page.viewportSize()!;
+ for(const [width,height] of [[1440,900],[1152,720],[390,670],[320,540]]){
+  await page.setViewportSize({width,height});
+  await expect(button(page,'取消')).toBeInViewport({ratio:0.99});
+  await expect(button(page,'选择宿主')).toBeInViewport({ratio:0.99});
+  await expect(page.locator('.ep-host-note')).toBeInViewport({ratio:0.99});
+  await expect.poll(()=>page.locator('.ep-host-task .academic-form').evaluate(node=>node.scrollWidth-node.clientWidth)).toBeLessThanOrEqual(1);
+ }
+ await page.setViewportSize(viewport);
+ await expect(preview).toContainText('不直接改稿');
+ await expect(preview).not.toContainText('Example');
+ await page.getByLabel('审阅重点').selectOption('structure');
+ await expect(preview).toContainText('审阅当前文件');
+ await expect(preview).not.toContainText('tab_and_fig');
+ await button(page,'取消').click();
+ expect(sends).toBe(0);
+});
 test('host selection separates a draft from a send and permits a safe lookup retry',async({page})=>{
  let requests=0,sends=0;
  await page.route('**/api/host/targets',route=>route.fulfill({json:{ticket:'ticket-'+(++requests),targets:requests===1?[]:[
@@ -129,7 +166,8 @@ test('host selection separates a draft from a send and permits a safe lookup ret
   sends++;
   const body=route.request().postDataJSON();
   expect(body.target).toBe('antigravity');
-  expect(body.ticket).toBe('ticket-3');
+  expect(body.ticket).toBe('ticket-4');
+  expect(body.text).not.toContain('tab_and_fig');
   expect(body.text).toContain('evidence_trace');
   expect(body.text).not.toContain('按影响大小');
   expect(body.text).not.toContain('Example');
@@ -153,6 +191,11 @@ test('host selection separates a draft from a send and permits a safe lookup ret
  await expect(button(page,'发送到 Codex')).toBeDisabled();
  await page.getByLabel('目标会话').selectOption('codex:session-a');
  await expect(button(page,'发送到 Codex')).toBeEnabled();
+ await page.getByLabel('审阅重点').selectOption('format');
+ await expect(preview).toContainText('仅审阅第 3 行');
+ await expect(preview).toContainText('只检查指定行');
+ await expect(preview).not.toContainText('从当前编译入口');
+ await expect(page.getByLabel('目标会话')).toHaveValue('codex:session-a');
  await page.getByLabel('审阅重点').selectOption('evidence');
  await expect(preview).toContainText('evidence_trace');
  await expect(page.getByLabel('目标会话')).toHaveValue('codex:session-a');
