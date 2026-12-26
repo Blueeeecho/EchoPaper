@@ -124,7 +124,7 @@ node _system/scripts/echopaper.mjs deadline get WWW
 | HTTP 接口 | 返回与用途 |
 |---|---|
 | `GET /api/health` | `ok, workspaceRoot, pid`，用于确认实例身份 |
-| `GET /api/projects` | `{projects: Project[]}` |
+| `GET /api/projects` | `{projects: Project[]}`。查询参数 `withTopics=1` 额外返回 `paperTopics`，含未归档课题的 `id`、`title`、`paperIds`、`archived`，省去读取完整概览。 |
 | `GET /api/projects/:id` | 单篇 `Project`，包含配置版本 `updatedAt` |
 | `PATCH /api/projects/:id` | 配置变更；传 `expectedUpdatedAt`，版本不符返回 409 |
 
@@ -370,6 +370,12 @@ node _system/scripts/echopaper.mjs task undo WWW <任务ID>
 
 `GET /api/workspace/topics/:id/work-targets` 提供当前课题可用对象。`GET /api/workspace/topics/:id/entries/:entryId/edit-context` 在同一目录锁下读取最新条目、课题版本和来源选项。编辑中的表单不随后台刷新替换。
 
+从记录提取证据时，新增证据请求可携带 `expectedSource: {target, hash}`，目标必须在来源列表内。服务端校验捕获的来源指纹，不符返回 409。应保留草稿，核对原记录后重新选取。
+
+`GET /api/workspace/topics/:id/evidence-review?revision=n&offset=0` 按当前课题版本分批核对未归档证据。响应含 `revision`、`total`、最多 8 个 `items`，每项只含证据的 `id`、`revision`、`state`。下一次偏移加上本批长度。课题版本变化返回 409，请丢弃本次不完整汇总并刷新。状态分别为 `current`、`changed`、`unavailable`、`unlinked`。操作只读，不更新已记录的版本。结果按批次读取，并非同一时刻的磁盘快照。
+
+在写作区新增或刷新使用位置时，PATCH 请求携带 `expectedUsage: {paperId, path, hash, sourceState}`。指纹取当前已保存的论文版本，来源状态取关联前的核对结果。文件版本或来源状态变化返回 409，不写关联。已有使用位置保持原指纹，解除关联无需传此字段。
+
 `sources` 输入为工作对象引用数组，最多20项。新增来源由服务端记录 SHA256、标签、时间和条目版本；普通文字编辑保留已有来源指纹，只有显式 `refreshSources:true` 才记录当前来源版本。指纹不等于来源原件的备份。`GET .../entries/:entryId/source-status?revision=n` 比较该版本直接引用的对象，返回 current/changed/unavailable；`GET .../entries/:entryId/sources/:index/open?revision=n` 校验并打开当前来源。跨级来源变化的传播由后续证据链检查完成，不把直接内容一致当作科研有效性。
 
 研究对象引用新增 `research-entry {entryId,entryKind:experiment|evidence}`；待办可打开相应条目。URL为 `#/experiments?topic=...&entry=...` 或 `#/results?topic=...&entry=...`，附 `revision=n` 查看历史只读版本。
@@ -378,7 +384,7 @@ node _system/scripts/echopaper.mjs task undo WWW <任务ID>
 
 证据条目增加 `usages`，区别于 `sources`。每项为 `{paperId,path,purpose:claim|figure|table,location}`；服务端保存文件 SHA256、标签与时间，修改纳入条目历史及课题/条目双CAS。只允许当前课题已关联论文中的安全、存在文件。既有使用位置保留原指纹，使用 `refreshUsageKeys:[usageKey(...)]` 显式重新记录文件版本。`usages:[]` 可解除关联，历史保留；未知文件/课题关系不自动重定向或重写稿件。
 
-`GET /api/projects/:id/research-evidence?path=...` 返回该文件在关联课题中的证据、使用位置、来源链核对摘要、研究依据/审稿/汇报入口。写作区“研究 → 当前文件证据”管理关联；保存关联前沿用编辑器的文件CAS保存与冲突/同步保护，不触发模型调用。证据页列出使用位置，`GET /api/workspace/topics/:id/entries/:entryId/usages/:index/open?revision=n` 校验并打开文件。
+`GET /api/projects/:id/research-evidence?path=...` 返回 `fileHash` 和该文件在关联课题中的证据、使用位置、来源链核对摘要、研究依据/审稿/汇报入口。写作区“研究 → 当前文件证据”管理关联；保存关联前沿用编辑器的文件CAS保存与冲突/同步保护，不触发模型调用。证据页列出使用位置，`GET /api/workspace/topics/:id/entries/:entryId/usages/:index/open?revision=n` 校验并打开文件。
 
 `source-status` 现在递归检查原来引用的条目版本及其上游原始来源；新条目版本不能掩盖旧引用中的原始文件变化。返回 `children` 供展开来源链；循环、历史版本缺失、不可用节点及超出核对范围均明确标识。单次最多1000个来源节点、24级，超过范围不返回“全部一致”。这仍是内容版本核对，不是科研有效性审定。
 

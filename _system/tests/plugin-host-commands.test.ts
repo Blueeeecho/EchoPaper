@@ -17,7 +17,7 @@ test('host bridge uses a fixed command per client and keeps the entire task as d
     assert.equal(workspace, root);
     lookups.push(requestedId);
     return [{id,name:'Sample'}];
-  }, async action => { calls.push(action); });
+  }, async action => { calls.push(action); }, async () => '  --worktree string   Run in a new git worktree instead of the project folder.');
   assert.deepEqual((await bridge.targets()).map(t => t.id), ['codex:' + id, 't3', 'orca', 'antigravity']);
   assert.equal(await bridge.send('codex:' + id, text), 'queued');
   assert.deepEqual(lookups, [undefined, id]);
@@ -25,11 +25,31 @@ test('host bridge uses a fixed command per client and keeps the entire task as d
   assert.equal(await bridge.send('t3', text), 'started');
   assert.deepEqual(calls[1], {file:binaries.t3, args:['thread','start','--title','EchoPaper',root,'-'], stdin:text});
   assert.equal(await bridge.send('orca', text), 'started');
-  assert.deepEqual(calls[2], {file:binaries.orca, args:['agent','launch','--agent','codex','--worktree','path:'+root,'--prompt='+text,'--focus','--json']});
+  assert.deepEqual(calls[2], {file:binaries.orca, args:['agent','launch','--environment','local','--agent','codex','--worktree','path:'+root,'--prompt='+text,'--focus','--json']});
   assert.equal(await bridge.send('antigravity', text), 'draft');
   assert.equal(calls[3].args[2], 'antigravity://open?prompt=' + encodeURIComponent(text));
   await assert.rejects(bridge.send('antigravity', '长'.repeat(2500)));
   assert.equal(calls.length, 4);
+});
+
+test('T3 fixes the original folder when supported, refuses unknown semantics and never resubmits', async () => {
+  const attempts: string[][] = [];
+  let flags = '  --worktree string   Select branch; see --local in docs.';
+  const bridge = installedHostBridge(root, async () => binaries, async () => [], async action => {
+    attempts.push(action.args);
+    assert.equal(action.stdin, text);
+    throw Error('lost response');
+  }, async file => { assert.equal(file, binaries.t3); return flags; });
+  await assert.rejects(bridge.send('t3', text), /未发送/);
+  assert.equal(attempts.length, 0);
+  flags = '  --worktree string Select branch\n  --other string Use a copy instead of the project folder';
+  await assert.rejects(bridge.send('t3', text), /未发送/);
+  flags = '  -l, \x1b[1m--local\x1b[0m  Use the project folder.';
+  await assert.rejects(bridge.send('t3', text), /lost response/);
+  assert.deepEqual(attempts, [['thread','start','--local','--title','EchoPaper',root,'-']]);
+  flags = '  --worktree string    Run in a new git worktree instead of\r\n       the project folder.';
+  await assert.rejects(bridge.send('t3', text), /lost response/);
+  assert.deepEqual(attempts[1], ['thread','start','--title','EchoPaper',root,'-']);
 });
 
 test('Codex destination is checked again immediately before enqueue and never silently reassigned', async () => {

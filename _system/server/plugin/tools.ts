@@ -10,7 +10,8 @@ const changeset = {projectId:id, changeId:z.string().regex(/^pc-[a-f0-9-]{36}$/)
 const confirm = {...changeset, confirmHash:digest};
 const schema = {
   paper_context: z.strictObject({projectId:id.optional()}),
-  paper_read: z.strictObject({projectId:id, path:file, startLine:z.number().int().positive().optional(), endLine:z.number().int().positive().optional()}),
+  paper_read: z.strictObject({projectId:id, path:file, startLine:z.number().int().positive().optional(),
+    endLine:z.number().int().positive().optional(), startColumn:z.number().int().positive().optional(), expectedHash:digest.optional()}),
   paper_search: z.strictObject({projectId:id, query:z.string().min(1).max(200), limit:z.number().int().min(1).max(100).optional()}),
   citation_audit: z.strictObject({projectId:id}),
   evidence_trace: z.strictObject({projectId:id, path:file}),
@@ -26,8 +27,8 @@ export type Operation = { [K in ToolName]: {name:K; args:z.infer<(typeof schema)
 
 type Mode = 'read' | 'build' | 'write';
 const tools: Record<ToolName,[Mode,string]> = {
-  paper_context:['read','List authorized papers or inspect one paper, targets with source hashes, files and research basis. Omit projectId to discover projects.'],
-  paper_read:['read','Read a permitted text file or line range. The hash always covers the whole file. Check truncation before proposing complete content.'],
+  paper_context:['read','List authorized papers and their effective permissions, or inspect one paper, targets with source hashes, files and research basis. Read writingGuide before drafting or reviewing. Omit projectId to discover projects.'],
+  paper_read:['read','Read a file or line range. Only complete=true covers the entire file in one response. For full text, start without a range and pass next unchanged until exhausted. Join pages with a newline unless lineClipped is true. expectedHash pins the whole file version.'],
   paper_search:['read','Search text in the bound paper and return source locations for a literal query.'],
   citation_audit:['read','Check citations and BibTeX offline. This does not verify publication or retraction status.'],
   evidence_trace:['read','Find evidence linked to a file and check source versions. Missing evidence or unchanged hashes do not establish scientific validity.'],

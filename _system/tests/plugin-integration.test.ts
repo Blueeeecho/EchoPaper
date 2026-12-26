@@ -9,7 +9,7 @@ import { workspaceMaintenance } from '../server/maintenance.ts';
 import { invokeTool } from '../server/plugin/operations.ts';
 import { resolveBinding } from '../server/plugin/profile.ts';
 import { listTools } from '../server/plugin/tools.ts';
-import { paperContext } from '../server/plugin/read.ts';
+import { listPapers, paperContext, readPaper } from '../server/plugin/read.ts';
 
 const projectId='sample', file='manuscript/main.tex';
 const entry=fileURLToPath(new URL('../scripts/echopaper.mjs', import.meta.url));
@@ -51,6 +51,91 @@ test('source CLI binds a single paper, rejects stale rebinds and emits a reusabl
   assert.equal(edited.output.binding.allowWrite,true);
   assert.equal(cli(['bind','--workspace',root,'--expected-hash',first.output.hash]).output.status,409);
   assert.deepEqual(await fs.readdir(root),['manuscript','project.json']);
+});
+
+test('paper_context intersects binding permissions with paper and path restrictions', async t => {
+  const { root, workspace, binding } = await fixture(t);
+  await fs.writeFile(path.join(root, 'manuscript', 'template.sty'), 'fixture');
+  await fs.writeFile(path.join(root, 'manuscript', '00_core.tex'), '% EchoPaper: private outline\nprivate');
+  const manifest = path.join(root, 'project.json');
+  const project = JSON.parse(await fs.readFile(manifest, 'utf8'));
+  project.targets.push({ id: 'internal', main: 'manuscript/00_core.tex' });
+  for (const archived of [false, true]) {
+    await fs.writeFile(manifest, JSON.stringify({ ...project, archived }));
+    for (const allowWrite of [false, true]) for (const allowBuild of [false, true]) {
+      const scoped = { ...binding, allowWrite, allowBuild };
+      const expected = { allowWrite: allowWrite && !archived, allowBuild: allowBuild && !archived };
+      const context = await invokeTool(scoped, 'paper_context', {}) as Awaited<ReturnType<typeof paperContext>>;
+      const list = await invokeTool({ ...scoped, project: undefined }, 'paper_context', {}) as Awaited<ReturnType<typeof listPapers>>;
+      assert.deepEqual(context.permissions, expected);
+      assert.deepEqual(list.papers[0].permissions, expected);
+      assert.equal(context.files.find(item => item.path === file)?.writable, expected.allowWrite);
+      assert.equal(context.files.find(item => item.path.endsWith('.sty'))?.writable, false);
+      assert.equal(context.targets.find(target => target.id === 'internal')?.sourceState, 'unavailable');
+      assert.ok(!JSON.stringify([context, list]).includes('00_core.tex'));
+      assert.ok(!JSON.stringify([context, list]).includes(JSON.stringify(workspace).slice(1, -1)));
+    }
+  }
+});
+
+test('paper_read distinguishes complete files from complete ranges and rejoins long lines at Unicode boundaries', async t => {
+  const { root, binding } = await fixture(t);
+  const read = async (args: object) => await invokeTool(binding, 'paper_read', args) as Awaited<ReturnType<typeof readPaper>>;
+  const request = { projectId, path: file };
+  const short = await read(request);
+  assert.equal(short.complete, true);
+  assert.equal(short.next, undefined);
+  const range = await read({ ...request, endLine: 1 });
+  assert.equal(range.truncated, false);
+  assert.equal(range.complete, false);
+  assert.equal(range.next, undefined);
+
+  const longLine = 'a'.repeat(23999) + '🌏'.repeat(13000) + '结束';
+  const source = longLine + '\r\n' + '行\n'.repeat(401) + 'last\n';
+  await fs.writeFile(path.join(root, file), source);
+  let page = await read(request);
+  assert.equal(page.lineClipped, true);
+  assert.equal(page.content.length, 23999);
+  assert.equal(page.next?.startColumn, 24000);
+  const version = page.hash;
+  let assembled = '';
+  let count = 0;
+  while (true) {
+    assert.ok(++count < 10);
+    assert.equal(page.complete, false);
+    assert.equal(page.hash, version);
+    assert.equal(page.truncated, Boolean(page.next));
+    assert.ok(page.content.length <= 24000);
+    assert.ok(page.endLine - page.startLine < 400);
+    assert.equal(Buffer.from(page.content).toString('utf8'), page.content);
+    assembled += page.content;
+    if (!page.next) break;
+    assert.equal(page.next.expectedHash, version);
+    if (!page.lineClipped) assembled += '\n';
+    page = await read(page.next);
+  }
+  assert.equal(assembled, source);
+  await assert.rejects(read({ ...request, startColumn: 24001 }), { statusCode: 400 });
+  await assert.rejects(read({ ...request, startColumn: source.length + 1 }), { statusCode: 416 });
+});
+
+test('CLI can finish a clipped range and rejects changed files before serving a continuation', async t => {
+  const { root, cli } = await fixture(t);
+  const filename = path.join(root, file);
+  await fs.writeFile(filename, 'start\n' + 'x'.repeat(24001) + '\nend');
+  const first = cli(['call', 'paper_read', '--workspace', root, '--input', '-'], {
+    projectId, path: file, startLine: 2, endLine: 2,
+  }).output;
+  assert.equal(first.next.startLine, 2);
+  assert.equal(first.next.endLine, 2);
+  const args = ['call', 'paper_read', '--workspace', root, '--input', '-'];
+  const tail = cli(args, first.next).output;
+  assert.equal(tail.content, 'x');
+  assert.equal(tail.complete, false);
+  assert.equal(tail.truncated, false);
+  assert.equal(tail.next, undefined);
+  await fs.appendFile(filename, 'new version');
+  assert.equal(cli(args, first.next).output.status, 409);
 });
 
 test('least privilege, scope fields, active legacy owner and backup conflicts fail closed',async t=>{

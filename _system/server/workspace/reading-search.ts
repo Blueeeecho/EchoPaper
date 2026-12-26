@@ -13,7 +13,8 @@ import type {IndexedResource} from './catalog';
 export interface ReadingTextBlock {text:string;page:number;translations?:string[]}
 interface SearchDocument {version:2;resourceId:string;sourceHash:string;layoutStamp:string;translationStamp:string;blocks:ReadingTextBlock[]}
 interface SearchPassage {text:string;normalized:string;source:'ocr'|'translation';page:number}
-interface CachedDocument {stamp:string;document:SearchDocument;passages:SearchPassage[];normalized:string}
+interface CachedDocument {stamp:string;document:SearchDocument;passages:SearchPassage[]}
+interface SearchScan {pending:ReadonlySet<string>;signal?:AbortSignal}
 function validDocument(value:SearchDocument|null):value is SearchDocument{
  return !!value&&value.version===2&&typeof value.resourceId==='string'&&typeof value.sourceHash==='string'
   &&typeof value.layoutStamp==='string'&&typeof value.translationStamp==='string'&&Array.isArray(value.blocks)
@@ -83,16 +84,25 @@ const MAX_CACHE=40;
 export function createReadingSearch(root:string,options:{getText?:(id:string)=>string|undefined;getMeta?:(resource:Resource)=>Promise<{titleZh?:string;venue?:string;year?:string;keywords?:string[]}|undefined>}={}){
  const cache=new Map<string,CachedDocument>();
  let closed=false;
- function putCache(id:string,value:CachedDocument){
+ function putCache(id:string,value:CachedDocument,scan?:SearchScan){
+  if(closed||scan?.signal?.aborted)return;
   cache.delete(id);
+  if(cache.size>=MAX_CACHE){
+   for(const key of cache.keys()){
+    if(scan?.pending.has(key))continue;
+    cache.delete(key);break;
+   }
+   // Every resident entry is needed later. Search the miss without caching it.
+   if(cache.size>=MAX_CACHE)return;
+  }
   cache.set(id,value);
-  if(cache.size>MAX_CACHE)cache.delete(cache.keys().next().value!);
  }
- async function document(resource:Resource):Promise<CachedDocument|undefined>{
+ async function document(resource:Resource,scan?:SearchScan):Promise<CachedDocument|undefined>{
   if(resource.missing||resource.kind!=='file'||!/\.pdf$/i.test(resource.name)||!safeId.test(resource.id))return;
   const [layoutFolder,searchFolder]=await readingFolders(root,'reading-layout','reading-search');
   const layoutFile=path.join(layoutFolder,`${resource.id}.json`),translationFile=path.join(layoutFolder,`${resource.id}.translations.json`),searchFile=path.join(searchFolder,`${resource.id}.json`);
   const [layoutStamp,translationStamp,searchStamp]=await Promise.all([stamp(layoutFile),stamp(translationFile),stamp(searchFile)]);
+  if(closed||scan?.signal?.aborted)return;
   const signature=`${layoutStamp}|${translationStamp}|${searchStamp}`;
   const existing=cache.get(resource.id);
   if(existing?.stamp===signature){
@@ -100,6 +110,7 @@ export function createReadingSearch(root:string,options:{getText?:(id:string)=>s
    return existing.document.sourceHash===resource.hash?existing:undefined;
   }
   let value=searchStamp?await readJson<SearchDocument>(searchFile).catch(()=>null):null;
+  if(closed||scan?.signal?.aborted)return;
   let currentSearchStamp=searchStamp;
   if(!validDocument(value)||value.resourceId!==resource.id||value.layoutStamp!==layoutStamp||value.translationStamp!==translationStamp){
    value=await refreshReadingSearch(root,resource.id);
@@ -110,43 +121,47 @@ export function createReadingSearch(root:string,options:{getText?:(id:string)=>s
    {text:block.text,normalized:normalize(block.text),source:'ocr' as const,page:block.page},
    ...(block.translations??[]).map(text=>({text,normalized:normalize(text),source:'translation' as const,page:block.page})),
   ]);
-  const result:CachedDocument={stamp:`${layoutStamp}|${translationStamp}|${currentSearchStamp}`,document:value,passages,normalized:passages.map(passage=>passage.normalized).join(' ')};
-  putCache(resource.id,result);return result;
+  const result:CachedDocument={stamp:`${layoutStamp}|${translationStamp}|${currentSearchStamp}`,document:value,passages};
+  putCache(resource.id,result,scan);return result;
  }
- async function match(resource:IndexedResource,terms:string[]):Promise<ResourceSearchMatch|undefined>{
+ async function match(resource:IndexedResource,terms:string[],scan:SearchScan):Promise<ResourceSearchMatch|undefined>{
   const extra=options.getMeta?await options.getMeta(resource).catch(()=>undefined):undefined;
+  if(closed||scan.signal?.aborted)return;
   const venueLabel=[extra?.venue,extra?.year].filter(Boolean).join(' ');
   const metadata=[resource.title??'',extra?.titleZh??'',venueLabel,...(extra?.keywords??[]),resource.name,resource.path,...resource.tags].filter(Boolean).join(' ');
   const normalizedMetadata=normalize(metadata);
   if(allTerms(normalizedMetadata,terms))return {source:'metadata',snippet:excerpt(metadata,terms),terms};
   const text=resource.text??options.getText?.(resource.id)??'';
   let indexed:CachedDocument|undefined;
-  try{indexed=await document(resource);}catch{/* A damaged OCR cache does not prevent searching other documents. */}
-  if(!allTerms(`${normalizedMetadata} ${normalize(text)} ${indexed?.normalized??''}`,terms))return;
+  try{indexed=await document(resource,scan);}catch{/* A damaged OCR cache does not prevent searching other documents. */}
+  if(closed||scan.signal?.aborted)return;
+  const normalizedText=normalize(text);
+  // A term contains no spaces and cannot straddle a field or passage separator.
+  if(!terms.every(term=>normalizedMetadata.includes(term)||normalizedText.includes(term)||indexed?.passages.some(p=>p.normalized.includes(term))))return;
   let best:SearchPassage|undefined,bestHits=0;
   for(const passage of indexed?.passages??[]){
    let hits=0;for(const term of terms)if(passage.normalized.includes(term))hits++;
    if(hits>bestHits){best=passage;bestHits=hits;}
+   if(hits===terms.length)break;
   }
   if(best)return {source:best.source,snippet:excerpt(best.text,terms),page:best.page,terms};
   return {source:'text',snippet:excerpt(text,terms),terms};
  }
  async function find(resources:IndexedResource[],query:string,signal?:AbortSignal){
   const matches=new Map<string,ResourceSearchMatch>();
-  if(signal?.aborted)return matches;
+  if(closed||signal?.aborted)return matches;
   const terms=searchTerms(query);
-  let ordered=resources;
-  if(cache.size){
-   const warm:IndexedResource[]=[],cold:IndexedResource[]=[];
-   for(const resource of resources)(cache.has(resource.id)?warm:cold).push(resource);
-   // Visit cached documents before misses evict them without changing the caller's order.
-   ordered=warm.concat(cold);
-  }
-  for(let offset=0;offset<ordered.length;offset+=4){
+  // Protect upcoming hits by ID instead of reordering results or retaining document snapshots.
+  const pending=new Set<string>(),scan={pending,signal};
+  if(cache.size)for(const {id} of resources)if(cache.has(id))pending.add(id);
+  for(let offset=0;offset<resources.length;offset+=4){
    if(closed)break;
-   const results=await Promise.all(ordered.slice(offset,offset+4).map(async resource=>({id:resource.id,match:await match(resource,terms)})));
+   const results=await Promise.all(resources.slice(offset,offset+4).map(async resource=>({id:resource.id,match:await match(resource,terms,scan)})));
    if(signal?.aborted){matches.clear();break;}
-   for(const result of results)if(result.match)matches.set(result.id,result.match);
+   for(const result of results){
+    pending.delete(result.id);
+    if(result.match)matches.set(result.id,result.match);
+   }
   }
   return matches;
  }

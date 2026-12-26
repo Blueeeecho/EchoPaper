@@ -108,3 +108,24 @@ test('same file key on the same browser origin cannot restore another workspace 
   a.setItem(key,'mine');assert.equal(b.getItem(key),null);
   b.setItem(key,'other');a.removeItem(key);assert.equal(b.getItem(key),'other');
 });
+
+test('paper picker requests a minimal active topic index without the research overview',async t=>{
+ const {root}=await fixture(t);
+ const app=await createApp({workspaceRoot:root,watch:false});
+ try{
+ const create=async(title:string)=>{
+  const result=await app.inject({method:'POST',url:'/api/workspace/topics',payload:{title,description:'private detail'}});
+  assert.equal(result.statusCode,201);
+  return result.json();
+ };
+ const a=await create('Active');
+ const b=await create('Archived');
+ const archived=await app.inject({method:'PATCH',url:'/api/workspace/topics/'+b.id,payload:{expectedRevision:b.revision,archived:true}});
+ assert.equal(archived.statusCode,200);
+ const plain=(await app.inject('/api/projects')).json();
+ assert.equal(plain.paperTopics,undefined);
+ const scoped=(await app.inject('/api/projects?withTopics=1')).json();
+ assert.deepEqual(scoped.paperTopics,[{id:a.id,title:'Active',paperIds:[],archived:false}]);
+ assert.deepEqual(plain.projects,scoped.projects);
+ }finally{await app.close();}
+});

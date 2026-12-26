@@ -8,6 +8,8 @@ import { hash } from '../storage.ts';
 import { RESEARCH_BASIS_PATH, RESEARCH_BASIS_TEMPLATE } from '../../shared/research-basis.ts';
 import { normalizeStage, type Project } from '../../shared/types.ts';
 import { MAX_TEXT, TEXT_EXTENSION, paperPath, readBytes, readPaperText, textPath, writablePaperPath } from './paths.ts';
+import type { Binding } from './profile.ts';
+import { installedWritingGuide } from './writing.ts';
 
 export { paperPath, readBytes, readPaperText, withBoundedFile } from './paths.ts';
 
@@ -31,8 +33,9 @@ async function manifest(workspace: string, id: string) {
 type PaperSettings = Project & { titleMode?: 'auto' | 'custom' };
 
 type TextFile = Awaited<ReturnType<typeof readPaperText>>;
+type Grants = Pick<Binding, 'allowWrite' | 'allowBuild'>;
 
-async function summarize(root: string, project: PaperSettings, documents?: Map<string, TextFile>) {
+async function summarize(root: string, project: PaperSettings, grants?: Grants, documents?: Map<string, TextFile>) {
   const targets = project.targets.slice(0, 30).filter(target => typeof target?.main === 'string');
   const main = targets.find(target => target.id === 'main' && target.main.startsWith('manuscript/')) ??
     targets.find(target => target.main.startsWith('manuscript/'));
@@ -47,11 +50,15 @@ async function summarize(root: string, project: PaperSettings, documents?: Map<s
     title: manuscriptTitle || title || project.id,
     stage: normalizeStage(project.stage),
     updatedAt: typeof project.updatedAt === 'string' ? project.updatedAt.slice(0, 80) : '',
-    archived: project.archived === true,
+    archived: Boolean(project.archived),
+    permissions: {
+      allowWrite: !project.archived && grants?.allowWrite === true,
+      allowBuild: !project.archived && grants?.allowBuild === true,
+    },
   };
 }
 
-export async function listPapers(workspace: string, allowed?: string[]) {
+export async function listPapers(workspace: string, allowed?: string[], grants?: Grants) {
   const candidates: string[] = [];
   let truncated = false;
   if (allowed !== undefined) {
@@ -77,7 +84,7 @@ export async function listPapers(workspace: string, allowed?: string[]) {
   for (const id of candidates) {
     try {
       const { root, project } = await manifest(workspace, id);
-      papers.push(await summarize(root, project));
+      papers.push(await summarize(root, project, grants));
     } catch (error) {
       if (!missing(error) && ![403, 413, 415, 422].includes(status(error) ?? 0)) throw error;
     }
@@ -118,7 +125,7 @@ async function scanFiles(root: string, accept: (file: string) => boolean = () =>
   return { documents: new Map([...documents].sort(([a], [b]) => a.localeCompare(b))), truncated };
 }
 
-export async function paperContext(workspace: string, id: string) {
+export async function paperContext(workspace: string, id: string, grants?: Grants) {
   const { root, project, manifestHash } = await manifest(workspace, id);
   const { documents, truncated } = await scanFiles(root);
   const targets = [];
@@ -138,10 +145,12 @@ export async function paperContext(workspace: string, id: string) {
       targets.push({ ...target, sourceHash: fingerprint(files), sourceState: 'available' as const });
     } catch (error) {
       if (status(error) === 409) throw error;
+      // A valid-looking target can still be a private outline or a blocked link.
+      if (status(error) === 403) target.main = '';
       targets.push({ ...target, sourceHash: null, sourceState: missing(error) ? 'missing' as const : 'unavailable' as const });
     }
   }
-  const summary = await summarize(root, project, documents);
+  const summary = await summarize(root, project, grants, documents);
   let researchBasis: { path: string; state: 'present' | 'template' | 'missing' | 'unavailable'; hash?: string } = {
     path: RESEARCH_BASIS_PATH, state: 'missing',
   };
@@ -157,33 +166,44 @@ export async function paperContext(workspace: string, id: string) {
     throw new HttpError(409, '读取期间论文配置已变化，请重新读取。');
 
   const files = [...documents.values()].map(({ path, size }) => {
-    let writable = !summary.archived;
-    try { writablePaperPath(path); } catch { writable = false; }
+    let writable = summary.permissions.allowWrite;
+    if (writable) {
+      try { writablePaperPath(path); } catch { writable = false; }
+    }
     return { path, size, writable };
   });
-  return { ...summary, projectId: id, targets, researchBasis, files, truncated: truncated || project.targets.length > 30 };
+  return { ...summary, projectId: id, targets, researchBasis, writingGuide:await installedWritingGuide(), files,
+    truncated: truncated || project.targets.length > 30 };
 }
 
 function positive(value: unknown, fallback: number, max: number) {
   if (value === undefined) return fallback;
-  if (!Number.isSafeInteger(value) || (value as number) < 1 || (value as number) > max) throw new HttpError(400, '行号或结果上限无效。');
+  if (!Number.isSafeInteger(value) || (value as number) < 1 || (value as number) > max) throw new HttpError(400, '行号、列号或结果上限无效。');
   return value as number;
 }
 
-export async function readPaper(workspace: string, id: string, input: { path: string; startLine?: number; endLine?: number }) {
+export async function readPaper(workspace: string, id: string, input: {
+  path: string; startLine?: number; endLine?: number; startColumn?: number; expectedHash?: string;
+}) {
   const { root } = await manifest(workspace, id);
   const { path, hash: digest, content: full } = await readPaperText(root, input.path);
+  if (input.expectedHash !== undefined && input.expectedHash !== digest)
+    throw new HttpError(409, '文件版本已变化，请从头重新读取并比较。');
   const lines = full.split('\n');
   const startLine = positive(input.startLine, 1, MAX_TEXT + 1);
+  const startColumn = positive(input.startColumn, 1, MAX_TEXT + 1);
   const endRequested = positive(input.endLine, lines.length, MAX_TEXT + 1);
   if (input.endLine !== undefined && endRequested < startLine) throw new HttpError(400, '结束行不得早于开始行。');
   if (startLine > lines.length) throw new HttpError(416, '开始行超出文件范围。');
+  const first = lines[startLine - 1];
+  if (startColumn > Math.max(first.length, 1)) throw new HttpError(416, '开始列超出行范围。');
+  if (/[\uDC00-\uDFFF]/.test(first.charAt(startColumn - 1))) throw new HttpError(400, '开始列不能拆分 Unicode 字符。');
   const end = Math.min(endRequested, lines.length, startLine + 399);
   const selected: string[] = [];
   let remaining = 24_000;
   let clipped = false;
   for (let line = startLine; line <= end; line++) {
-    const text = lines[line - 1];
+    const text = line === startLine ? first.slice(startColumn - 1) : lines[line - 1];
     if (text.length > remaining && selected.length) break;
     if (text.length > remaining) {
       selected.push(text.slice(0, remaining).replace(/[\uD800-\uDBFF]$/, ''));
@@ -195,8 +215,18 @@ export async function readPaper(workspace: string, id: string, input: { path: st
     if (remaining < 0) break;
   }
   const endLine = startLine + selected.length - 1;
-  return { projectId: id, path, hash: digest, totalLines: lines.length, startLine, endLine,
-    content: selected.join('\n'), truncated: clipped || endLine < Math.min(lines.length, endRequested) };
+  // A complete requested range may still omit other lines. Continue a clipped
+  // first line at its exact UTF-16 boundary, pinning every page to this version.
+  const truncated = clipped || endLine < Math.min(lines.length, endRequested);
+  const complete = startLine === 1 && startColumn === 1 && endLine === lines.length && !clipped;
+  const next = truncated ? {
+    projectId: id, path, expectedHash: digest,
+    startLine: clipped ? endLine : endLine + 1,
+    startColumn: clipped ? startColumn + selected[0].length : 1,
+    ...(input.endLine === undefined ? {} : { endLine: input.endLine }),
+  } : undefined;
+  return { projectId: id, path, hash: digest, totalLines: lines.length, startLine, startColumn, endLine,
+    content: selected.join('\n'), truncated, complete, lineClipped: clipped, next };
 }
 
 export async function searchPaper(workspace: string, id: string, input: { query: string; limit?: number }) {

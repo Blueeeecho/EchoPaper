@@ -12,6 +12,14 @@ Use a separate `--profile NAME` to keep each workspace or project binding availa
 
 The host can send returned excerpts to a model. Use the narrowest useful project scope. Write access lets the host apply edits. The confirmation hash identifies a proposal, and your host controls human approval. A proposal stores private snapshots under `.workbench/plugin-changes/` in that paper. Keep them out of version control and shared archives. Save external editor buffers before applying changes. An older running workbench may need a restart before edits or builds.
 
+## Check your setup
+
+Run `node dist/cli.mjs info` before binding to see the plugin version and bundled skill directories. Use `--version` for just the plugin version. Host activation and the manuscript's chosen writing style are separate. Run `node dist/cli.mjs doctor --profile default` on the execution host. To inspect a folder without saving a profile, use `node dist/cli.mjs doctor --workspace "/absolute/path/to/workspace"`. The report shows the local runtime, scope, visible counts, effective permissions and available tools. It omits paper names and paths. A permission may apply to only some papers. Check `paper_context` for the individual target and reconnect your host after changing the binding.
+
+For writing, use the [revision guide](skills/echopaper/references/revision.md) with the author's chosen writing style. Read the entire file before proposing a replacement. A complete range can omit other lines. Start `paper_read` without a range. If `complete` is false, pass each `next` object back unchanged until there are no more pages. Preserve line endings and the final newline. See the [skill](skills/echopaper/SKILL.md) for joining split lines.
+
+For an individual paper, `paper_context` includes `writingGuide.skill`, `rules` and the revision hash of that excerpt. These come from this installation, including for MCP clients that cannot discover skills. Check both the active guide and the actual target before preparing a full manuscript. A matching revision identifies the instructions. Check the resulting draft separately.
+
 ## Open the existing workbench
 
 Run `node dist/cli.mjs ui --section papers` to open the paper list on this machine. The command verifies that the running workbench serves the bound workspace. It uses that installation's interface, research features and user permissions. The CLI opens the installed application’s web interface, which is served over loopback. MCP uses stdio and works independently of that service.
@@ -24,20 +32,20 @@ The source launchers for macOS and Windows start in plugin mode. You can also ru
 
 ### Send a research request to your host
 
-Use **研究 → 交给宿主审阅** on a saved manuscript, or choose a host action for search terms, paper analysis, questions, graph extraction, outlines or slide revisions. Review the text and destination, then confirm. A manuscript review references the saved path, version and optional line range. The workbench does not attach the manuscript. Your host handles execution, permissions, history and replies. EchoPaper does not automatically import the answer.
+Use **研究 → 交给宿主审阅** on a saved manuscript, or choose a host action for search terms, paper analysis, questions, graph extraction, outlines or slide revisions. Review the text and destination, then confirm. Choose a general review, paragraph revision, structural critique or check of experimental numbers. The request identifies the paper ID, paper-relative file, saved version and any selected line ranges. The workbench does not attach the manuscript. Your host handles execution, permissions, history and replies. EchoPaper does not automatically import the answer.
 
 - **Codex** lists recent interactive sessions for this workspace through the local [app-server](https://developers.openai.com/codex/app-server/). It rechecks the session before using [`codex queue`](https://github.com/openai/codex/blob/main/codex-rs/cli/src/main.rs) with `--resume`. A queue receipt confirms submission. Open the session if it does not resume.
-- **[T3 Code](https://github.com/pingdotgg/t3code/blob/main/docs/user/cli.md)** starts a new thread in the registered project. **[Orca](https://orca.dev/docs/cli/reference)** launches Codex for the workspace. Both require compatible local CLIs and host setup.
+- **[T3 Code](https://github.com/pingdotgg/t3code/blob/main/docs/user/outside-agents.md)** requests the original project folder using `--local` when supported. The older CLI is accepted only when its help confirms that default. **[Orca](https://orca.dev/docs/cli/reference)** targets `--environment local` and the current workspace path. Both require compatible local CLIs and host setup.
 - **[Antigravity](https://antigravity.google/press/)** on macOS opens a prefilled draft. Check the workspace and send it inside Antigravity.
 
-These controls require an updated plugin-mode workbench. They are available in the local UI only. The server validates a single-use confirmation for up to five minutes. The host's own file permissions can extend beyond the MCP binding. Some hosts receive text in local command arguments or a desktop link, so keep secrets out of requests.
+These controls require an updated plugin-mode workbench. They are available in the local UI only. The server validates a single-use confirmation for up to five minutes. If the receipt is missing or unexpected, verify the session in your host before making another request. The host's own file permissions can extend beyond the MCP binding. Some hosts receive text in local command arguments or a desktop link, so keep secrets out of requests.
 
 A new plugin-mode process reports `capabilities.externalHarness: true` at `/api/health`. Opening `?plugin=1` on an existing server selects the browser interface only. The launcher never replaces a running server. To switch modes, save your work, let active tasks finish and stop EchoPaper normally. Use `node _system/scripts/control.mjs start` without the flag to access the standalone assistant and previously saved conversations.
 
 ## Host setup
 
 - **Codex and Antigravity** use the package root containing `plugin.json` and `mcp.json`. The bundled server runs using `node` on the host's `PATH` and the host's plugin root. [Codex local plugins](https://developers.openai.com/plugins/build/plugins), [Antigravity plugins](https://antigravity.google/docs/build-plugins/)
-- **T3 Code** can register the `echopaper` entry from `hosts/t3-code.settings.json` under Settings → Tools. Merge the entry into existing settings. [T3 Code tools](https://github.com/pingdotgg/t3code/blob/v0.1.16/docs/user/tools.md)
+- **T3 Code** can register the `echopaper` entry from `hosts/t3-code.settings.json` under Settings → Tools. Merge the entry into existing settings. [T3 Code tools](https://github.com/pingdotgg/t3code/blob/main/docs/user/tools.md)
 - **Orca** can use `orca-plugin.json` or register the server in Settings → MCP servers. Choose the applicable workspaces and agents. [Orca MCP servers](https://orca.dev/docs/agents/mcp-servers)
 
 The T3 Code template and Orca manifest use an `echopaper` command on the execution host's `PATH`. Run `npm link` from this directory to make that command available, or manually register `node` with an absolute path to `dist/cli.mjs` followed by `mcp --profile default`. If the host already supplies EchoPaper through the underlying agent, use one registration. Reopen the agent session after registration and ask it to call `paper_context` for the bound project.

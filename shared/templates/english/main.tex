@@ -1,14 +1,27 @@
 \documentclass[11pt]{article}
 \usepackage[a4paper,margin=25mm]{geometry}
-\usepackage{amsmath,amssymb,graphicx,booktabs}
+\usepackage{amsmath,amssymb,graphicx,booktabs,multirow}
+\usepackage[table]{xcolor}
 \usepackage[colorlinks=true,linkcolor=blue,citecolor=blue,urlcolor=blue]{hyperref}
 \title{Untitled Manuscript}
+\author{}
 \date{}
+
 \begin{document}
 \maketitle
+
 \begin{abstract}
-Write the abstract here.
+\input{tex/0_Abstract}
 \end{abstract}
-\section{Introduction}
-Write the manuscript here.
+
+\input{tex/1_Introduction}
+\input{tex/2_Related_work}
+% Optional: create the section file before enabling its input.
+% \input{tex/3_Problem_Formulation}
+\input{tex/4_Method}
+\input{tex/5_Experiments}
+\input{tex/6_Conclusions}
+% \input{tex/7_Limitation}
+% Begin the optional appendix file with \appendix before enabling its input.
+% \input{tex/X_Appendix}
 \end{document}

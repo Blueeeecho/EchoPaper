@@ -16,6 +16,7 @@ const cliPath = 'dist/cli.mjs';
 const packageFiles = [
   'README.md', 'plugin.json', 'mcp.json', 'orca-plugin.json',
   'hosts/t3-code.settings.json', 'skills/echopaper/SKILL.md',
+  'skills/echopaper/references/revision.md',
 ];
 
 const json = value => `${JSON.stringify(value, null, 2)}\n`;

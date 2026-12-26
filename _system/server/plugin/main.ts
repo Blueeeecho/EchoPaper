@@ -1,17 +1,21 @@
 import path from 'node:path';
 import { createReadStream } from 'node:fs';
+import { lstat, readdir } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
 import { setTimeout as wait } from 'node:timers/promises';
 import { HttpError } from '../security.ts';
-import { serveMcp } from './mcp.ts';
+import { PLUGIN_VERSION, serveMcp } from './mcp.ts';
 import { invokeTool } from './operations.ts';
-import { bind, inspectBinding, loadBinding, resolveBinding } from './profile.ts';
+import { bind, inspectBinding, loadBinding, resolveBinding, scopedPaperIds } from './profile.ts';
+import { listPapers } from './read.ts';
 import { listTools } from './tools.ts';
 
 const help = `echopaper • local research workspace
   bind --workspace /absolute/directory [--topic ID] [--project PAPER_ID]
        [--allow-write] [--allow-build] [--expected-hash HASH]
+  info                                    Show this plugin's version and included skills without a workspace
   profile                                 Inspect a saved binding and its hash
+  doctor                                  Check local scope and permissions without printing private details
   config                                  Print a local stdio MCP server entry
   mcp                                     Start stdio transport
   ui [--section NAME] [--file PATH] [--no-open] [--port PORT | --start]
@@ -50,17 +54,58 @@ async function input(file?:string) {
   catch { return usage('Expected a JSON object.'); }
 }
 
+let diagnostic: 'profile' | 'direct' | undefined;
+
+// Never echo exception text: even parser and missing-profile errors may contain private input.
+function doctorFailure(status: number, unbound: boolean) {
+  const failure = (code: string, error: string, hint: string) => ({ ok: false, status, code, error, hint });
+  if (unbound) return failure('profile_missing', 'No saved binding.',
+    'Try echopaper doctor --workspace ABS or run echopaper bind --workspace ABS --profile NAME for the intended folder.');
+  if (status === 400) return failure('invalid_options', 'Invalid options or binding.',
+    'Use echopaper doctor --profile NAME or echopaper doctor --workspace ABS. Do not override a saved profile.');
+  if (status === 403) return failure('access_denied', 'The binding or folder is not accessible.',
+    'Check local permissions and select a folder inside the authorized scope.');
+  if (diagnostic === 'profile' && (status === 404 || status === 409)) return failure('binding_changed',
+    'The saved location is missing, moved or changed.',
+    'Inspect echopaper profile --profile NAME privately. Run echopaper bind --profile NAME --workspace ABS --expected-hash HASH with the intended scope and grants, then reconnect MCP.');
+  if (status === 404) return failure('workspace_missing', 'The selected folder or paper is missing.',
+    'Run echopaper doctor --workspace ABS with an existing EchoPaper folder.');
+  return failure('binding_invalid', 'The binding or workspace could not be read.',
+    'Check the selected folder with echopaper doctor --workspace ABS and verify the profile locally.');
+}
+
+// Inspect this installation, never a directory relative to cwd or a bound paper.
+// The standalone CLI lives in dist/. Source builds run server/plugin/main.ts.
+async function pluginInfo(){
+  const packaged=new URL(import.meta.url).pathname.endsWith('.mjs');
+  const root=new URL(packaged?'../skills/':'../../plugin/skills/',import.meta.url);
+  const skills:string[]=[];
+  for(const dir of await readdir(root,{withFileTypes:true})){
+    if(!dir.isDirectory()||!/^[a-z0-9][a-z0-9-]{0,63}$/.test(dir.name))continue;
+    const file=new URL(dir.name+'/SKILL.md',root);
+    if(await lstat(file).then(stat=>stat.isFile(),()=>false))skills.push(dir.name);
+  }
+  return {name:'echopaper',version:PLUGIN_VERSION,distribution:packaged?'bundle':'source',skills:skills.sort()};
+}
+
 async function main() {
   const {positionals:[cmd,...args],values:v}=parseArgs({
     allowPositionals:true, options:{
-      help:{type:'boolean',short:'h'},profile:{type:'string'},workspace:{type:'string'},topic:{type:'string'},project:{type:'string'},
+      version:{type:'boolean',short:'v'},help:{type:'boolean',short:'h'},profile:{type:'string'},workspace:{type:'string'},topic:{type:'string'},project:{type:'string'},
       'allow-write':{type:'boolean'},'allow-build':{type:'boolean'},'expected-hash':{type:'string'},
       section:{type:'string'},file:{type:'string'},'no-open':{type:'boolean'},start:{type:'boolean'},
       port:{type:'string'},offline:{type:'boolean'},wait:{type:'boolean'},input:{type:'string'},
     }
   });
+  if (v.version) {process.stdout.write(PLUGIN_VERSION+'\n');return;}
   if (v.help || !cmd || cmd==='help') { process.stdout.write(help); return; }
   const count=(n:number)=>{if(args.length!==n) usage('Incorrect number of arguments for '+cmd+'.');};
+  if (cmd==='info') {
+    count(0);
+    if(Object.keys(v).length)usage('info does not accept workspace or profile options.');
+    return pluginInfo();
+  }
+  if (cmd==='doctor') {diagnostic=v.workspace===undefined?'profile':'direct';count(0);}
   const profile=v.profile??'default';
   if (cmd!=='ui' && [v.port,v.section,v.file,v['no-open'],v.start].some(x=>x!==undefined)) usage('Unexpected workbench option.');
   if (v.port!==undefined && !/^[0-9]{1,5}$/.test(v.port)) usage('Invalid workbench port.');
@@ -78,6 +123,22 @@ async function main() {
   const invoke=(name:string,data:unknown)=>invokeTool(binding,name,data);
   const [first,second,third]=args;
   switch(cmd) {
+    case 'doctor': {
+      // List even a single bound paper without scanning its files or fingerprinting builds.
+      const ids = binding.project ? [binding.project] : binding.topic ? scopedPaperIds(binding.workspace, binding.topic) : undefined;
+      const { papers, truncated } = await listPapers(binding.workspace, ids, binding);
+      if (binding.project && !papers.length) throw new HttpError(422, 'The selected paper is unavailable.');
+      return {
+        ok: true, runtime: { node: process.versions.node, platform: process.platform }, transport: 'stdio',
+        binding: diagnostic, scope: binding.project ? 'paper' : binding.topic ? 'topic' : 'workspace',
+        papers: { visible: papers.length, archived: papers.filter(p => p.archived).length, truncated },
+        permissions: {
+          allowWrite: papers.some(p => p.permissions.allowWrite),
+          allowBuild: papers.some(p => p.permissions.allowBuild),
+        },
+        tools: listTools(binding).map(tool => tool.name),
+      };
+    }
     case 'config': {
       count(0);
       const entry=path.resolve(process.argv[1]);
@@ -143,6 +204,9 @@ try {
   const status=e.statusCode??(e.code?.startsWith('ERR_PARSE_ARGS')?400:e.code==='ENOENT'?404:500);
   const error=status===404&&e.code==='ENOENT'?'Missing input or workspace directory.':
     status<500||e instanceof HttpError?e.message:'EchoPaper failed. Check the workspace, binding and local dependencies.';
-  process.stderr.write(JSON.stringify({status,error})+'\n');
+  const checking = diagnostic || (e.code?.startsWith('ERR_PARSE_ARGS') && process.argv.slice(2).includes('doctor'));
+  const report = checking ? doctorFailure(e instanceof SyntaxError ? 422 : ['EACCES','EPERM'].includes(e.code) ? 403 : status,
+    e instanceof HttpError && e.message.startsWith('Unbound profile.')) : {status,error};
+  process.stderr.write(JSON.stringify(report)+'\n');
   process.exitCode=status===400?2:1;
 }

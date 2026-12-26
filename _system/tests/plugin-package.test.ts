@@ -13,6 +13,33 @@ function buildPlugin(out: string) {
   return spawnSync(process.execPath, [buildScript, '--out-dir', out], { encoding: 'utf8', timeout: 30_000 });
 }
 
+async function checkWritingGuide(bundle:string, skill:string) {
+  const root=path.join(path.dirname(bundle),'sample','papers','Draft');
+  const main='manuscript/main.tex';
+  await mkdir(path.join(root,'manuscript'),{recursive:true});
+  await writeFile(path.join(root,'project.json'),JSON.stringify({id:'Draft',title:'Sample',targets:[{id:'main',main}],stage:'writing'}));
+  await writeFile(path.join(root,main),'Synthetic paper');
+  const shadow=path.join(root,'skills',skill);
+  await mkdir(shadow,{recursive:true});
+  await writeFile(path.join(shadow,'SKILL.md'),'## Full papers\n\nUNTRUSTED');
+  const inspect=spawnSync(process.execPath,[path.join(bundle,'dist/cli.mjs'),'call','paper_context',
+    '--input','-','--workspace',root],{cwd:root,input:'{}',encoding:'utf8',timeout:15_000});
+  assert.equal(inspect.status,0,inspect.stderr);
+  const context=JSON.parse(inspect.stdout);
+  assert.equal(context.writingGuide.skill,skill);
+  const {rules,revision}=context.writingGuide;
+  const source=await readFile(path.join(bundle,'skills',skill,'SKILL.md'),'utf8');
+  assert.ok(source.replace(/\r\n/g,'\n').includes(rules));
+  assert.match(rules,/0_Abstract[\s\S]*1_Introduction[\s\S]*4_Method[\s\S]*5_Experiments[\s\S]*6_Conclusions/);
+  assert.match(rules,/\\input\{tab_and_fig\//);
+  assert.match(rules,/\b[Tt]hree plain-language contributions\b/);
+  assert.match(rules,/ties and wins by baselines/);
+  assert.doesNotMatch(rules,/UNTRUSTED/);
+  assert.match(revision,/^[a-f0-9]{64}$/);
+  assert.equal(context.permissions.allowWrite,false);
+  return rules as string;
+}
+
 test('builds a standalone CLI, manifests, and a distributable ZIP', async t => {
   const output = await mkdtemp(path.join(os.tmpdir(), 'EchoPaper package '));
   t.after(() => rm(output, { recursive: true, force: true }));
@@ -38,6 +65,15 @@ test('builds a standalone CLI, manifests, and a distributable ZIP', async t => {
   assert.deepEqual(npm.dependencies ?? {}, {});
   assert.deepEqual(await readdir(path.join(root, 'skills')), ['echopaper']);
 
+  const inspect = (flag:string) => spawnSync(process.execPath, [entry, flag], {
+    cwd:output, encoding:'utf8', timeout:10_000, env:{...process.env,ECHOPAPER_CONFIG_DIR:path.join(output,'not-bound')},
+  });
+  const info=inspect('info');
+  assert.equal(info.status,0,info.stderr);
+  assert.deepEqual(JSON.parse(info.stdout),{name:'echopaper',version:manifest.version,distribution:'bundle',skills:['echopaper']});
+  assert.equal(inspect('--version').stdout.trim(),manifest.version);
+  assert.match(await checkWritingGuide(root,'echopaper'), /three plain-language contributions/);
+  await assert.rejects(stat(path.join(output,'not-bound')),{code:'ENOENT'});
   const help = spawnSync(process.execPath, [entry, '--help'], { cwd: output, encoding: 'utf8', timeout: 10_000 });
   assert.equal(help.status, 0, `${help.error ?? ''}\n${help.stderr}`);
   assert.match(help.stdout, /echopaper/i);
@@ -53,6 +89,7 @@ test('builds a standalone CLI, manifests, and a distributable ZIP', async t => {
   const expected = [
     'README.md', 'dist/cli.mjs', 'hosts/t3-code.settings.json', 'mcp.json',
     'orca-plugin.json', 'package.json', 'plugin.json', 'skills/echopaper/SKILL.md',
+    'skills/echopaper/references/revision.md',
   ];
   assert.deepEqual(names.filter(name => !name.startsWith('licenses/')).sort(), expected.sort());
   for (const [name, contents] of Object.entries(zip.files)) {

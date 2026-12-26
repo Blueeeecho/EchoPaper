@@ -113,6 +113,7 @@ export interface WorkspaceService {
   resourceFile(id:string):Promise<{filename:string;resource:Resource;hash:string}>;
   overview():Promise<WorkspaceOverview>;
   topics():ResearchTopic[];
+  paperTopics():Pick<ResearchTopic,'id'|'title'|'paperIds'|'archived'>[];
   createTopic(input:{title:string}):Promise<ResearchTopic>;
   linkCreatedPaper(paperId:string,topicId:string):Promise<ResearchTopic>;
   linkCreatedPresentation(presentationId:string,topicId:string):Promise<ResearchTopic>;
@@ -365,7 +366,9 @@ export async function registerWorkspaceRoutes(app:FastifyInstance,workspaceRoot:
     const enriched=await paperMeta.enrich(recent,state.resources);
     return{topics,roots:state.roots.map(publicRoot),resources:enriched,operations:state.operations.slice(-50).reverse().map(publicOperation),externalOriginalsIncludedInBackup:false};
   }
-  const service:WorkspaceService={overview,resourceFile,readingText:readingSearch.readText,topics:()=>clone(state.topics),createTopic,linkCreatedPaper:(id,topicId)=>linkTopicItem('paperIds',id,topicId),linkCreatedPresentation:(id,topicId)=>linkTopicItem('presentationIds',id,topicId),resources:()=>state.resources.map(publicResource),resourcesRef:()=>state.resources,onResourcesChanged:listener=>{resourceListeners.add(listener);return()=>resourceListeners.delete(listener);},onEvent:options.onEvent,busy:()=>active>0||scans.size>0,async checkpoint(){await Promise.all([...scans.values()]);await withLock(lock,async()=>{await catalog.save();catalog.checkpoint();});},async close(){
+  const service:WorkspaceService={overview,resourceFile,readingText:readingSearch.readText,topics:()=>clone(state.topics),
+    paperTopics:()=>state.topics.filter(t=>!t.archived).map(({id,title,paperIds,archived})=>({id,title,paperIds:[...paperIds],archived})),
+    createTopic,linkCreatedPaper:(id,topicId)=>linkTopicItem('paperIds',id,topicId),linkCreatedPresentation:(id,topicId)=>linkTopicItem('presentationIds',id,topicId),resources:()=>state.resources.map(publicResource),resourcesRef:()=>state.resources,onResourcesChanged:listener=>{resourceListeners.add(listener);return()=>resourceListeners.delete(listener);},onEvent:options.onEvent,busy:()=>active>0||scans.size>0,async checkpoint(){await Promise.all([...scans.values()]);await withLock(lock,async()=>{await catalog.save();catalog.checkpoint();});},async close(){
     if(closed)return closed;
     closing=true;
     closed=(async()=>{

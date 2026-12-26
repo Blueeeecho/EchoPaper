@@ -1,3 +1,4 @@
+import {moveTabFocus} from './tabFocus';
 import ResearchStageLabel from './ResearchStageLabel';
 import ResearchTextEditor from './ResearchTextEditor';
 import ResearchEntries,{type EvidenceSeed} from './ResearchEntries';
@@ -59,11 +60,11 @@ export default function ResearchNotebook({section,notebookView,noteId,overview,t
   </div>:<>
  {section==='progress'&&<ProgressCalendar onNavigate={onNavigate} selectedDay={day} onSelectDay={value=>onNavigate(`/progress?${new URLSearchParams({... (topicId?{topic:topicId}:{}),day:value})}`)} onSavingChange={setCalendarBusy} topics={[topic]} onRefresh={onRefresh} onEditingChange={setCalendarDirty}/>}
  {section==='progress'?<details className="research-history-records"><summary>逐条记录与历史更正</summary><div className="research-log">{topic.progressEntries?.length?[...topic.progressEntries].reverse().map(entry=><article key={entry.id} id={`progress-${entry.id}`}><time dateTime={entry.createdAt}>{prettyDate(entry.createdAt)}</time>{entry.amendsId&&<p>更正记录（不计为新增实验） · <a href={`#progress-${entry.amendsId}`} onClick={e=>{e.preventDefault();const node=document.getElementById(`progress-${entry.amendsId}`);node?.querySelector('details')?.setAttribute('open','');node?.scrollIntoView({block:'center'});}}>查看原记录</a></p>}{entry.supersededBy?<><p>已更正 · <a href={`#progress-${entry.supersededBy}`} onClick={e=>{e.preventDefault();document.getElementById(`progress-${entry.supersededBy}`)?.scrollIntoView({block:'center'});}}>查看后续版本</a></p><details><summary>查看保留的原文</summary><p>{entry.content}</p>{entry.nextStep&&<p>下一步：{entry.nextStep}</p>}</details></>:<><p>{entry.content}</p>{entry.nextStep&&<div><strong>下一步</strong><p>{entry.nextStep}</p></div>}<button className="academic-secondary" onClick={()=>amend(entry)}>更正记录</button></>}</article>):<div className="research-record-empty"><h2>{progress.empty}</h2><p>{progress.hint}</p><button className="academic-secondary" onClick={edit}>记录第一次进展</button></div>}</div></details>:<div className="notebook-layout">
-  <nav className="notebook-tabs" role="tablist" aria-label="实验与结果">
-   <button role="tab" aria-selected={view==='doc'} onClick={()=>switchView('doc')}><FileText size={14}/>实验记录</button>
-   <button role="tab" aria-selected={view==='evidence'} onClick={()=>switchView('evidence')}><ListChecks size={14}/>论文证据</button>
+  <nav className="notebook-tabs" role="tablist" onKeyDown={moveTabFocus} aria-label="实验与结果">
+   <button role="tab" tabIndex={view==='doc'?0:-1} aria-selected={view==='doc'} onClick={()=>switchView('doc')}><FileText size={14}/>实验记录</button>
+   <button role="tab" tabIndex={view==='evidence'?0:-1} aria-selected={view==='evidence'} onClick={()=>switchView('evidence')}><ListChecks size={14}/>论文证据</button>
    {(view==='experiments'||topic.workEntries?.some(item=>item.kind==='experiment'))&&
-    <button role="tab" aria-selected={view==='experiments'} onClick={()=>switchView('experiments')}>历史实验条目</button>}
+    <button role="tab" tabIndex={view==='experiments'?0:-1} aria-selected={view==='experiments'} onClick={()=>switchView('experiments')}>历史实验条目</button>}
   </nav>
   {view==='doc'&&<div>
    <ResearchNotes key={topic.id} topicId={topic.id} section={section} initialNoteId={noteId} onGuardChange={setNoteGuard} onRefresh={onRefresh} onEvidence={setSeed}/>

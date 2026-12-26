@@ -36,7 +36,14 @@ test('paper links and original source chains survive edits, history and scope ch
   // A newer experiment version refreshing its input must not hide changes in the originally cited version.
   exp=await patch(exp,{refreshSources:true});status=(await app.inject(base+'/'+evidence.id+'/source-status')).json().statuses[0];assert.equal(status.state,'changed');assert.equal(status.children[0].source.fingerprint,evidence.sources.length?exp.history[0].sources[0].fingerprint:'');
   const usage={paperId:'p',path:'manuscript/main.tex',purpose:'figure',location:'Fig. 2'};
-  evidence=await patch(evidence,{usages:[usage]});assert.equal(evidence.usages.length,1);const firstHash=evidence.usages[0].fingerprint,revision=evidence.revision;
+  const currentFile=(await app.inject('/api/projects/p/research-evidence?path=manuscript%2Fmain.tex')).json();
+  const expected={paperId:usage.paperId,path:usage.path,hash:currentFile.fileHash,sourceState:'changed'};
+  for(const [override,code] of [[{hash:'0'.repeat(64)},409],[{sourceState:'current'},409],[{path:'manuscript/other.tex'},400]] as const){
+   const r=await app.inject({method:'PATCH',url:base+'/'+evidence.id,payload:{expectedRevision:t.revision,
+    expectedEntryRevision:evidence.revision,usages:[usage],expectedUsage:{...expected,...override}}});
+   assert.equal(r.statusCode,code);
+  }
+  evidence=await patch(evidence,{usages:[usage],expectedUsage:expected});assert.equal(evidence.usages.length,1);const firstHash=evidence.usages[0].fingerprint,revision=evidence.revision;
   assert.equal(evidence.history.at(-1).usages.length,0);
   const url='/api/projects/p/research-evidence?path=manuscript%2Fmain.tex';let data=(await app.inject(url)).json();assert.equal(data.contexts[0].entries[0].links.length,1);assert.equal(data.contexts[0].entries[0].sourceState,'changed');assert.match(data.basisPath,/research-basis/);assert.equal(data.contexts[0].entries[0].links[0].state,'current');
   assert.match((await app.inject(`${base}/${evidence.id}/usages/0/open`)).json().path,/papers\/p\/writing\?file=/);
@@ -44,7 +51,11 @@ test('paper links and original source chains survive edits, history and scope ch
   assert.equal((await app.inject({method:'PATCH',url:base+'/'+evidence.id,payload:{expectedRevision:t.revision,expectedEntryRevision:revision-1,usages:[]}})).statusCode,409);
   await fs.writeFile(path.join(root,'papers/p/manuscript/main.tex'),'updated fixture manuscript');data=(await app.inject(url)).json();assert.equal(data.contexts[0].entries[0].links[0].state,'changed');
   evidence=await patch(evidence,{limitations:'Metadata changed'});assert.equal(evidence.usages[0].fingerprint,firstHash);
-  evidence=await patch(evidence,{refreshUsageKeys:[usageKey(usage as any)]});assert.notEqual(evidence.usages[0].fingerprint,firstHash);
+  const refreshUsageKeys=[usageKey(usage as any)];
+  const stale=await app.inject({method:'PATCH',url:base+'/'+evidence.id,payload:{expectedRevision:t.revision,
+   expectedEntryRevision:evidence.revision,refreshUsageKeys,expectedUsage:expected}});
+  assert.equal(stale.statusCode,409);
+  evidence=await patch(evidence,{refreshUsageKeys,expectedUsage:{...expected,hash:data.fileHash}});assert.notEqual(evidence.usages[0].fingerprint,firstHash);
   evidence=await patch(evidence,{usages:[]});assert.equal((await app.inject(url)).json().contexts[0].entries[0].links.length,0);assert.ok(evidence.history.some((h:any)=>h.usages?.length===1));
   const broken=await app.inject('/api/projects/p/research-evidence?path=..%2Fprivate');assert.equal(broken.statusCode,400);
   t=(await app.inject({method:'PATCH',url:`/api/workspace/topics/${t.id}`,payload:{expectedRevision:t.revision,paperIds:[]}})).json();assert.equal((await app.inject(url)).json().contexts.length,0);assert.ok((await app.inject(`${base}/${evidence.id}/usages/0/open?revision=${revision}`)).statusCode>=400);

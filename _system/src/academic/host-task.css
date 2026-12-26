@@ -4,3 +4,43 @@
 .ep-host-task p.ep-host-task-label { color:var(--text-muted); font-size:12px; margin-bottom:7px; }
 .ep-host-task pre { white-space:pre-wrap; overflow-wrap:anywhere; max-height:33dvh; overflow:auto; margin:0 0 14px; padding:12px 14px; border-radius:var(--radius-sm); border:1px solid var(--border-subtle); background:var(--bg-canvas); color:var(--text-primary); font:13px/1.65 var(--font-sans); }
 .ep-host-task [role=alert] { color:var(--danger); }
+
+#root .academic-app .ep-host-task .ep-review-mode {
+ display:flex; flex-direction:row; align-items:center; justify-content:space-between;
+ gap:14px; margin:0 0 12px; font-size:14px; font-weight:600;
+}
+#root .academic-app .ep-host-task .ep-review-mode select {
+ flex:1; max-width:240px; height:34px; font-size:13px; font-weight:500;
+}
+.ep-host-task .ep-host-choice-head {
+ display:flex; align-items:center; justify-content:space-between; margin-bottom:10px; gap:10px;
+}
+.ep-host-choice-head strong { font-size:14px; }
+#root .academic-app .ep-host-choice-head button {
+ display:inline-flex; gap:6px; align-items:center; color:var(--ep-accent); font-size:12px;
+ min-height:28px; border:0; padding:0 4px; background:none;
+}
+#root .academic-app .ep-host-choice-head button:hover { text-decoration:underline; }
+.ep-host-task .ep-host-options {
+ display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr));
+ gap:8px; border:0; margin:0 0 14px; padding:0; min-width:0;
+}
+#root .academic-app .ep-host-options label {
+ display:flex; flex-direction:row; align-items:center; gap:10px; padding:9px 12px;
+ border:1px solid var(--ep-border); border-radius:var(--ep-radius-sm); margin:0; cursor:pointer;
+}
+#root .academic-app .ep-host-options label:is(:hover,:focus-within,.is-selected) {
+ background:var(--ep-accent-soft); color:var(--ep-accent); border-color:var(--ep-accent);
+}
+#root .academic-app .ep-host-options input {
+ width:15px; height:15px; min-height:0; flex:none; accent-color:var(--ep-accent); margin:0;
+}
+.ep-host-options strong, .ep-host-options small { display:block; }
+.ep-host-options strong { color:var(--ep-text); font-size:14px; }
+.ep-host-options small { margin-top:2px; font-size:12px; color:var(--ep-text-2); }
+.ep-host-task .ep-host-receiver { color:var(--ep-accent); font-weight:600; overflow-wrap:anywhere; }
+#root .academic-app .ep-host-task .ep-host-task-label { margin-top:14px; }
+@media (max-width:520px) {
+ #root .academic-app .ep-host-options label { padding-block:7px; }
+ .ep-host-options span { width:100%; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; column-gap:8px; }
+}

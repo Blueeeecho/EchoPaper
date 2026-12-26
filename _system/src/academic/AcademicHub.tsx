@@ -14,10 +14,11 @@ import HostTaskDialog from './HostTaskDialog';
 import ResearchLaunch from './ResearchLaunch';
 import ViewBoundary from './ViewBoundary';
 import {readSession,writeSession} from '../workspaceSession';
-import {researchContextKey,currentResearchTopic,hasResearchScope,hubDataSources,withResearchScope} from './researchContext';
+import {type PaperTopic,researchContextKey,currentResearchTopic,hasResearchScope,hubDataSources,withResearchScope} from './researchContext';
 import './academic.css';
 import './workflow-shell.css';
 
+const PaperDirectoryPage=lazy(()=>import('./PaperDirectoryPage'));
 const PaperWorkspace=lazy(()=>import('../App'));
 const Topics=lazy(()=>import('./Topics'));
 const Library=lazy(()=>import('./Library'));
@@ -33,7 +34,7 @@ const items=[['home','研究总览',Home],['topics','问题与选题',FolderKanb
 const sourceLabels = { overview: '课题与资料', papers: '论文列表', presentations: '汇报列表' };
 type HubSource = keyof typeof sourceLabels;
 function hubSources(route:AcademicRoute){
- const sources=hubDataSources(route);
+ const sources=hubDataSources(route,pluginMode);
  if(portableWorkspace&&route.section==='presentations'&&!route.presentationId)sources.overview=true;
  return sources;
 }
@@ -61,7 +62,14 @@ export default function AcademicHub(){
  },[navigationOverlay]);
  const {toasts:messages,notify:report,dismiss:dismissToast}=useToasts();
  const [rememberedTopicId,setRememberedTopicId]=useState<string|undefined>(()=>readSession<{topicId?:string}>(researchContextKey)?.topicId);
- const activeTopic=currentResearchTopic(route,hasResearchScope(route)?undefined:rememberedTopicId,overview?.topics||[]);
+ const [paperTopics,setPaperTopics]=useState<PaperTopic[]>();
+ useEffect(()=>{if(route.section!=='papers')setPaperTopics(undefined);},[route.section]);
+ const syncPaperList=useCallback((items:Project[],links?:PaperTopic[])=>{
+  setPapers(items);
+  if(links)setPaperTopics(links);
+ },[]);
+ const topicIndex=route.section==='papers'&&paperTopics?paperTopics:overview?.topics||[];
+ const activeTopic=currentResearchTopic(route,hasResearchScope(route)?undefined:rememberedTopicId,topicIndex);
  const effectiveTopicId=route.topicId||activeTopic?.id;
  // With a single live topic, topic-scoped pages open it directly instead of asking the user to pick it.
  const soleTopic=(overview?.topics||[]).filter(t=>!t.archived);
@@ -74,6 +82,7 @@ export default function AcademicHub(){
  const sources=hubSources(route);
  const refresh = useCallback(async (requireOverview = false) => {
   const sources=hubSources(routeRef.current);
+  const directory=pluginMode&&routeRef.current.section==='papers'&&!routeRef.current.paperId;
   refreshController.current?.abort();
   if(!Object.values(sources).some(Boolean)){setRefreshing(false);return;}
   const controller=new AbortController();
@@ -99,12 +108,20 @@ export default function AcademicHub(){
   const overviewRequest=load<WorkspaceOverview>('overview','/api/workspace/overview',setOverview);
   void Promise.all([
    overviewRequest,
-   load<{projects:Project[]}>('papers','/api/projects',result=>setPapers(result.projects)),
+   load<{projects:Project[];paperTopics?:PaperTopic[]}>('papers',directory?'/api/projects?withTopics=1':'/api/projects',result=>{
+    if(directory&&!Array.isArray(result.paperTopics))throw new Error('本地服务未提供论文索引。请重启 EchoPaper 后重试。');
+    syncPaperList(result.projects,result.paperTopics);
+   }),
    load<{presentations:PresentationSummary[]}>('presentations','/api/presentations',result=>setDecks(result.presentations)),
   ]).then(()=>{if(!controller.signal.aborted)setRefreshing(false);});
   const overviewError=await overviewRequest;
   if(requireOverview&&overviewError)throw overviewError;
- }, []);
+ }, [syncPaperList]);
+ const missingPaper=useCallback((id:string)=>{
+  if(routeRef.current.section!=='papers'||routeRef.current.paperId!==id)return;
+  report('这篇论文不存在或已移入回收站，已返回论文列表。',true);
+  paperNavigate('/papers',true);
+ },[paperNavigate,report]);
  const refreshAfterEdit=useCallback(()=>refresh(true),[refresh]);
  useEffect(()=>{const open=(event:Event)=>{setSettingsTarget(modelSettingsTarget(event));setSettings(true);};window.addEventListener('echopaper:open-model-settings',open);return()=>window.removeEventListener('echopaper:open-model-settings',open);},[]);
  useEffect(()=>{void refresh();return()=>refreshController.current?.abort();},[sources.overview,sources.papers,sources.presentations,refresh]);
@@ -112,7 +129,15 @@ export default function AcademicHub(){
  const scopedPath=(path:string)=>academicPath(withResearchScope(academicRoute(path),activeTopic?.id));
  const navigateTo=(path:string)=>{void navigate(scopedPath(path));};
  const homeNavigate=(path:string)=>{const next=academicRoute(path);if(next.section==='topics'&&!next.topicId){void navigate(academicPath(next));return;}if(next.section==='progress'&&!next.topicId){void navigate(academicPath(next),()=>{setRememberedTopicId(undefined);writeSession(researchContextKey,{});});}else navigateTo(path);};
- useEffect(()=>{if(hasResearchScope(route)&&!route.topicId){setRememberedTopicId(undefined);writeSession(researchContextKey,{});return;}if(!route.topicId||!activeTopic)return;setRememberedTopicId(activeTopic.id);writeSession(researchContextKey,{topicId:activeTopic.id});},[activeTopic?.id,route.topicId,route.section]);
+ useEffect(()=>{
+  if(hasResearchScope(route)&&!route.topicId){setRememberedTopicId(undefined);writeSession(researchContextKey,{});return;}
+  if(route.section==='papers'&&route.paperId){
+   if(!paperTopics)return;
+   setRememberedTopicId(activeTopic?.id);
+   writeSession(researchContextKey,{topicId:activeTopic?.id});
+   return;
+  }
+  if(!route.topicId||!activeTopic)return;setRememberedTopicId(activeTopic.id);writeSession(researchContextKey,{topicId:activeTopic.id});},[activeTopic?.id,route.topicId,route.section,route.paperId,paperTopics]);
  async function chooseTopic(id:string){
   const next={...routeRef.current,topicId:id||undefined,noteId:undefined,researchEntryId:undefined,entryRevision:undefined};
   await navigate(academicPath(next),()=>{setRememberedTopicId(id||undefined);writeSession(researchContextKey,{topicId:id||undefined});});
@@ -192,10 +217,18 @@ export default function AcademicHub(){
  <Suspense fallback={pageLoading}>
  {needsTopicData?(refreshing||!loadErrors.overview?pageLoading:null):<>
  {route.section==='home'&&<ResearchLaunch overview={overview} papers={papers} loading={!overview&&!loadErrors.overview} onNavigate={homeNavigate} registerGuard={registerGuard}/>}
- {(['experiments','results','progress'] as const).includes(route.section as 'experiments'|'results'|'progress')&&<ResearchNotebook key={route.section==='progress'?route.section:academicPath(route)} notebookView={route.notebookView} noteId={route.noteId} section={route.section as 'experiments'|'results'|'progress'} topicId={route.section==='progress'?effectiveTopicId:scopedTopicId} day={route.day} entryId={route.researchEntryId} entryRevision={route.entryRevision} overview={overview} onNavigate={navigateTo} onRefresh={refreshAfterEdit} onError={report} registerGuard={registerGuard}/>}
+ {(['experiments','results','progress'] as const).includes(route.section as 'experiments'|'results'|'progress')&&<ResearchNotebook key={route.section==='progress'?route.section:
+   (route.notebookView==='evidence'||(route.section==='results'&&route.researchEntryId))?'evidence-'+scopedTopicId:academicPath(route)} notebookView={route.notebookView} noteId={route.noteId} section={route.section as 'experiments'|'results'|'progress'} topicId={route.section==='progress'?effectiveTopicId:scopedTopicId} day={route.day} entryId={route.researchEntryId} entryRevision={route.entryRevision} overview={overview} onNavigate={navigateTo} onRefresh={refreshAfterEdit} onError={report} registerGuard={registerGuard}/>}
  {route.section==='topics'&&<Topics initialTopicId={route.topicId} onClearTopic={()=>void chooseTopic('')} overview={overview} papers={papers} decks={decks} onRefresh={refresh} onNavigate={navigateTo} onError={report} registerGuard={registerGuard}/>}
  {route.section==='library'&&<Library registerGuard={registerGuard} overview={overview} initialQuery={route.search} initialResourceId={route.resourceId} topicId={effectiveTopicId} onRefresh={refresh} onError={report}/>}
- {route.section==='papers'&&<div className="academic-paper-host"><PaperWorkspace hub={{currentTopic:portableWorkspace?activeTopic?.id??rememberedTopicId:undefined,route:{paperId:route.paperId,paperView:route.paperView,paperFile:route.paperFile,reviewId:route.reviewId},navigate:paperNavigate,registerGuard}}/></div>}
+ {route.section==='papers'&&<div className="academic-paper-host">
+  {pluginMode&&!route.paperId
+   ? (paperTopics||!loadErrors.papers)&&<PaperDirectoryPage projects={papers} topics={paperTopics} fallback={pageLoading}
+      activeTopicId={activeTopic?.id}
+      onNavigate={navigateTo} onRefresh={refresh} notify={report}
+      onPatched={updated=>setPapers(items=>items.map(item=>item.id===updated.id?updated:item))}/>
+   : <PaperWorkspace hub={{onMissing:missingPaper,backToDirectory:()=>navigateTo('/papers'),activeTopicId:activeTopic?.id??(!route.paperId&&!paperTopics?rememberedTopicId:undefined),currentTopic:portableWorkspace?activeTopic?.id??(!route.paperId&&!paperTopics?rememberedTopicId:undefined):undefined,route:{paperId:route.paperId,paperView:route.paperView,paperFile:route.paperFile,paperEvidence:route.paperEvidence,reviewId:route.reviewId},navigate:paperNavigate,registerGuard,onProjectsChange:syncPaperList}}/>}
+ </div>}
  {route.section==='presentations'&&<Presentations presentationId={route.presentationId} paperId={route.sourcePaperId} topic={portableWorkspace&&!route.sourcePaperId?activeTopic:undefined} initialStyleId={route.styleId} initialStyleVersion={route.styleVersion} onNavigate={navigateTo} onDirtyGuard={registerGuard} onError={report}/>}
  </>}
  </Suspense>

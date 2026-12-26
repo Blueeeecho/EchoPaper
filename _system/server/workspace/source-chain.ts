@@ -32,3 +32,16 @@ export function chainSummary(statuses:ResearchSourceStatus[]){
  if(statuses.some(s=>s.state==='changed'))return{state:'changed',message:'来源链已变化，需要复核'};
  return{state:'current',message:'所列来源链内容一致'};
 }
+
+// Scoped to a single topic and request, even when two projects share an ID.
+export function sourceReviewer(context:TargetContext, read:typeof captureWorkTarget=captureWorkTarget) {
+ const seen=new Map<string,Promise<ResearchEntrySource>>();
+ const capture:typeof captureWorkTarget=(ctx,raw)=>{
+  const key=JSON.stringify(raw);
+  let pending=seen.get(key);
+  if(!pending){pending=read(ctx,raw);seen.set(key,pending);}
+  return pending;
+ };
+ return async(entry:ResearchEntryVersion&{id:string})=>
+  chainSummary(await checkSourceChain(context,entry,entry.id,capture));
+}

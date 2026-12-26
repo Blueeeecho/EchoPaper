@@ -152,7 +152,10 @@ async function assembleApp(options:AppOptions, workspaceRoot:string, owner?:Awai
   await registerProjectImportRoutes(app,workspaceRoot,emit,workspace);
   await registerSyncRoutes(app, workspaceRoot, builds);
   await registerConferenceRoutes(app, internalRoot(workspaceRoot));
-  app.get('/api/projects', async () => ({ projects: await listProjects(workspaceRoot) }));
+  app.get<{Querystring:{withTopics?:string}}>('/api/projects', async request => ({
+    projects: await listProjects(workspaceRoot),
+    ...(request.query.withTopics==='1' ? {paperTopics:workspace.paperTopics()} : {}),
+  }));
   app.get<{Params:{id:string}}>('/api/projects/:id', async request => getProject(workspaceRoot,request.params.id));
   app.post<{ Body: {id?:string;title?:string;template?:string;importPath?:string;topicId?:string} }>('/api/projects', async (request,reply) => { const project = await createProject(workspaceRoot,request.body ?? {},undefined,workspace); emit({type:'project.changed',projectId:project.id}); return reply.code(201).send(project); });
   app.patch<{Params:{id:string};Body:Partial<Project>}>('/api/projects/:id', async request => { const project = await patchProject(workspaceRoot,request.params.id,request.body ?? {}); emit({type:'project.changed',projectId:project.id}); return project; });

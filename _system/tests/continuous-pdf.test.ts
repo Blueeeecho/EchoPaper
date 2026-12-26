@@ -27,10 +27,11 @@ function harness(context:test.TestContext,pdf:PDFDocumentProxy,textLayers:Return
   useRef(initial:any){const index=refIndex++;return refs[index]??=( {current:initial} );},
   useEffect(effect:()=>void|(()=>void),next:readonly unknown[]){const index=effectIndex++,previous=dependencies[index];if(!previous||next.some((value,position)=>!Object.is(value,previous[position]))){dependencies[index]=next;effects[index]=effect;}},
  };
- const layers:Array<{cancelled:number}>=[];
+ const layers:Array<{cancelled:number;lang:string}>=[];
  class MockTextLayer{
   cancelled=0;
-  constructor(){layers.push(this);}
+  lang:string;
+  constructor({textContentSource}:{textContentSource:{lang:string}}){this.lang=textContentSource.lang;layers.push(this);}
   render(){return textLayers[layers.indexOf(this)]?.promise??Promise.resolve();}
   cancel(){this.cancelled++;}
  }
@@ -40,7 +41,7 @@ function harness(context:test.TestContext,pdf:PDFDocumentProxy,textLayers:Return
  Object.defineProperty(globalThis,'document',{configurable:true,value:{createElement(){return {className:''};}}});
  context.after(()=>{cleanups[1]?.();if(originalDocument)Object.defineProperty(globalThis,'document',originalDocument);else delete (globalThis as any).document;});
  const canvas={width:0,height:0,getContext:()=>({})};
- const layer={children:[] as unknown[],replaceChildren(){this.children=[];},append(value:unknown){this.children.push(value);},style:{setProperty(){}}};
+ const layer={lang:'',children:[] as unknown[],replaceChildren(){this.children=[];},append(value:unknown){this.children.push(value);},style:{setProperty(){}}};
  return {
   states,layers,canvas,layer,
   nodes(currentCanvas:unknown=canvas,currentLayer:unknown=layer){refs[1].current=currentCanvas;refs[2].current=currentLayer;},
@@ -60,6 +61,15 @@ test('a page resolving after its canvas unmounts cannot write through stale refs
  const h=harness(context,pdf);h.render(1);h.nodes();h.start();h.nodes(null,null);
  pending.resolve(source);await flush();
  assert.equal(h.canvas.width,0);assert.equal(source.count(),0);assert.equal(h.states[1],'');
+});
+
+for(const lang of ['en-GB',null])test(`text measurement and selection share the PDF language (${lang??'untagged'})`,async context=>{
+ const drawn=drawing(),text=deferred<{items:{str:string}[];lang?:string|null}>();
+ const source=page([text],[drawn]);
+ const h=harness(context,{getPage:async()=>source} as unknown as PDFDocumentProxy);
+ h.render(1);h.nodes();h.start();
+ text.resolve({items:[{str:'Position bias'}],lang});drawn.resolve();await flush();
+ assert.equal(h.layer.lang,lang??'und');assert.equal(h.layers[0].lang,h.layer.lang);
 });
 
 test('zoom changes wait for cancelled drawing before reusing the same canvas',async context=>{

@@ -42,6 +42,24 @@ async function installed(workspace: string): Promise<Binaries> {
   return binaries;
 }
 
+// Newer T3 installations can default to a new worktree. Earlier CLIs always
+// used the project folder and reject --local. Never retry an actual send.
+function t3Help(file: string) {
+  return new Promise<string>((resolve, reject) => {
+    execFile(file, ['thread','start','--help'], {
+      shell: false, windowsHide: true, timeout: 5000, maxBuffer: 128 * 1024,
+    }, (error, stdout, stderr) => error ? reject(error) : resolve(stdout || stderr)).stdin?.end();
+  });
+}
+
+async function t3Location(file: string, help: typeof t3Help) {
+  const options = (await help(file).catch(() => '')).replace(/\x1b\[[0-9;]*m/g, '')
+    .replace(/\r?\n[ \t]+(?=[^\s-])/g, ' ');
+  if (/^[ \t]*(?:-\w,[ \t]+)?--local(?:\s|$)/m.test(options)) return ['--local'];
+  if (/^[ \t]*(?:-\w,[ \t]+)?--worktree\b[^\n]*instead of the project folder\b/im.test(options)) return [];
+  throw new HttpError(409, '无法确认 T3 Code 会在原项目目录启动，未发送。请检查 t3 thread start --help。');
+}
+
 function invoke(workspace:string, command:Invocation) {
   return new Promise<void>((resolve, reject) => {
     const child = execFile(command.file, command.args, {
@@ -60,7 +78,7 @@ function invoke(workspace:string, command:Invocation) {
 // workspace, command flags and transport are fixed by this local adapter.
 export function installedHostBridge(workspace: string,
   discover = () => installed(workspace), list = codexTargets,
-  launch: Launch = command => invoke(workspace, command)): HostBridge {
+  launch: Launch = command => invoke(workspace, command), help = t3Help): HostBridge {
   return {
     async targets() {
       const clients = await discover();
@@ -69,8 +87,8 @@ export function installedHostBridge(workspace: string,
         const threads = await list(clients.codex, workspace).catch(() => []);
         for (const thread of threads) targets.push({ id: 'codex:' + thread.id, label: 'Codex · ' + thread.name });
       }
-      if (clients.t3) targets.push({ id: 't3', label: 'T3 Code · 新建会话' });
-      if (clients.orca) targets.push({ id: 'orca', label: 'Orca · 在当前工作区启动 Codex' });
+      if (clients.t3) targets.push({ id: 't3', label: 'T3 Code · 在原项目目录新建会话' });
+      if (clients.orca) targets.push({ id: 'orca', label: 'Orca · 在本机工作区启动 Codex' });
       if (clients.antigravity) targets.push({ id: 'antigravity', label: 'Antigravity · 打开待发送的草稿' });
       return targets;
     },
@@ -85,11 +103,12 @@ export function installedHostBridge(workspace: string,
         return 'queued';
       }
       if (target === 't3' && clients.t3) {
-        await launch({ file: clients.t3, args: ['thread', 'start', '--title', 'EchoPaper', workspace, '-'], stdin: text });
+        const location = await t3Location(clients.t3, help);
+        await launch({ file: clients.t3, args: ['thread', 'start', ...location, '--title', 'EchoPaper', workspace, '-'], stdin: text });
         return 'started';
       }
       if (target === 'orca' && clients.orca) {
-        await launch({ file: clients.orca, args: ['agent','launch','--agent','codex','--worktree','path:' + workspace,'--prompt=' + text,'--focus','--json'] });
+        await launch({ file: clients.orca, args: ['agent','launch','--environment','local','--agent','codex','--worktree','path:' + workspace,'--prompt=' + text,'--focus','--json'] });
         return 'started';
       }
       if (target === 'antigravity' && clients.antigravity) {

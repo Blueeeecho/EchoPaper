@@ -288,7 +288,9 @@ export default function ResearchNotes({topicId,section,onGuardChange,onRefresh,o
    {trashOpen&&<section className="research-notes-trash" id={trashId} aria-label={`${label}回收站`}><header><strong>回收站</strong><button type="button" className="academic-secondary" onClick={()=>setTrashOpen(false)}>收起</button></header>{recycled.length?recycled.map(entry=><article key={recordKey(entry)}><div><strong>{trashName(entry)}</strong><small>{prettyDate(entry.deletedAt)}{entry.status==='interrupted'?' · 待核对':''}</small>{entry.error&&<p>{entry.error}</p>}</div><button type="button" className="academic-secondary" aria-label={`下载回收副本“${trashName(entry)}”`} onClick={()=>void downloadDeleted(entry)}>下载副本</button><button type="button" className="academic-secondary" aria-label={`恢复“${trashName(entry)}”`} disabled={working||!!pendingDelete||!entry.undoable} onClick={()=>void restore(entry)}><RotateCcw size={13}/>恢复</button></article>):<p>回收站为空。</p>}</section>}
    {loading?<div className="research-notes-empty" role="status"><LoaderCircle size={20} className="spin"/>正在读取记录…</div>:document?<NoteEditor
     key={draftKey(topicId,document)} initial={document} endpoint={noteEndpoint(topicId,document.section)} draftKey={draftKey(topicId,document)}
-    onEvidence={onEvidence&&((observation)=>onEvidence({title:displayName(document),observation,source:evidenceSource(document)}))}
+    onEvidence={onEvidence&&((observation,sourceHash)=>{
+     if(sameRecord(document,documentRef.current))onEvidence({title:displayName(document),observation,source:evidenceSource(document),sourceHash});
+    })}
     onSaved={saved} onGuardChange={setEditorGuard} listToggle={compactToggle} picker={picker} createButton={isTopicNote?undefined:compactCreate}
     appendRequest={appendRequest} onAppendConsumed={onAppendConsumed} editorLabel={isTopicNote?'课题笔记内容':'Markdown 内容'}
     label={label} sidebarTools={isTopicNote?topicTools:undefined} readOnly={working||!!pendingDelete} onDelete={()=>void remove(document)}/>:<>
@@ -301,7 +303,7 @@ export default function ResearchNotes({topicId,section,onGuardChange,onRefresh,o
  </div>;
 }
 
-function NoteEditor({initial,onEvidence,endpoint,draftKey,onSaved,onGuardChange,listToggle,picker,createButton,appendRequest,onAppendConsumed,editorLabel,label,sidebarTools,readOnly,onDelete}:{initial:ResearchNoteDocument;onEvidence?:(observation:string)=>void;endpoint:string;draftKey:string;onSaved:(value:ResearchNoteDocument)=>void;onGuardChange:(guard:SaveGuard|undefined)=>void;listToggle:ReactNode;picker:ReactNode;createButton:ReactNode;appendRequest?:ResearchNoteAppend;onAppendConsumed?:(id:string)=>void;editorLabel:string;label:string;sidebarTools?:HTMLElement|null;readOnly:boolean;onDelete:()=>void}){
+function NoteEditor({initial,onEvidence,endpoint,draftKey,onSaved,onGuardChange,listToggle,picker,createButton,appendRequest,onAppendConsumed,editorLabel,label,sidebarTools,readOnly,onDelete}:{initial:ResearchNoteDocument;onEvidence?:(observation:string,sourceHash:string)=>void;endpoint:string;draftKey:string;onSaved:(value:ResearchNoteDocument)=>void;onGuardChange:(guard:SaveGuard|undefined)=>void;listToggle:ReactNode;picker:ReactNode;createButton:ReactNode;appendRequest?:ResearchNoteAppend;onAppendConsumed?:(id:string)=>void;editorLabel:string;label:string;sidebarTools?:HTMLElement|null;readOnly:boolean;onDelete:()=>void}){
  const [content,setContent]=useState(initial.content),[base,setBase]=useState(initial);
  const [saving,setSaving]=useState(false),[error,setError]=useState(''),[draftWarning,setDraftWarning]=useState(''),[conflict,setConflict]=useState<ResearchNoteDocument>();
  const [initialized,setInitialized]=useState(false);
@@ -309,6 +311,7 @@ function NoteEditor({initial,onEvidence,endpoint,draftKey,onSaved,onGuardChange,
  const [assistantToolbar,setAssistantToolbar]=useState<HTMLDivElement|null>(null);
  const actions=useRef<HTMLDetailsElement>(null);
  const selection=useRef<NoteTextSelection|null>(null);
+ const [extractionWarning,setExtractionWarning]=useState('');
  useEffect(()=>{
   const closeOutside=(event:PointerEvent)=>{
    const menu=actions.current;
@@ -433,21 +436,30 @@ function NoteEditor({initial,onEvidence,endpoint,draftKey,onSaved,onGuardChange,
  const inSidebar=sidebarTools!==undefined;
  const saveText=saving?'保存中…':error?'保存待处理':dirty?'编辑中':'已保存';
  async function linkEvidence(){
-  const range=selection.current;
-  const observation=range?text.current.slice(range.selectionStart,range.selectionEnd):'';
-  closeActions();
-  if(observation.length>50000){setError('所选内容超过 50000 字符，请缩小选区后再关联。');return;}
-  if(await flush()&&alive.current)onEvidence?.(observation);
+  setExtractionWarning('');
+  const range=selection.current,snapshot=text.current;
+  // CodeMirror counts each line break as one character. Keep the raw note hash for the source.
+  const observation=range?snapshot.replace(/\r\n?/g,'\n').slice(range.selectionStart,range.selectionEnd):'';
+  if(observation.length>50000){setExtractionWarning('所选内容超过 50000 字符，请缩小选区后再关联。');return;}
+  if(!await flush()||!alive.current)return;
+  if(snapshot!==text.current||snapshot!==baseline.current.content){
+   setExtractionWarning('保存期间记录内容有变化，请重新选择要提取的文字。');
+   return;
+  }
+  onEvidence?.(observation,baseline.current.hash);
  }
  const noteActions=<div className="research-notes-actions">
    <div className="note-assistant note-assistant-slot" ref={setAssistantToolbar}/>
+   {onEvidence&&<button type="button" className="note-to-evidence" aria-label="提取证据" title="提取选中文字并附上记录来源，未选文字时仅附来源"
+     disabled={readOnly||!content.trim()||!!conflict||saving} onMouseDown={event=>event.preventDefault()} onClick={()=>void linkEvidence()}>
+     <BookMarked size={15} aria-hidden="true"/><span>提取证据</span>
+   </button>}
    {createButton}
    <details ref={actions} className="research-note-menu" onKeyDown={event=>{
     if(event.key==='Escape'&&actions.current?.open){event.stopPropagation();closeActions();}
    }}>
     <summary className="academic-icon" title={`当前${label}操作`} aria-label={`当前${label}操作`}><MoreHorizontal size={18}/></summary>
     <div className="research-note-menu-panel">
-     {onEvidence&&<button type="button" disabled={readOnly||!content.trim()||!!conflict} onClick={()=>void linkEvidence()}><BookMarked size={15}/>关联为论文证据</button>}
      <button type="button" onClick={()=>{closeActions();download();}}><Download size={15}/>下载 Markdown</button>
      <button type="button" className="research-note-delete" disabled={readOnly} onClick={()=>{closeActions();onDelete();}}><Trash2 size={15}/>移至回收站</button>
      <div className="research-note-file-meta">
@@ -472,6 +484,7 @@ function NoteEditor({initial,onEvidence,endpoint,draftKey,onSaved,onGuardChange,
   </header>}
   {error&&<div className="research-notes-error" role="alert"><p>{error}</p><button type="button" className="academic-secondary" onClick={download}>下载草稿</button>{conflict?<><button type="button" className="academic-secondary" onClick={useDisk}>使用磁盘版本</button><button type="button" className="academic-primary" onClick={merge}>保存合并内容</button></>:<button type="button" className="academic-primary" disabled={saving} onClick={()=>void flush()}>重试保存</button>}</div>}
   {draftWarning&&<div className="research-notes-warning" role="status">{draftWarning}{damagedDraft!==undefined&&<button type="button" className="academic-secondary" onClick={()=>downloadText('window-draft-recovery.json',damagedDraft)}>下载原始窗口草稿</button>}</div>}
+  {extractionWarning&&<div className="research-notes-warning" role="alert">{extractionWarning}</div>}
   <div className="research-notes-editor" data-note-layout={draftKey} onKeyDown={handleEditorKeyDown}>
    {content&&!content.trim()&&<p className="research-notes-blank-hint" aria-hidden="true">直接开始记录…</p>}
    <ResearchTextEditor textSelectionRef={selection} assistantToolbar={assistantToolbar} autoFocus={!initial.legacy&&!initial.content} aria-label={editorLabel} readOnly={readOnly} spellCheck={false} maxLength={100000} value={content} onChange={edit} placeholder="直接开始记录…"/>

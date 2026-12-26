@@ -4,7 +4,8 @@ import type { HubSection } from '../../shared/workspace-types';
 import type { WorkspaceView } from '../workspaceSession';
 
 type NotebookView = 'evidence'|'experiments';
-export interface AcademicRoute { section:HubSection; notebookView?:NotebookView; noteId?:string; paperId?:string; paperView?:WorkspaceView; presentationId?:string; sourcePaperId?:string; styleId?:string; styleVersion?:string; search?:string; topicId?:string; day?:string; paperFile?:string; reviewId?:string; resourceId?:string; researchEntryId?:string; entryRevision?:number }
+export interface PaperEvidenceIntent { topicId:string; entryId:string; revision:number }
+export interface AcademicRoute { section:HubSection; paperEvidence?:PaperEvidenceIntent; notebookView?:NotebookView; noteId?:string; paperId?:string; paperView?:WorkspaceView; presentationId?:string; sourcePaperId?:string; styleId?:string; styleVersion?:string; search?:string; topicId?:string; day?:string; paperFile?:string; reviewId?:string; resourceId?:string; researchEntryId?:string; entryRevision?:number }
 const idPattern=/^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/;
 const isNotebookSection=(section:string)=>section==='experiments'||section==='results';
 const isNotebookView=(view:unknown):view is NotebookView=>view==='evidence'||view==='experiments';
@@ -18,7 +19,10 @@ export function academicRoute(value:string):AcademicRoute {
       if(parts.length===1)return {section:'papers'};
       if(!idPattern.test(parts[1])||parts.length>3)return {section:'home'};
       const params=new URLSearchParams(query),view=paperViews.includes(parts[2])?parts[2] as WorkspaceView:'writing',file=params.get('file'),review=params.get('review');
-      return {section:'papers',paperId:parts[1],paperView:view,...(view==='writing'&&safeWorkFile(file)?{paperFile:file}:{}),...(view==='reviews'&&safeWorkId(review)?{reviewId:review}:{})};
+      const entry=params.get('evidence'),topic=params.get('topic'),rev=params.get('revision');
+      const paperEvidence=view==='writing'&&safeWorkFile(file)&&safeWorkId(entry)&&safeWorkId(topic)&&rev&&/^[1-9]\d{0,5}$/.test(rev)
+        ? {topicId:topic,entryId:entry,revision:Number(rev)} : undefined;
+      return {section:'papers',paperId:parts[1],paperView:view,...(paperEvidence?{paperEvidence}:{}),...(view==='writing'&&safeWorkFile(file)?{paperFile:file}:{}),...(view==='reviews'&&safeWorkId(review)?{reviewId:review}:{})};
     }
     if(parts[0]==='presentations') {
       const params=new URLSearchParams(query),paper=params.get('paper')||'',style=params.get('style')||'',version=params.get('version')||'';
@@ -47,7 +51,13 @@ export function academicRoute(value:string):AcademicRoute {
   return {section:'home'};
 }
 export function academicPath(route:AcademicRoute):string {
- if(route.section==='papers'&&route.paperId){const view=route.paperView||'writing',params=new URLSearchParams();if(view==='writing'&&safeWorkFile(route.paperFile))params.set('file',route.paperFile);if(view==='reviews'&&safeWorkId(route.reviewId))params.set('review',route.reviewId);return `/papers/${encodeURIComponent(route.paperId)}/${view}${params.size?'?'+params:''}`;}
+ if(route.section==='papers'&&route.paperId){const view=route.paperView||'writing',params=new URLSearchParams();if(view==='writing'&&safeWorkFile(route.paperFile)){
+  params.set('file',route.paperFile);
+  const link=route.paperEvidence;
+  if(link&&safeWorkId(link.topicId)&&safeWorkId(link.entryId)&&Number.isSafeInteger(link.revision)&&link.revision>0&&link.revision<=999999){
+   params.set('topic',link.topicId);params.set('evidence',link.entryId);params.set('revision',String(link.revision));
+  }
+ }if(view==='reviews'&&safeWorkId(route.reviewId))params.set('review',route.reviewId);return `/papers/${encodeURIComponent(route.paperId)}/${view}${params.size?'?'+params:''}`;}
  if(route.section==='presentations'){
   if(route.presentationId)return `/presentations/${encodeURIComponent(route.presentationId)}`;
   const params=new URLSearchParams();if(route.sourcePaperId)params.set('paper',route.sourcePaperId);if(route.styleId&&route.styleVersion){params.set('style',route.styleId);params.set('version',route.styleVersion);}

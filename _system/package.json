@@ -15,6 +15,7 @@
     "cli": "node scripts/echopaper.mjs",
     "plugin": "node --import tsx server/plugin/main.ts",
     "build:plugin": "node scripts/build-plugin.mjs",
+    "test:research": "node --import tsx --test tests/evidence-review.test.ts tests/research-links.test.ts tests/research-evidence-extraction.test.ts tests/reading-excerpt-jump.test.ts tests/paper-directory.test.ts && playwright test tests/research-journey.spec.ts tests/continuous-pdf-selection.spec.ts --workers=1",
     "test:plugin": "node --import tsx --test --test-concurrency=1 \"tests/plugin-*.test.ts\""
   },
   "dependencies": {

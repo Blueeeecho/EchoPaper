@@ -99,7 +99,7 @@ export async function invokeTool(binding:Binding,name:string,raw:unknown):Promis
   switch(op.name) {
     case 'paper_context': {
       const id=op.args.projectId??binding.project;
-      return id ? paperContext(w,id) : listPapers(w,binding.topic ? scopedPaperIds(w,binding.topic) : undefined);
+      return id ? paperContext(w,id,binding) : listPapers(w,binding.topic ? scopedPaperIds(w,binding.topic) : undefined,binding);
     }
     case 'paper_read': return readPaper(w,op.args.projectId,op.args);
     case 'paper_search': return searchPaper(w,op.args.projectId,op.args);

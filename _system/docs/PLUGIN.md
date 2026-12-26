@@ -2,6 +2,8 @@
 
 插件让宿主提供对话、模型和工具授权。EchoPaper 读取现有工作区，负责文件版本、引用检查、证据来源、提案和编译。插件不需要浏览器、常驻 HTTP 服务、Git 仓库、模型密钥或另行安装 npm 依赖。运行时使用 Node.js 22.13 以上版本，建议使用 Node 22 或 24。使用 SQLite 时，Node 22 可能将实验性功能提示写到标准错误。
 
+操作顺序、来源核对和跨宿主验收见[科研工作流与设计依据](RESEARCH_WORKFLOW.md)。
+
 ## 打开原工作台
 
 插件和原工作台共用同一个工作区。宿主通过标准输入输出调用工具，无需启动网页。需要看论文、PDF、会议倒计时、文献、实验记录或汇报时，`ui` 会打开这台机器上已安装的 EchoPaper 工作台。页面、导航、编辑权限和科研功能由该工作台提供。插件 ZIP 不包含另一套页面，也不另开端口。
@@ -35,16 +37,18 @@ node dist/cli.mjs ui --section library --no-open
 
 ### 把科研任务交给宿主
 
-在写作页保存稿件，选择「研究 → 交给宿主审阅」。如有选区，审阅请求会标明行号。任务引用已保存的文件路径和版本，不附稿件正文。整理检索词、文献分析、文献问答、建图、拟定汇报大纲和单页改写也可从原位置发起。查看任务内容，选择会话或宿主，确认后再发送。
+在写作页保存稿件，选择「研究 → 交给宿主审阅」。可选综合审阅、段落润色、论证结构或实验数字。任务引用论文 ID、项目内相对路径、已保存版本和选区所在行，不附稿件正文。切换审阅重点会重新获取确认凭据。整理检索词、文献分析、文献问答、建图、拟定汇报大纲和单页改写也可从原位置发起。查看任务内容，选择会话或宿主，确认后再发送。
 
 | 宿主 | 确认后的操作 |
 |---|---|
 | [Codex](https://developers.openai.com/codex/app-server/) | 列出本工作区最近的交互会话，发送前复核工作区和会话，通过 [`codex queue`](https://github.com/openai/codex/blob/main/codex-rs/cli/src/main.rs) 入队并尝试恢复会话。入队后若未开始执行，请打开对应会话。 |
-| [T3 Code](https://github.com/pingdotgg/t3code/blob/main/docs/user/cli.md) | 在已关联的项目中新建会话。 |
-| [Orca](https://orca.dev/docs/cli/reference) | 在当前工作区启动 Codex。 |
+| [T3 Code](https://github.com/pingdotgg/t3code/blob/main/docs/user/outside-agents.md) | 要求在已关联的原项目目录中新建会话。按本机帮助检测 `--local`，只兼容明确以项目目录为默认值的旧版。无法确认时不发出任务。 |
+| [Orca](https://orca.dev/docs/cli/reference) | 指定 `--environment local` 和当前工作区路径，在本机启动 Codex。 |
 | [Antigravity](https://antigravity.google/press/) | 在 macOS 打开预填草稿，需在宿主内核对工作区并发送。 |
 
 请先安装并配置相应的应用或兼容的命令行工具。此功能需要新版插件模式工作台，仅从本机网页发起，不向 MCP 暴露发送工具。确认凭据五分钟内有效，仅可使用一次。部分宿主通过本机进程参数或应用链接接收文字，请勿放入密钥。执行、审批、历史和回复都由宿主处理。宿主自己的文件访问权限可能超出 MCP 绑定范围。工作台只显示投递结果，不自动写回。
+
+没有目标时可重新检测。已尝试发送而回执不明确时，先去宿主会话核对，避免重复发送。会话入队、启动和打开草稿各有独立回执，均不代表科研任务已完成。
 
 ## 在宿主上运行
 
@@ -82,6 +86,18 @@ codex mcp add echopaper -- node "/absolute/path/to/echopaper/dist/cli.mjs" mcp -
 
 T3 Code 与 Orca 模板依赖 PATH 中的 `echopaper`。可以在解压目录执行 `npm link`，也可以直接复制 `config` 生成的 Node 和 CLI 绝对路径。配置只合并 `mcpServers.echopaper`，保留其他服务。技能可从 `skills/echopaper` 单独加载。重新打开会话，调用 `paper_context`，核对项目 ID 和主文件。宿主可能把返回内容发给模型，选择项目前请确认授权范围。
 
+### 在新电脑上检查接入
+
+```sh
+node dist/cli.mjs info
+node dist/cli.mjs doctor --workspace "/absolute/path/to/EchoPaper"
+node dist/cli.mjs doctor --profile default
+```
+
+`info` 只列出当前程序的版本、分发形式和随附技能目录，无需绑定。`--version` 仅打印插件版本。以上结果不能确认宿主已加载某个技能或指定了它作为默认写作风格。
+
+两条 `doctor` 命令分别临时检查指定目录和检查已保存的绑定。程序返回运行环境、绑定范围、可见论文数量、是否截断、可用权限和工具名，不打印本机路径、标题或正文。诊断不保存配置，不编译，不联络宿主。权限表示可见结果中至少有一篇符合条件，具体论文与单个文件仍须查 `paper_context`。更换电脑后需在该执行主机绑定项目并注册服务。
+
 ## 工作区与权限
 
 默认绑定文件为 `~/.config/echopaper/profiles/default.json`。使用不同的 `--profile NAME` 为各工作区或项目保留独立绑定，`ECHOPAPER_CONFIG_DIR` 可指定绝对配置目录。配置保留在执行主机。要临时使用，给命令加 `--workspace` 即可。`config` 输出含本机路径，供个人合入宿主配置。浏览器切换工作区或项目时，已有 MCP 会话继续使用已加载的绑定。工作区搬迁或身份变化后，先显式重新绑定，再重启对应 MCP 会话。
@@ -100,6 +116,16 @@ node dist/cli.mjs tools
 | 默认只读 | `citation_audit`、`evidence_trace`、`build_status` | 离线检查本地引用、证据状态和构建产物。未找到证据不能直接推导出结论错误 |
 | `--allow-write` | `change_preview`、`change_inspect`、`change_apply`、`change_undo` | 允许持久化单文件提案、检查差异、应用及撤销。写入不会触发编译 |
 | `--allow-build` | `build_start` | 仅允许已有 Tectonic 显式编译配置中的目标。缺少缓存时返回失败诊断 |
+
+### 识别当前写作规范
+
+选定单篇后，`paper_context` 返回 `writingGuide.skill`、`rules` 和 `revision`。规则摘自本次安装的技能入口，版本指纹随这段规则变化。只支持 MCP 的宿主也可以先核对这段约定。文件目录或版本号本身无法保证宿主已执行，需要从实际主文件检查编号、单独的 `tab_and_fig/` 图表、引言贡献和表格。此信息不扩大工具读写权限。
+
+### 长文件与写作范围
+
+按需读[修订指引](../plugin/skills/echopaper/references/revision.md)。仅需检索词、资料或演示文稿时，无需打开无关论文。改稿遵循作者已选写作规范。
+
+`paper_read` 的 `truncated: false` 只表示所请求范围已读完。替换整份文件时，从头读取且不设结束行。单次覆盖全文件才有 `complete: true`。收到 `next` 就将整个对象作为下一次请求，直至没有下一页。它包含版本哈希，遇到 409 需重读对比。上一页被截在一行中间时 `lineClipped` 为真，直接拼接。其他页间补回一个换行符，保留已有回车与最后的空行。
 
 ## 如何复核改动
 

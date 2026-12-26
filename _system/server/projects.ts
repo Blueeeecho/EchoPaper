@@ -2,11 +2,12 @@ import { internalRoot,isPortable,paperContainer,paperIds,topicDirectories } from
 import {RESEARCH_BASIS_TEMPLATE} from '../shared/research-basis.ts';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { CompileTarget, DeadlineSource, Project, Stage } from '../shared/types.ts';
 import { STAGES, LEGACY_STAGES, normalizeStage } from '../shared/types.ts';
 import { validateDeadlineConfiguration, validLegacyDeadline } from '../shared/deadline.ts';
 import { HttpError, assertNoSymlinks, projectId, relativePath, registeredRoot } from './security.ts';
-import { readJson, withLock, writeJson, withProjectMutation } from './storage.ts';
+import { hash, readJson, withLock, writeJson, withProjectMutation } from './storage.ts';
 import { checkpoint, history, initializeGit } from './history.ts';
 
 export async function getProject(workspaceRoot: string, id: string): Promise<Project> { const project=await readJson<Project>(path.join(await registeredRoot(workspaceRoot, id), 'project.json')); return {...project,stage:normalizeStage(project.stage)}; }
@@ -111,6 +112,28 @@ export async function appendTarget(workspaceRoot: string, id: string, target: Co
     project.updatedAt = new Date(Math.max(Date.now(), Number.isFinite(Date.parse(project.updatedAt)) ? Date.parse(project.updatedAt) + 1 : 0)).toISOString(); await writeJson(path.join(root,'project.json'),project);
   });
 }
+// Portable workspaces keep their own seed. Only replace a known, untouched single-file
+// starter when creating a new paper, without rewriting any workspace or imported files.
+const previousStarters = new Map([
+  ['english', 'c42e39b430551cda2ca8f51715ebbf7a9c769072de9598aa893f02a1cc63046b'],
+  ['chinese', '4fb592169b621820cea8d5345f81e5fe92a35027d1d5b9e1738977826e43a50f'],
+]);
+
+async function sourceTemplate(workspaceRoot: string, name: string): Promise<string> {
+  const relative = 'shared/templates/' + name;
+  const folder = await assertNoSymlinks(internalRoot(workspaceRoot), relative);
+  const fingerprint = previousStarters.get(name);
+  if (!fingerprint) return folder;
+  const entries = (await fs.readdir(folder)).filter(entry => entry !== '.DS_Store');
+  if (entries.length !== 1 || entries[0] !== 'main.tex') return folder;
+  const file = await assertNoSymlinks(folder, 'main.tex');
+  const stat = await fs.lstat(file);
+  if (!stat.isFile() || stat.size > 1024) return folder;
+  const text = (await fs.readFile(file, 'utf8')).replace(/\r\n/g, '\n');
+  if (hash(text) !== fingerprint) return folder;
+  return assertNoSymlinks(fileURLToPath(new URL('../../', import.meta.url)), relative);
+}
+
 async function safeCopy(source: string, destination: string): Promise<void> {
   await fs.mkdir(destination, { recursive: true });
   for (const entry of await fs.readdir(source, { withFileTypes: true })) {
@@ -148,14 +171,20 @@ export async function createProject(workspaceRoot:string, body:NewPaper,
       await assertNoSymlinks(workspaceRoot, rel); if (!(await fs.stat(source)).isDirectory()) throw new HttpError(400, '请选择源码目录。');
     } else {
       const template = body.template ?? 'english'; if (!['english','chinese','empty'].includes(template)) throw new HttpError(400, '模板无效。');
-      source = await assertNoSymlinks(internalRoot(workspaceRoot), 'shared/templates/'+template);
+      source = await sourceTemplate(workspaceRoot, template);
     }
     const staging=portable ? internalRoot(workspaceRoot) : await paperContainer(workspaceRoot);
     let created = false;const root=await fs.mkdtemp(path.join(staging,'.create-'));
     try {
       created = true;
       for (const folder of ['manuscript','notes','literature','reviews','submissions','build']) await fs.mkdir(path.join(root, folder), { recursive: true });
-      await safeCopy(source, path.join(root, 'manuscript')); const main = imported?relativePath(imported.main):await findMain(path.join(root, 'manuscript'));await assertNoSymlinks(root,`manuscript/${main}`);
+      await safeCopy(source, path.join(root, 'manuscript'));
+      // Git cannot keep an empty directory. Only prepare it for the built-in numbered templates.
+      if (!imported && !body.importPath && previousStarters.has(body.template ?? 'english')
+          && (await fs.lstat(path.join(root, 'manuscript', 'tex', '0_Abstract.tex')).catch(() => undefined))?.isFile()) {
+        await fs.mkdir(path.join(root, 'manuscript', 'tab_and_fig'), { recursive: true });
+      }
+      const main = imported?relativePath(imported.main):await findMain(path.join(root, 'manuscript'));await assertNoSymlinks(root,`manuscript/${main}`);
       const now = new Date().toISOString(); const result: Project = { schemaVersion: 1, id, title, stage: 'writing', venue: '', deadline: '', targets: [{ id: 'main', label: '主论文', main: `manuscript/${main}` }], autoCompile: false, createdAt: now, updatedAt: now };
       await writeJson(path.join(root, 'project.json'), result);
       await fs.writeFile(path.join(root, 'notes', 'writing.md'), '# 写作记录\n\n在这里记录目标、待办、证据和本轮修改。\n');

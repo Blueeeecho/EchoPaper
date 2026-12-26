@@ -47,3 +47,16 @@ test('keeps notebook views and historical entry links distinct',()=>{
  }
  assert.deepEqual(academicRoute('/topics?view=evidence'),{section:'topics'});
 });
+
+test('an evidence destination requires a real writing file and all three selectors',()=>{
+ const route={section:'papers' as const,paperId:'asset',paperView:'writing' as const,paperFile:'manuscript/tex/对照 1.tex',
+  paperEvidence:{topicId:'study',entryId:'ev-1',revision:3}};
+ assert.deepEqual(academicRoute(academicPath(route)),route);
+ const paper='/papers/asset/writing?file=manuscript%2Fmain.tex&';
+ for(const params of ['evidence=x','topic=x&evidence=e&revision=0','topic=x&evidence=..&revision=1','topic=x&evidence=e&revision=1.1','topic=x&evidence=e&revision=1000000']){
+  assert.equal(academicRoute(paper+params).paperEvidence,undefined);
+ }
+ for(const path of ['writing?file=../secret&','reviews?file=manuscript/main.tex&','writing?']){
+  assert.equal(academicRoute('/papers/asset/'+path+'topic=study&evidence=ev-1&revision=1').paperEvidence,undefined);
+ }
+});
