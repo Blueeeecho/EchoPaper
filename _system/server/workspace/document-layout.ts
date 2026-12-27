@@ -1,3 +1,4 @@
+import {internalRoot} from '../layout.ts';
 /**
  * 文档版面解析：把 PDF 交给百度「文档解析（Unlimited-OCR）」，取回带类型和坐标的版面元素。
  *
@@ -491,7 +492,7 @@ function sniff(data:Buffer):string{
 // ---------- 本机缓存 ----------
 const SAFE_ID=/^[a-zA-Z0-9_-]{1,100}$/;
 export function layoutStore(root:string){
- const file=async(id:string,suffix:string)=>{if(!SAFE_ID.test(id))throw new HttpError(400,'资料ID无效');return assertNoSymlinks(root,`workspace/reading-layout/${id}${suffix}.json`,true);};
+ const file=async(id:string,suffix:string)=>{if(!SAFE_ID.test(id))throw new HttpError(400,'资料ID无效');return assertNoSymlinks(internalRoot(root),`workspace/reading-layout/${id}${suffix}.json`,true);};
  return {
   async readLayout(id:string):Promise<DocumentLayout|null>{
    try{const raw=await fs.readFile(await file(id,''),'utf8');const value=JSON.parse(raw) as DocumentLayout;return value?.version===1&&Array.isArray(value.pages)?value:null;}
@@ -528,7 +529,7 @@ export function layoutStore(root:string){
    for(const suffix of ['', '.translations', '.analysis']){
     try{
      const content=await fs.readFile(await file(id,suffix),'utf8');
-     const target=await assertNoSymlinks(root,`workspace/reading-layout/history/${id}/${sourceHash}${suffix}.json`,true);
+     const target=await assertNoSymlinks(internalRoot(root),`workspace/reading-layout/history/${id}/${sourceHash}${suffix}.json`,true);
      await atomicWrite(target,content);
     }catch(error:any){if(error.code!=='ENOENT')throw error;}
    }
@@ -577,7 +578,7 @@ export const usageMonth=(at=new Date())=>`${at.getFullYear()}-${String(at.getMon
 export const usageDay=(at=new Date())=>`${usageMonth(at)}-${String(at.getDate()).padStart(2,'0')}`;
 
 export function usageStore(root:string){
- const file=async()=>assertNoSymlinks(root,'workspace/reading-layout/_usage.json',true);
+ const file=async()=>assertNoSymlinks(internalRoot(root),'workspace/reading-layout/_usage.json',true);
  async function read():Promise<UsageFile>{
   try{
    const value=JSON.parse(await fs.readFile(await file(),'utf8')) as UsageFile;

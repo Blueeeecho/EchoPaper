@@ -1,3 +1,4 @@
+import {internalRoot} from '../layout.ts';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {assertNoSymlinks,HttpError} from '../security';
@@ -20,7 +21,7 @@ export async function readingFileStamp(filename:string){
 
 /** Validate common ancestors once per lookup but every leaf independently. */
 export async function readingFolders(root:string,...names:('reading-layout'|'reading-search')[]){
-  const workspace=await assertNoSymlinks(root,'workspace',true);
+  const workspace=await assertNoSymlinks(internalRoot(root),'workspace',true);
   return Promise.all(names.map(async name=>{
     const folder=path.join(workspace,name);
     await checkedStat(folder);

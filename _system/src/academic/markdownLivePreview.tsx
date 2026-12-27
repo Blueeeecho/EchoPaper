@@ -1,3 +1,8 @@
+import {MarkdownGridWidget} from './MarkdownGridWidget';
+import {maxGridCells,parseGrid} from './markdownTable';
+import {tableHistory} from './tableHistory';
+import {attachTableSizing} from './tableSizing';
+import {addParagraphButtons,tableGapClicks} from './tableParagraph';
 import {useLayoutEffect} from 'react';
 import {createRoot,type Root} from 'react-dom/client';
 import {EditorSelection,StateEffect,StateField,type EditorState,type Range} from '@codemirror/state';
@@ -10,8 +15,13 @@ export const markdownFocus=StateEffect.define<boolean>();
 const roots=new WeakMap<HTMLElement,Root>();
 const inlineStyles:Record<string,string>={StrongEmphasis:'markdown-live-strong',Emphasis:'markdown-live-em',Strikethrough:'markdown-live-strike',InlineCode:'markdown-live-code'};
 
-function RenderedBlock({text,view}:{text:string;view:EditorView}){
- useLayoutEffect(()=>{view.requestMeasure();},[text,view]);
+function RenderedBlock({text,view,host,slot}:{text:string;view:EditorView;host:HTMLElement;slot:number}){
+ useLayoutEffect(()=>{
+  const table=slot>=0?host.querySelector('table'):null;
+  const sizing=table?attachTableSizing(view,table,slot):undefined;
+  view.requestMeasure();
+  return ()=>sizing?.destroy();
+ },[text,view,host,slot]);
  return <AiMarkdown text={text}/>;
 }
 
@@ -37,22 +47,27 @@ function renderFastDom(dom:HTMLElement,text:string,block:boolean):boolean{
 }
 
 class MarkdownWidget extends WidgetType{
- constructor(readonly text:string,readonly from:number,readonly block:boolean){super();}
+ constructor(readonly text:string,readonly from:number,readonly block:boolean,readonly slot=-1){super();}
  // Ignore `from` so typing above a widget reuses its DOM node instead of remounting React/KaTeX on every keystroke.
- eq(other:MarkdownWidget){return this.text===other.text&&this.block===other.block;}
+ eq(other:MarkdownWidget){return this.text===other.text&&this.block===other.block&&this.slot===other.slot;}
  toDOM(view:EditorView){
   const dom=document.createElement(this.block?'div':'span');
   dom.className=`markdown-live-widget research-note-markdown ${this.block?'block':'inline'}`;
   dom.addEventListener('mousedown',event=>{
-   if((event.target as Element).closest('a'))return;
+   if((event.target as Element).closest('a,button,.note-size-edge'))return;
    event.preventDefault();
    const pos=view.posAtDOM(dom);
    view.dispatch({selection:EditorSelection.cursor(pos),scrollIntoView:true});
    view.focus();
   });
-  if(!renderFastDom(dom,this.text,this.block)){
-   const root=createRoot(dom);roots.set(dom,root);
-   root.render(<RenderedBlock text={this.text} view={view}/>);
+  let host=dom;
+  if(this.slot>=0){
+   addParagraphButtons(view,dom,dom,()=>this.text);
+   host=document.createElement('div');dom.append(host);
+  }
+  if(!renderFastDom(host,this.text,this.block)){
+   const root=createRoot(host);roots.set(dom,root);
+   root.render(<RenderedBlock text={this.text} view={view} host={host} slot={this.slot}/>);
   }
   return dom;
  }
@@ -67,10 +82,12 @@ class BulletWidget extends WidgetType{
 
 /** Decorations change presentation only. Markdown remains the exact persisted document. */
 type SwitchingRange={from:number;to:number;inactive:Range<Decoration>[];active:Range<Decoration>[]};
-type MarkdownPlan={baseline:DecorationSet;switches:SwitchingRange[];maxEnd:number[]};
+type MarkdownPlan={baseline:DecorationSet;grids:DecorationSet;switches:SwitchingRange[];maxEnd:number[]};
 function markdownPlan(state:EditorState):MarkdownPlan{
+ let tableSlot=0;
  const ranges:Range<Decoration>[]=[];
  const switches:SwitchingRange[]=[];
+ const grids:Range<Decoration>[]=[];
  function change(from:number,to:number,inactive:Range<Decoration>[],active:Range<Decoration>[]=[]){
   switches.push({from,to,inactive,active});ranges.push(...inactive);
  }
@@ -85,16 +102,35 @@ function markdownPlan(state:EditorState):MarkdownPlan{
  const protectedAt=(from:number,to:number)=>protectedRanges.some(range=>from<range.to&&to>range.from);
  syntaxTree(state).iterate({enter(node){
   const name=node.name;
-  if(['Table','FencedCode','CodeBlock','HorizontalRule','SetextHeading1','SetextHeading2'].includes(name)){
+  if(name==='FencedCode'||name==='CodeBlock'){
    protectedRanges.push({from:node.from,to:node.to});
-   const active:Range<Decoration>[]=[];
-   if(name==='FencedCode'||name==='CodeBlock'){
-    for(let line=state.doc.lineAt(node.from);line.from<=node.to;){
-     active.push(Decoration.line({class:'markdown-live-code-line'}).range(line.from));
-     if(line.number===state.doc.lines)break;line=state.doc.line(line.number+1);
-    }
+   // Keep the body in the editor on the first pointer down. A block widget
+   // would consume that event and move the text as the drag starts.
+   const first=state.doc.lineAt(node.from),last=state.doc.lineAt(node.to);
+   for(let i=first.number;i<=last.number;i++){
+    const edge=(i===first.number?' code-first':'')+(i===last.number?' code-last':'');
+    ranges.push(Decoration.line({class:'markdown-live-code-line'+edge}).range(state.doc.line(i).from));
    }
-   change(node.from,node.to,[replace(node.from,node.to,new MarkdownWidget(state.sliceDoc(node.from,node.to),node.from,true),true)],active);
+   if(name==='FencedCode'&&node.node.parent?.name==='Document'){
+    // Reserve the same rows for the delimiters when showing their source.
+    const fences=[replace(node.from,first.to)];
+    if(last.number>first.number&&node.node.lastChild?.name==='CodeMark')fences.push(replace(last.from,node.to));
+    change(node.from,node.to,fences);
+   }
+   return false;
+  }
+  if(['Table','HorizontalRule','SetextHeading1','SetextHeading2'].includes(name)){
+   protectedRanges.push({from:node.from,to:node.to});
+   const source=state.sliceDoc(node.from,node.to);
+   const slot=name==='Table'&&node.node.parent?.name==='Document'?tableSlot++:-1;
+   const grid=slot>=0?parseGrid(source):undefined;
+   if(grid&&grid.width*grid.rows.length<=maxGridCells){
+    const decoration=replace(node.from,node.to,new MarkdownGridWidget(source,grid,state.readOnly,slot),true);
+    ranges.push(decoration);
+    grids.push(decoration);
+   }else{
+    change(node.from,node.to,[replace(node.from,node.to,new MarkdownWidget(source,node.from,true,slot),true)]);
+   }
    return false;
   }
   if(name==='Link'){
@@ -148,7 +184,7 @@ function markdownPlan(state:EditorState):MarkdownPlan{
  }
  switches.sort((a,b)=>a.from-b.from);
  let furthest=-1;
- return {baseline:Decoration.set(ranges,true),switches,maxEnd:switches.map(part=>furthest=Math.max(furthest,part.to))};
+ return {baseline:Decoration.set(ranges,true),grids:Decoration.set(grids,true),switches,maxEnd:switches.map(part=>furthest=Math.max(furthest,part.to))};
 }
 type MarkdownRender={plan:MarkdownPlan;active:Set<SwitchingRange>;decorations:DecorationSet};
 function withSelection(render:MarkdownRender,state:EditorState,focused:boolean):MarkdownRender{
@@ -187,10 +223,14 @@ const focusState=StateField.define({
  update:(value,transaction)=>{for(const effect of transaction.effects)if(effect.is(markdownFocus))value=effect.value;return value;},
 });
 const liveMarkdownState=StateField.define<MarkdownRender>({
+ provide:field=>EditorView.atomicRanges.of(view=>view.state.field(field).plan.grids),
  create:state=>markdownRender(state,false),
  update:(value,transaction)=>{
   const focused=transaction.state.field(focusState);
-  if(transaction.docChanged||syntaxTree(transaction.startState)!==syntaxTree(transaction.state))return markdownRender(transaction.state,focused);
+  if(transaction.docChanged||transaction.startState.readOnly!==transaction.state.readOnly||syntaxTree(transaction.startState)!==syntaxTree(transaction.state))return markdownRender(transaction.state,focused);
+  // Revealing inline markers on the first click can move the next word
+  // under the mouse. Let keyboard navigation and edits expose source.
+  if(transaction.isUserEvent('select.pointer'))return value;
   if(transaction.selection||transaction.effects.some(effect=>effect.is(markdownFocus)))return withSelection(value,transaction.state,focused);
   return value;
  },
@@ -200,7 +240,16 @@ export const liveMarkdown=StateField.define<DecorationSet>({
  update:(_value,transaction)=>transaction.state.field(liveMarkdownState).decorations,
  provide:field=>EditorView.decorations.from(field),
 });
-export const liveMarkdownExtensions=[focusState,liveMarkdownState,liveMarkdown,EditorView.domEventHandlers({
+export function moveCaretOutsideGrid(view:EditorView){
+ const selection=view.state.selection.main;
+ if(!selection.empty)return;
+ const grids=view.state.field(liveMarkdownState,false)?.plan.grids;
+ grids?.between(selection.head,selection.head,(from,to)=>{
+  if(from<selection.head&&selection.head<to)view.dispatch({selection:{anchor:to}});
+ });
+}
+
+export const liveMarkdownExtensions=[tableHistory,tableGapClicks,focusState,liveMarkdownState,liveMarkdown,EditorView.domEventHandlers({
  focus:(_event,view)=>{view.dispatch({effects:markdownFocus.of(true)});return false;},
  blur:(_event,view)=>{view.dispatch({effects:markdownFocus.of(false)});return false;},
 })];

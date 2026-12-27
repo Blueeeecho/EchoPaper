@@ -1,3 +1,4 @@
+import {workspaceHeaders} from './workspaceScope';
 import {api,json} from './api';
 import type{TranslationLanguage} from './selectionTranslation';
 import {isDedicatedTranslationSource,type PublicRegistry} from '../shared/model-providers';
@@ -12,7 +13,7 @@ export interface TranslationAdapter{
 export interface TranslationCard{id:string;label:string;model:string;color?:string;text:string;status:'loading'|'done'|'error'|'stopped';error?:string}
 const cache=new Map<string,string>();
 export async function streamTranslation(body:TranslationContext&{sourceId:string},signal:AbortSignal,onText:(text:string)=>void):Promise<string>{
- const response=await fetch('/api/ai/translate',{...json('POST',body),headers:{'Content-Type':'application/json'},signal});if(!response.ok){const error=await response.json().catch(()=>({}));throw Error(error.error||`翻译请求失败 (${response.status})`);}if(!response.body)throw Error('无法读取译文。');
+ const response=await fetch('/api/ai/translate',{...json('POST',body),headers:{...workspaceHeaders,'Content-Type':'application/json'},signal});if(!response.ok){const error=await response.json().catch(()=>({}));throw Error(error.error||`翻译请求失败 (${response.status})`);}if(!response.body)throw Error('无法读取译文。');
  const reader=response.body.getReader(),decoder=new TextDecoder();let buffer='',text='',done=false;
  const line=(value:string)=>{if(!value.trim())return;const event=JSON.parse(value);if(event.type==='error')throw Error(event.error||'翻译失败。');if(event.type==='delta'){if(typeof event.text!=='string')throw Error('译文格式无效。');text+=event.text;onText(text);}if(event.type==='done'){if(event.finishReason!=='stop'||!text.trim())throw Error('译文未完整返回，请重试。');done=true;}};
  try{while(!done){const chunk=await reader.read();buffer+=decoder.decode(chunk.value,{stream:!chunk.done});let index:number;while((index=buffer.indexOf('\n'))>=0){line(buffer.slice(0,index));buffer=buffer.slice(index+1);if(done)break;}if(chunk.done){if(buffer.trim()&&!done)line(buffer);break;}}if(!done)throw Error('译文连接提前结束，请重试。');return text;}finally{await reader.cancel().catch(()=>{});reader.releaseLock();}

@@ -1,3 +1,4 @@
+import { workspaceSession as sessionStorage } from '../workspaceScope';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, Copy, LoaderCircle, Sparkles, Square, X } from 'lucide-react';
 import { api, downloadText } from '../api';

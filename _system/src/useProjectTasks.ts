@@ -1,3 +1,4 @@
+import { workspaceLocal as localStorage } from './workspaceScope';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AgentCreateInput, AgentRun, AgentRunDetail, RunEvent } from '../shared/agent-types';
 import { api, json } from './api';
@@ -47,7 +48,7 @@ export function useProjectTasks(projectId: string): ProjectTasks {
   const pendingDetails = useRef(new Map<string, Promise<void>>());
   const base = '/api/projects/' + encodeURIComponent(projectId) + '/agent-runs';
   const selectionKey = 'echopaper:agent-selection:' + projectId;
-  const select = useCallback((id: string) => { setSelectedId(id); setError(''); try { localStorage.setItem(selectionKey, id); } catch {} }, [selectionKey]);
+  const select = useCallback((id: string) => { if (!projectId) return; setSelectedId(id); setError(''); try { localStorage.setItem(selectionKey, id); } catch {} }, [projectId, selectionKey]);
   const receive = useCallback((run: AgentRun) => {
     if (current.current.projectId !== projectId) return;
     setRuns(previous => mergeTaskRuns(previous, [run]));
@@ -80,13 +81,13 @@ export function useProjectTasks(projectId: string): ProjectTasks {
   }, [projectId, base, receive]);
   useEffect(() => {
     setRuns([]); setDetails({}); setError(''); setBusy(''); setConnected(false);
-    let restored = ''; try { restored = localStorage.getItem(selectionKey) || ''; } catch {}
+    let restored = ''; if (projectId) try { restored = localStorage.getItem(selectionKey) || ''; } catch {}
     // A cached ID is only a preference. Validate it against this project's
     // current list before opening its detail stream or requesting its body.
     restoredSelection.current={projectId,id:restored};setSelectedId('');setListedProject('');setLoading(!!projectId);
+    if (!projectId) return;
     let active = true;
     void refresh().catch(e => { if (active) setError(e.message); }).finally(() => { if (active) setLoading(false); });
-    if (!projectId) return () => { active = false; };
     let refreshTimer: ReturnType<typeof setTimeout> | undefined;
     const scheduleRefresh = () => {
       if (refreshTimer) return;
@@ -130,13 +131,14 @@ export function useProjectTasks(projectId: string): ProjectTasks {
     return () => { active = false; events.close(); clearTimeout(timer); };
   }, [projectId, selectedId, selectedExists, selectedActive, base, refreshDetail]);
   const create = useCallback(async (input: AgentCreateInput) => {
+    if (!projectId) throw new Error('没有可运行任务的论文。');
     setBusy('create'); setError('');
     try { const run = unpackRun(await api<AgentRun | { run: AgentRun }>(base, json('POST', input))); if (current.current.projectId === projectId) { receive(run); select(run.id); if(run.continuationOf)void refreshDetail(run.continuationOf).catch(()=>{}); } return run; }
     catch (e: any) { if (current.current.projectId === projectId) setError(e.message); throw e; }
     finally { if (current.current.projectId === projectId) setBusy(''); }
   }, [base, projectId, receive, select,refreshDetail]);
   const action = useCallback(async (name: 'cancel' | 'resume' | 'decisions' | 'undo', body: unknown = {}, runId?: string) => {
-    const id = runId || current.current.selectedId; if (!id) return;
+    const id = runId || current.current.selectedId; if (!projectId || !id) return;
     setBusy(name); setError('');
     try { await api(base + '/' + encodeURIComponent(id) + '/' + name, json('POST', body)); await refreshDetail(id); }
     catch (e: any) { if (current.current.projectId === projectId) setError(e.message); }

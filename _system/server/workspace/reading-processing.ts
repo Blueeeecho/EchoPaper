@@ -1,3 +1,4 @@
+import {internalRoot} from '../layout.ts';
 import fs from 'node:fs/promises';
 import {setTimeout as delay} from 'node:timers/promises';
 import type {FastifyInstance} from 'fastify';
@@ -67,7 +68,7 @@ export async function registerReadingProcessingRoutes(app:FastifyInstance,root:s
  let filename: string;
  let state:ProcessingState;
  try {
-  filename=await assertNoSymlinks(root,'workspace/reading-layout/_processing.json',true);
+  filename=await assertNoSymlinks(internalRoot(root),'workspace/reading-layout/_processing.json',true);
   state=JSON.parse(await fs.readFile(filename,'utf8'));
   if(state?.version!==1||!Number.isSafeInteger(state.revision)||typeof state.settings?.enabled!=='boolean'
      ||!state.jobs||typeof state.jobs!=='object'||Array.isArray(state.jobs)
@@ -79,7 +80,7 @@ export async function registerReadingProcessingRoutes(app:FastifyInstance,root:s
      ||!state.seen||typeof state.seen!=='object'||Array.isArray(state.seen))throw Error('文献处理队列格式无效。');
  }catch(error) {
   if((error as NodeJS.ErrnoException).code!=='ENOENT')return unavailable(error);
-  filename=await assertNoSymlinks(root,'workspace/reading-layout/_processing.json',true);
+  filename=await assertNoSymlinks(internalRoot(root),'workspace/reading-layout/_processing.json',true);
   state={version:1,revision:1,settings:{enabled:true,translateAppendix:false,engineId:'aistudio-vl',translationSourceId:null},seen:{},jobs:{}};
   // Existing imports remain available for explicit bulk processing. New imports are detected durably.
   for(const resource of (workspace.resourcesRef?.()??workspace.resources()))if(resource.hash)state.seen[resource.id]=resource.hash;
@@ -111,7 +112,7 @@ export async function registerReadingProcessingRoutes(app:FastifyInstance,root:s
  };
  async function fileStamp(id:string,suffix:string):Promise<string>{
   try{
-   const target=await assertNoSymlinks(root,`workspace/reading-layout/${id}${suffix}.json`,true);
+   const target=await assertNoSymlinks(internalRoot(root),`workspace/reading-layout/${id}${suffix}.json`,true);
    const stat=await fs.stat(target);
    return `${stat.mtimeMs}:${stat.size}`;
   }catch(error:any){if(error.code==='ENOENT')return '';throw error;}

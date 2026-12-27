@@ -1,3 +1,5 @@
+import {internalRoot} from '../layout.ts';
+import {assertNoSymlinks} from '../security.ts';
 /**
  * 全文对照的服务端接口：解析版面、读取缓存、保存译文、配置解析密钥。
  *
@@ -20,7 +22,9 @@ export function registerBilingualRoutes(app:FastifyInstance,root:string,workspac
  const store=layoutStore(root),usage=usageStore(root),upstream=deps.fetch??fetch;
  const parseDeps:ParseDeps={...deps,onSample:deps.onSample??((engineId,text)=>{
   // 诊断样本：只留第一行、最多 1MB，核对上游字段时用，失败也不影响解析。
-  void fs.writeFile(`${root}/workspace/reading-layout/_sample-${engineId}.json`,text.slice(0,1024*1024),'utf8').catch(()=>{});
+  if(!/^[A-Za-z0-9_-]+$/.test(engineId))return;
+  void assertNoSymlinks(internalRoot(root),`workspace/reading-layout/_sample-${engineId}.json`,true)
+    .then(filename=>fs.writeFile(filename,text.slice(0,1024*1024),'utf8')).catch(()=>{});
  })};
  const active=new Set<AbortController>();
  const running=new Map<string,Promise<DocumentLayout>>();

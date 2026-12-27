@@ -1,0 +1,39 @@
+name: EchoPaper plugin
+on:
+  pull_request:
+    paths: ['_system/**', '.github/workflows/plugin.yml']
+  push:
+    branches: [main]
+    paths: ['_system/**', '.github/workflows/plugin.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: _system
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22.22.1'
+      - run: npm ci --no-audit --no-fund --replace-registry-host=always
+      - run: npx --no-install tsc --noEmit
+      - run: npm run test:plugin
+      - run: npm run build:plugin
+      - name: Read the synthetic manuscript from the portable CLI
+        run: node release-plugin/echopaper/dist/cli.mjs project DEMO --workspace "$GITHUB_WORKSPACE"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: echopaper-plugin
+          path: _system/release-plugin/echopaper.zip
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14

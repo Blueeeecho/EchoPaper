@@ -1,7 +1,9 @@
+import type {CatalogSourceRoot} from './paths.ts';
+import {internalRoot} from '../layout.ts';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {createRequire} from 'node:module';
-import type {ResearchTopic,SourceRoot,Resource,FileOperation} from '../../shared/workspace-types.ts';
+import type {ResearchTopic,Resource,FileOperation} from '../../shared/workspace-types.ts';
 import type {ResearchNoteSection} from '../../shared/research-notes';
 import type {ConferenceTimeline} from '../../shared/conference-timeline.ts';
 import {atomicWrite} from '../storage.ts';
@@ -18,7 +20,7 @@ export interface JournalOperation extends FileOperation {
   createdFileIdentity?:{device:string;inode:string};
   recoveryFileIdentity?:{device:string;inode:string};
 }
-export interface CatalogState {version:1;topics:ResearchTopic[];roots:SourceRoot[];resources:IndexedResource[];operations:JournalOperation[];conferenceTimeline:ConferenceTimeline}
+export interface CatalogState {version:1;topics:ResearchTopic[];roots:CatalogSourceRoot[];resources:IndexedResource[];operations:JournalOperation[];conferenceTimeline:ConferenceTimeline}
 interface Statement {get(...args:unknown[]):unknown;all(...args:unknown[]):unknown[];run(...args:unknown[]):unknown}
 interface Database {exec(sql:string):void;prepare(sql:string):Statement;transaction<T extends (...args:any[])=>any>(fn:T):T;close():void;pragma(sql:string,options?:{simple?:boolean}):unknown}
 
@@ -51,11 +53,11 @@ const SCHEMA_SQL=`
 
 /** The catalog stores metadata in normalized SQLite tables and keeps extracted search text out of RAM. */
 export async function openCatalog(workspaceRoot:string){
-  const folder=await assertNoSymlinks(workspaceRoot,'workspace',true);
+  const folder=await assertNoSymlinks(internalRoot(workspaceRoot),'workspace',true);
   await fs.mkdir(folder,{recursive:true,mode:0o700});
-  await assertNoSymlinks(workspaceRoot,'workspace');
-  const sqlite=await assertNoSymlinks(workspaceRoot,'workspace/catalog.sqlite',true);
-  const json=await assertNoSymlinks(workspaceRoot,'workspace/catalog.json',true);
+  await assertNoSymlinks(internalRoot(workspaceRoot),'workspace');
+  const sqlite=await assertNoSymlinks(internalRoot(workspaceRoot),'workspace/catalog.sqlite',true);
+  const json=await assertNoSymlinks(internalRoot(workspaceRoot),'workspace/catalog.json',true);
   let db:Database|undefined;
   try{
     const Constructor=createRequire(import.meta.url)('better-sqlite3') as new(filename:string)=>Database;
@@ -99,7 +101,7 @@ export async function openCatalog(workspaceRoot:string){
       const versionRow=db.prepare("SELECT value FROM meta WHERE key='version'").get() as {value:string}|undefined;
       const timelineRow=db.prepare("SELECT value FROM meta WHERE key='conferenceTimeline'").get() as {value:string}|undefined;
       const topics=(db.prepare('SELECT data FROM topics ORDER BY ord').all() as {data:string}[]).map(r=>JSON.parse(r.data) as ResearchTopic);
-      const roots=(db.prepare('SELECT data FROM roots ORDER BY ord').all() as {data:string}[]).map(r=>JSON.parse(r.data) as SourceRoot);
+      const roots=(db.prepare('SELECT data FROM roots ORDER BY ord').all() as {data:string}[]).map(r=>JSON.parse(r.data) as CatalogSourceRoot);
       const resources=(db.prepare('SELECT data FROM resources ORDER BY ord').all() as {data:string}[]).map(r=>JSON.parse(r.data) as IndexedResource);
       const operations=(db.prepare('SELECT data FROM operations ORDER BY ord').all() as {data:string}[]).map(r=>JSON.parse(r.data) as JournalOperation);
       state={
@@ -306,7 +308,7 @@ export async function openCatalog(workspaceRoot:string){
       const serializable={...state,resources:state.resources.map(item=>fallbackTexts.has(item.id)?{...item,text:fallbackTexts.get(item.id)}:item)};
       const payload=JSON.stringify(serializable);
       if(payload===lastJsonSaved)return;
-      await assertNoSymlinks(workspaceRoot,'workspace/catalog.json',true);
+      await assertNoSymlinks(internalRoot(workspaceRoot),'workspace/catalog.json',true);
       await atomicWrite(json,payload+'\n');
       await fs.chmod(json,0o600);
       lastJsonSaved=payload;

@@ -1,3 +1,4 @@
+import { workspaceSession as sessionStorage } from '../workspaceScope';
 import {useCallback,useEffect,useId,useRef,useState,type MouseEvent} from 'react';
 import {ArrowLeft,BookOpen,BookmarkPlus,Columns2,FileText,NotebookPen,PanelRightClose,PanelRightOpen,Search} from 'lucide-react';
 import type {ResearchTopic,Resource} from '../../shared/workspace-types';

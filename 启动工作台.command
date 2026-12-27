@@ -7,4 +7,4 @@ if ! command -v node >/dev/null 2>&1; then
   read -r '?按回车键关闭。'
   exit 1
 fi
-node _system/scripts/control.mjs start
+node _system/scripts/control.mjs start --plugin

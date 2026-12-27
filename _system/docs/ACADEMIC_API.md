@@ -54,13 +54,15 @@ CLI 只连接 `127.0.0.1`，从 `_system/runtime/instance.json` 发现端口，�
 
 ### 研究流程与进度记录
 
-研究主流程分为问题与选题、方案与实验、结果与证据、论文写作。资料库、进度日志与汇报演示贯穿全程。课题与论文独立创建，通过既有关联列表连接，不复制或移动主稿。
+研究主流程分为问题与选题、实验与结果、论文写作。资料库、进度日志与汇报演示贯穿全程。课题与论文独立创建，通过既有关联列表连接，不复制或移动主稿。
 
 `ResearchTopic` 新增可选字段 `stage:ideation|experiments|results|writing`、`experimentPlan:string`、`resultSummary:string`、`progressEntries:ResearchProgress[]`。旧课题不推断阶段，页面显示“尚未标注阶段”。实验与结果字段各最多 100000 字符，由作者填写；这不是远程实验执行服务，也不会自动推断实验完成或生成数值结果。
 
 沿用 `PATCH /api/workspace/topics/:id {expectedRevision,stage?,experimentPlan?,resultSummary?}` 修改阶段与记录，未提供字段保留原值。保存前读取当前课题的 `revision`；409 时保留输入并比较，不能自动重试覆盖。
 
 ### 独立 Markdown 研究记录
+
+「实验与结果」的「实验记录」标签汇总 `experiments` 和 `results` 分区。网页新建记录写入 `experiments`，修改时按记录所属分区保存。既有文件、ID、hash、草稿和回收站保留，历史阶段仍沿用原值。可通过记录的更多操作选择「关联为论文证据」，由作者指定关联。
 
 `section` 为 `ideation`、`experiments` 或 `results`，分别用于课题笔记、方案与实验、结果与证据。`GET /api/workspace/topics/:id/notes/:section` 返回 `{notes:ResearchNoteSummary[]}`，`GET` 同一路径加 `/:noteId` 返回 `{id,name,filename,path,updatedAt,legacy,content,hash}`。`path` 相对工作区根目录。
 
@@ -78,7 +80,7 @@ CLI 只连接 `127.0.0.1`，从 `_system/runtime/instance.json` 发现端口，�
 
 `PATCH /api/workspace/topics/:id/progress/:entryId {expectedRevision,content,nextStep?}` 以追加方式更正最新有效记录，返回 200 和完整课题。新记录带服务端生成的 ID、创建时间和 `amendsId`；原记录仅新增 `supersededBy`，原文、下一步、ID 和时间保留。可继续更正最新版本形成链；过期 revision 或重复更正旧版本返回 409，不写入；不存在返回 404，空/超长字段返回 400，累计 5000 条返回 413。保存失败回滚内存改动，沿用目录原子保存及串行锁。旧数据无需迁移。更正不代表新增已完成实验。
 
-`POST /api/workspace/topics/:id/progress {expectedRevision,content,nextStep?}` 追加进度日志，返回 201 和更新后的完整课题。`content` 为非空字符串，最多 10000 字符；`nextStep` 可留空，最多 2000 字符。服务器生成日志 `id`、`createdAt`，递增课题 `revision` 并更新 `updatedAt`；每课题最多 5000 条日志。既有日志不通过课题 PATCH 覆盖。记录随原有工作区目录索引保存和备份，网页路径 `#/experiments?topic=...`、`#/results?topic=...`、`#/progress?topic=...` 保留课题上下文。
+`POST /api/workspace/topics/:id/progress {expectedRevision,content,nextStep?}` 追加进度日志，返回 201 和更新后的完整课题。`content` 为非空字符串，最多 10000 字符；`nextStep` 可留空，最多 2000 字符。服务器生成日志 `id`、`createdAt`，递增课题 `revision` 并更新 `updatedAt`；每课题最多 5000 条日志。既有日志不通过课题 PATCH 覆盖。记录随原有工作区目录索引保存和备份，网页路径 `#/experiments?topic=...` 和 `#/results?topic=...` 打开同一「实验记录」列表。`#/experiments?topic=...&view=evidence` 打开「论文证据」，`#/experiments?topic=...&view=experiments` 打开旧实验条目管理。带 `entry` 或 `revision` 的历史链接仍可访问。`#/progress?topic=...` 打开课题进度日志。
 
 | HTTP 接口 | 请求/响应 | CLI |
 |---|---|---|

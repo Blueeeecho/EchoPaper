@@ -14,17 +14,7 @@
 .presentation-paper-context{margin:20px 34px 0;display:flex;align-items:center;gap:10px;font-size:12.5px;line-height:1.65;color:var(--muted);padding:10px 14px;border:1px solid var(--border-subtle);border-radius:var(--radius-sm);background:var(--surface-muted)}.presentation-paper-context strong{color:var(--text-primary);font-weight:600}
 /* Presentations are listed by title, with page count and export status in the same row. */
 .presentation-library-label {margin-bottom:12px}
-.presentation-deck-grid {display:grid;grid-template-columns:minmax(0,1fr);gap:9px}
-.presentation-deck-card {
- display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:12px;
- min-width:0;padding:12px 14px;text-align:left;color:var(--ep-text);
-}
-.presentation-deck-icon {
- display:grid;place-items:center;width:37px;height:37px;
- border-radius:var(--ep-radius);background:var(--ep-accent-soft);color:var(--ep-accent);
-}
 .presentation-deck-info {display:grid;gap:3px;min-width:0}
-.presentation-deck-info strong {font-size:14px;overflow-wrap:anywhere}
 .presentation-deck-info small {font-size:12px;color:var(--ep-text-3);overflow-wrap:anywhere}
 .presentation-deck-info .presentation-deck-job:is(.failed,.interrupted) {color:var(--ep-danger)}
 .presentation-deck-arrow {color:var(--ep-text-3)}
@@ -99,3 +89,106 @@
  .presentation-recovery > div,.presentation-conflict > div,.presentation-job-bar > div {min-width:min(100%,210px)}
  .presentation-create-style-summary img {width:min(144px,44%)}
 }
+
+/* Slide titles are real project data. These index cards don't load a deck
+   or require a successful export to make it recognisable. */
+#root .academic-app .presentation-directory .presentation-library-label {
+  color: var(--section-ink);
+  font-size: 15px;
+}
+.presentation-directory .presentation-deck-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr));
+  gap: 16px;
+}
+#root .academic-app .presentation-directory .presentation-library .presentation-deck-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: 1fr minmax(70px, auto);
+  text-align: left;
+  gap: 0;
+  min-width: 0;
+  align-items: center;
+  padding: 0;
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  overflow: hidden;
+  background: var(--bg-surface);
+  color: var(--section-ink);
+}
+#root .academic-app .presentation-directory .presentation-library .presentation-deck-card:is(:hover, :focus-visible) {
+  border-color: var(--accent-border);
+  box-shadow: 0 3px 12px #1c2c400c;
+}
+/* Share the footer baseline when metadata needs a second line. */
+@supports (grid-template-rows: subgrid) {
+  #root .academic-app .presentation-directory .presentation-library .presentation-deck-card {
+    grid-row: span 2;
+    grid-template-rows: subgrid;
+  }
+  .presentation-directory .presentation-deck-info {
+    display: grid;
+    min-height: 70px;
+    align-content: center;
+  }
+}
+.presentation-deck-card .deck-cover {
+  grid-column: 1 / -1;
+  align-self: stretch;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-height: 145px;
+  padding: 17px 20px;
+  isolation: isolate;
+  overflow: hidden;
+  position: relative;
+  background: linear-gradient(115deg, #f1f5f9, #e5eef9);
+  color: var(--accent-text);
+}
+.deck-cover::after {
+  position: absolute;
+  content: "";
+  width: 252px;
+  height: 180px;
+  right: -92px;
+  bottom: -96px;
+  z-index: -1;
+  border-radius: 50%;
+  transform: rotate(-32deg);
+  background: repeating-radial-gradient(ellipse, transparent 0 7px, currentColor 7.5px 8px);
+  opacity: .11;
+}
+.presentation-deck-card[data-draft=true] .deck-cover { background: #f3f0e9; color: #60584a; }
+.deck-cover > span {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font: 550 12px/1.4 var(--font-sans);
+}
+.deck-cover > strong {
+  font: 650 18px/1.38 var(--font-serif);
+  overflow-wrap: anywhere;
+}
+.presentation-directory .presentation-deck-info {
+  min-width: 0;
+  line-height: 1.6;
+  padding: 10px 0 10px 17px;
+  color: var(--section-muted);
+}
+.presentation-directory .presentation-deck-info small { color: var(--section-muted); font-size: 12px; }
+.presentation-directory .presentation-deck-info .presentation-deck-job.succeeded { color: var(--ok); }
+.presentation-directory .presentation-deck-card:has(.presentation-deck-job:is(.failed,.interrupted)) .deck-cover > span {
+  color: var(--ep-danger);
+}
+.presentation-directory .presentation-deck-action {
+  display: flex;
+  align-items: center;
+  white-space: nowrap;
+  gap: 4px;
+  padding: 12px 14px 12px 8px;
+  font-size: 13px;
+  font-weight: 550;
+  color: var(--accent-text);
+}
+.presentation-deck-action .presentation-deck-arrow { color: inherit; }

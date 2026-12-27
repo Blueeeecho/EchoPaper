@@ -30,3 +30,33 @@ test('research search and topic scope survive URL round trips together',()=>{
  assert.equal(academicPath(academicRoute('/library?topic=topic-b')),'/library?topic=topic-b');
  assert.equal(academicRoute(academicPath(academicRoute('/library?q=method&topic=..%2Foutside'))).topicId,undefined);
 });
+
+test('keeps notebook views and historical entry links distinct',()=>{
+ for(const section of ['experiments','results'] as const){
+  const ordinary=`/${section}?topic=demo`;
+  assert.deepEqual(academicRoute(ordinary),{section,topicId:'demo'});
+  for(const notebookView of ['evidence','experiments'] as const){
+   const path=`${ordinary}&view=${notebookView}`;
+   assert.deepEqual(academicRoute(path),{section,topicId:'demo',notebookView});
+   assert.equal(academicPath(academicRoute(path)),path);
+  }
+  const revision=`${ordinary}&entry=entry-1&revision=5`;
+  assert.deepEqual(academicRoute(revision),{section,topicId:'demo',researchEntryId:'entry-1',entryRevision:5});
+  assert.equal(academicPath(academicRoute(`${revision}&view=evidence`)),revision);
+  assert.equal(academicPath(academicRoute(`${ordinary}&view=unknown`)),ordinary);
+ }
+ assert.deepEqual(academicRoute('/topics?view=evidence'),{section:'topics'});
+});
+
+test('an evidence destination requires a real writing file and all three selectors',()=>{
+ const route={section:'papers' as const,paperId:'asset',paperView:'writing' as const,paperFile:'manuscript/tex/对照 1.tex',
+  paperEvidence:{topicId:'study',entryId:'ev-1',revision:3}};
+ assert.deepEqual(academicRoute(academicPath(route)),route);
+ const paper='/papers/asset/writing?file=manuscript%2Fmain.tex&';
+ for(const params of ['evidence=x','topic=x&evidence=e&revision=0','topic=x&evidence=..&revision=1','topic=x&evidence=e&revision=1.1','topic=x&evidence=e&revision=1000000']){
+  assert.equal(academicRoute(paper+params).paperEvidence,undefined);
+ }
+ for(const path of ['writing?file=../secret&','reviews?file=manuscript/main.tex&','writing?']){
+  assert.equal(academicRoute('/papers/asset/'+path+'topic=study&evidence=ev-1&revision=1').paperEvidence,undefined);
+ }
+});

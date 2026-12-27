@@ -70,7 +70,10 @@
 .resource-reader-page canvas{display:block}
 .resource-reader-page .textLayer{position:absolute;inset:0;width:100%;height:100%;overflow:hidden;line-height:1;text-align:initial}
 .resource-reader-page .textLayer :is(span,br){color:transparent;position:absolute;white-space:pre;transform-origin:0 0;cursor:text}
-.resource-reader-page .textLayer ::selection{background:rgba(43,110,200,.28)}
+/* Keep the canvas as the only visible text, including while selecting. */
+.resource-reader-page .textLayer ::selection{background:rgba(43,110,200,.28);color:transparent;text-shadow:none}
+/* Extend the hit area past line ends without adding text or shifting glyphs. */
+.resource-reader-page .textLayer span:has(+br,+.endOfContent)::after{content:"";position:absolute;inset-block:0;inset-inline-start:100%;width:1em}
 .resource-reader-page .textLayer br::selection{background:transparent}
 .resource-reader-page .textLayer .endOfContent{display:block;position:absolute;inset:100% 0 0;z-index:0;cursor:default;user-select:none}
 .resource-reader-page .textLayer.selecting .endOfContent{top:0}
@@ -89,6 +92,7 @@
 .reader-hint p{margin:6px 0 0}
 .reader-excerpt{border:1px solid var(--r-border);border-radius:10px;padding:10px 12px 8px;background:var(--r-surface);transition:border-color .15s}
 .reader-excerpt:hover{border-color:var(--r-border-strong)}
+.reader-excerpt[aria-current=true]{border-color:var(--r-accent);background:var(--r-accent-soft);box-shadow:inset 3px 0 var(--r-accent)}
 .reader-excerpt header{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--r-text-3)}
 .reader-excerpt time{margin-left:auto}
 .reader-page-chip{font-size:11.5px;font-weight:600;color:var(--r-accent);background:var(--r-accent-soft);border-radius:5px;padding:1px 7px}

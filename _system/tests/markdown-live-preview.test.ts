@@ -1,8 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {EditorState} from '@codemirror/state';
+import {Compartment,EditorState} from '@codemirror/state';
 import {createElement} from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
+import {MarkdownGridWidget} from '../src/academic/MarkdownGridWidget';
+import {maxGridCells} from '../src/academic/markdownTable';
 import AiMarkdown from '../src/components/AiMarkdown';
 import {markdownDecorations,liveMarkdown,liveMarkdownExtensions,markdownFocus} from '../src/academic/markdownLivePreview';
 import {researchMarkdownLanguage} from '../src/academic/researchMarkdownLanguage';
@@ -55,26 +57,90 @@ test('compact heading compatibility stays outside fenced and indented code and l
  assert.ok(rendered.some(item=>item.to===content.length&&item.from===content.lastIndexOf(' ##')));
 });
 
-test('tables and formulas render as blocks and become editable in place when selected',()=>{
+test('top-level tables keep the editable grid when a selection enters or leaves them',()=>{
  const table='| 方法 | 结果 |\n| --- | --- |\n| 原方法 | 待验证 |';
  const content=table+'\n\n$$\nE=mc^2\n$$';
  const state=stateFor(content);
- assert.equal(decorations(state).filter(item=>item.spec.block&&item.spec.widget).length,2);
- const active=stateFor(content,table.indexOf('原方法'));
- const tables=decorations(active,true).filter(item=>item.spec.widget?.text===table);
- assert.equal(tables.length,0);
- assert.equal(active.doc.toString(),content);
+ const widgets=decorations(state).filter(item=>item.spec.block&&item.spec.widget);
+ assert.equal(widgets.length,2);
+ assert.ok(widgets[0].spec.widget instanceof MarkdownGridWidget);
+ const selected=state.update({selection:{anchor:table.indexOf('原方法')},effects:markdownFocus.of(true)}).state;
+ const afterBlur=selected.update({effects:markdownFocus.of(false)}).state;
+ for(const current of [selected,afterBlur]){
+  current.field(liveMarkdown).between(0,table.length,(from,to,value)=>{
+   assert.deepEqual([from,to],[0,table.length]);
+   assert.ok(value.spec.widget instanceof MarkdownGridWidget);
+  });
+  assert.equal(current.field(liveMarkdown).size,2);
+  assert.equal(current.doc.toString(),content);
+ }
+ const formula=stateFor(content,content.indexOf('E=mc'));
+ assert.equal(decorations(formula,true).filter(item=>item.spec.block&&item.spec.widget).length,1);
+});
+
+test('oversized tables retain the source reveal behavior',()=>{
+ const width=Math.ceil(Math.sqrt(maxGridCells));
+ const headers='|'+Array(width).fill(' A ').join('|')+'|';
+ const rules='|'+Array(width).fill(' --- ').join('|')+'|';
+ const table=[headers,rules,...Array(Math.floor(maxGridCells/width)).fill('| b |')].join('\n');
+ const state=stateFor(table,table.indexOf(' A ')+1);
+ assert.ok(decorations(state).some(item=>item.spec.widget?.text===table));
+ assert.ok(!decorations(state,true).some(item=>item.spec.widget?.text===table));
+});
+
+test('switching preview off preserves the Markdown document and selection',()=>{
+ const preview=new Compartment();
+ const doc='| A | B |\n| --- | --- |\n| a | b |';
+ const selection={anchor:doc.indexOf(' b ')};
+ const state=EditorState.create({doc,selection,extensions:[researchMarkdownLanguage,preview.of(liveMarkdownExtensions)]});
+ const source=state.update({effects:preview.reconfigure([])}).state;
+ assert.equal(source.field(liveMarkdown,false),undefined);
+ assert.equal(source.doc,state.doc);
+ assert.ok(source.selection.eq(state.selection));
+ const rendered=source.update({effects:preview.reconfigure(liveMarkdownExtensions)}).state;
+ assert.equal(rendered.field(liveMarkdown).size,1);
+ assert.equal(rendered.doc,source.doc);
 });
 
 test('code and images stay safe and are never treated as formula input',()=>{
  const content='```txt\n$x$\n```\n\n![原图](https://example.test/tracker.png)\n\n真正的公式 $x^2$';
  const state=stateFor(content);
  const widgets=decorations(state).filter(item=>item.spec.widget).map(item=>item.spec.widget.text);
- assert.ok(widgets.includes('```txt\n$x$\n```'));
+ assert.ok(!widgets.includes('```txt\n$x$\n```'));
+ assert.ok(decorations(state).some(item=>item.spec.class==='markdown-live-code-line'));
  assert.ok(widgets.includes('![原图](https://example.test/tracker.png)'));
  assert.ok(widgets.includes('$x^2$'));
  assert.ok(!widgets.includes('$x$'));
  assert.equal(state.doc.toString(),content);
+});
+
+test('code stays selectable before focus and during forward and backward drags',()=>{
+ for(const code of ['```text\nFirst word.\n下一句。\n```','    First word.\n    下一句。','~~~\nFirst word.\n下一句。']){
+  const doc='Heading\n\n'+code,from=doc.indexOf('word'),to=doc.indexOf('句')+1;
+  let state=stateFor(doc);
+  for(const focused of [false,true,false]){
+   state=state.update({effects:markdownFocus.of(focused),selection:focused?{anchor:from,head:to}:{anchor:to,head:from}}).state;
+   state.field(liveMarkdown).between(from,to,(a,b,d)=>{
+    assert.ok(!d.spec.widget && (a===b||d.spec.class),'code content must not be replaced');
+   });
+   assert.equal(state.sliceDoc(state.selection.main.from,state.selection.main.to),doc.slice(from,to));
+   assert.equal(state.doc.toString(),doc);
+  }
+ }
+});
+
+test('double-click and drag keep inline markers fixed until keyboard navigation',()=>{
+ const doc='Intro\n\n**`First`** and `second` in the same paragraph.',from=doc.indexOf('second');
+ let state=stateFor(doc).update({effects:markdownFocus.of(true)}).state;
+ const before=state.field(liveMarkdown);
+ for(const head of [from,from+6]){
+  state=state.update({selection:{anchor:from,head},userEvent:'select.pointer'}).state;
+  assert.equal(state.field(liveMarkdown),before);
+ }
+ assert.equal(state.sliceDoc(state.selection.main.from,state.selection.main.to),'second');
+ state=state.update({selection:{anchor:from+2},userEvent:'select'}).state;
+ assert.notEqual(state.field(liveMarkdown),before);
+ assert.equal(state.doc.toString(),doc);
 });
 
 test('focus, selection and content changes update decoration state without changing stored Markdown',()=>{

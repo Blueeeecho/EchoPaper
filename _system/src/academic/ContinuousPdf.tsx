@@ -34,7 +34,11 @@ export function PdfPage({pdf,number,zoom,visible,onLayout}:{pdf:PDFDocumentProxy
    const content=await page.getTextContent();
    if(!current())return;
    setEmpty(!content.items.some(item=>'str'in item&&item.str.trim()));
-   textLayer=new TextLayer({textContentSource:content,container:textContainer,viewport});
+   // Measure and select with the same language. Untagged PDFs should not
+   // inherit the UI locale's fallback font for their transparent text.
+   const lang=content.lang||'und';
+   textContainer.lang=lang;
+   textLayer=new TextLayer({textContentSource:{...content,lang},container:textContainer,viewport});
    await textLayer.render();
    if(!current())return;
    const end=document.createElement('div');end.className='endOfContent';textContainer.append(end);

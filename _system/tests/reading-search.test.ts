@@ -103,6 +103,57 @@ test('library search returns cached Chinese and English matches within topic and
  }finally{await workspace.close();await app.close();await fs.rm(directory,{recursive:true,force:true});}
 });
 
+test('scans preserve input order and reuse all 40 cached indexes across query and order changes',async t=>{
+ const f=await fixture();try{
+  const papers=Array.from({length:43},(_,i)=>({...resource,id:'scan-'+i}));
+  for(const paper of papers)await f.store.writeLayout({...layout,resourceId:paper.id});
+  const reads=t.mock.method(fs,'readFile');
+  const directory=path.join(f.root,'workspace','reading-search')+path.sep;
+  const count=()=>reads.mock.calls.filter(call=>String(call.arguments[0]).startsWith(directory)).length;
+  const scan=async(items:IndexedResource[],query:string,expectedReads:number)=>{
+   reads.mock.resetCalls();
+   const matches=await f.search.find(items,query);
+   assert.deepEqual([...matches.keys()],items.map(paper=>paper.id));
+   assert.equal(count(),expectedReads);
+  };
+  await scan(papers,'coordinate',43);
+  await scan(papers,'coordinate',3);
+  await scan([...papers].reverse(),'decentralized',3);
+  const changed=papers[20];
+  await f.store.mergeTranslations(changed.id,{[key]:translation},changed.hash);
+  assert.deepEqual([...(await f.search.find(papers,'共享记忆')).keys()],[changed.id]);
+  assert.equal((await f.search.find([{...changed,hash:hash('replacement')}],'共享记忆')).size,0);
+ }finally{await f.close();}
+});
+
+test('search combines fields and selects the earliest passage with the most hits',async()=>{
+ const f=await fixture();try{
+  await f.store.writeLayout(layout);
+  await f.store.mergeTranslations(resource.id,{[key]:translation},resource.hash);
+  const paper={...resource,tags:['lab'],text:'Native text'};
+  const lookup=async(query:string)=>(await f.search.find([paper],query)).get(paper.id);
+  assert.equal((await lookup('lab native study 共享记忆'))?.page,1);
+  assert.equal((await lookup('lab native study shared memory'))?.page,2);
+  assert.equal((await lookup('lab native study 共享记忆 协作'))?.source,'translation');
+  assert.equal((await lookup('lab native'))?.source,'text');
+  assert.equal(await lookup('lab native study 共享记忆 absent'),undefined);
+ }finally{await f.close();}
+});
+
+test('a search cancelled while metadata is pending skips index reads and returns no partial matches',async t=>{
+ const f=await fixture();try{
+  await f.store.writeLayout(layout);
+  const reads=t.mock.method(fs,'readFile'),controller=new AbortController();
+  const search=createReadingSearch(f.root,{getMeta:async()=>undefined});
+  try{
+   const pending=search.find([resource],'coordinate',controller.signal);
+   controller.abort();
+   assert.equal((await pending).size,0);
+   assert.equal(reads.mock.callCount(),0);
+  }finally{await search.close();}
+ }finally{await f.close();}
+});
+
 test('warm no-match OCR search checks each cache leaf without repeat file stats',async t=>{
  const f=await fixture(),app=Fastify();
  const resource={id:'paper-1',rootId:'papers',path:'paper.pdf',name:'paper.pdf',kind:'file' as const,size:100,modifiedAt:'',tags:[],missing:false,revision:1,hash:hash('pdf')};

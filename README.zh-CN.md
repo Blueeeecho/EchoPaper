@@ -4,12 +4,35 @@
 
 平时做科研，文献常年躺在不同的软件和浏览器标签页里：读 PDF 用一个工具、翻译复制去网页、笔记散在零碎的 Markdown 里、写论文再切回 LaTeX 编辑器，到组会前还要重头拼一份 PPT。**EchoPaper** 想做的事情很简单——把这一整条研究链路放进电脑里的同一个本地文件夹，浏览器打开就能用，所有稿件、资料和缓存都踏实留在你自己硬盘上，没有任何云端绑定。
 
+## 在编程助手中使用 EchoPaper
+
+[独立插件](_system/docs/PLUGIN.md) 给 Codex、Antigravity、T3 Code 和 Orca 提供同一套 CLI 与 MCP 工具。日常查稿无需启动网页或配置第二套模型。默认只读，改稿和离线编译分别授权。在仓库根目录执行 `node _system/scripts/echopaper.mjs plugin ui --workspace "$PWD" --section papers` 可打开正在运行的原工作台，沿用原界面和本机端口。
+
+在干净源码仓库的根目录使用 Node.js 22.13 以上版本，可以通过终端或 PowerShell 试读合成样例。
+
+```sh
+npm --prefix _system ci
+npm --prefix _system run build:plugin
+node _system/release-plugin/echopaper/dist/cli.mjs project DEMO --workspace "$PWD"
+```
+
+生成的 `_system/release-plugin/echopaper.zip` 可直接解压到执行主机。[插件检查流程](.github/workflows/plugin.yml) 也会生成名为 `echopaper-plugin` 的构建产物。[接入指南](_system/docs/PLUGIN.md) 包含宿主设置、权限与撤销说明。
+
+## 选择科研工作区
+
+在 [macOS 启动器](_system/native/README.md) 里选择已有工作区，或用空文件夹新建。应用记住上次打开的位置。双击图标后在浏览器里工作，切换目录时已打开的工作区仍可使用。程序、插件和默认技能随应用安装，无需放在每个项目里。
+
+每个科研项目占一个子文件夹，里面有 `问题与选题/`、`文献/`、`资料/`、`实验与结果/`、`写作/<论文ID>/` 和 `汇报/`。论文正文保留在各自的 `manuscript/`。工作区的 `.echopaper/` 保存识别信息和索引，移动工作区时请带上隐藏文件。外部挂载的资料仍保存在原位置，换设备后需重新定位。宿主登录和系统钥匙串凭据留在本机。
+
+含 `papers/` 的原工作区仍可直接打开。先保存并关闭编辑页面，等待后台任务结束，再用「文件 → 迁移旧工作区…」核对清单并选一个尚不存在的独立目录。迁移会校验新副本并保留原件。迁移完成后请只在新工作区继续编辑，并把宿主的 `--workspace` 指向新位置。旧备份留在原工作区，恢复时请使用相同布局。
+
 ## 日常可以这样用
 
 - **读文献**：连上你本机的论文目录后，列表会整齐列出英文原题、中文译题、发表会议或期刊年份与关键词，支持同时搜索原文和译文；点开就能连续看 PDF、对照双语译文、划词翻译并随手写阅读笔记。
-- **理课题**：按课题记下每天的进展、实验记录和待办，还能把同一个课题下的文献自动连成一张可交互的知识关系图，理清彼此的承接与对比。
+- **理课题**：按课题记下每天的进展和待办，在「实验与结果」中管理实验记录并关联论文证据，还能把同一个课题下的文献自动连成一张可交互的知识关系图，理清彼此的承接与对比。
 - **写稿与返修**：内置 LaTeX 编辑与 Tectonic 编译预览，点一下 PDF 就能跳回对应源码行；支持在 PDF 上做标注、逐条整理审稿回复，也能直接校验打包投稿压缩包。
-- **AI 搭把手与做汇报**：接入你自己的 OpenAI 兼容模型后，可以让助手帮忙读文献或润色修改（所有改动都会先给你看对比、确认后才落盘）；组会前也能把论文或笔记直接转成可继续修改的 `.pptx` 演示文稿。
+- **汇报演示**可以手工编辑大纲和页面，导出可编辑的 `.pptx`，也可以确认内容后将大纲或单页改写任务直接交给宿主。
+- **审阅稿件**可从写作页「研究 → 交给宿主审阅」进入，选择已有 Codex 会话、通过 T3 Code 或 Orca 启动任务，或在 macOS 打开 Antigravity 草稿。详见[宿主接入说明](_system/docs/PLUGIN.md#把科研任务交给宿主)。
 
 ## 快速上手
 
@@ -31,12 +54,12 @@ cd EchoPaper
 ```sh
 npm --prefix _system ci --no-audit --no-fund
 npm --prefix _system run build
-node _system/scripts/control.mjs start
+node _system/scripts/control.mjs start --plugin
 ```
 
 阅读、笔记、本地搜索和 LaTeX 编辑不需要 API Key。编译 LaTeX 还要安装 **Tectonic** 和模板所需字体；找不到编译器时可设置 `TECTONIC_PATH`。首次编译可能要下载 TeX 宏包资源，离线编译需要已有缓存，或在启动 EchoPaper 前把 `TECTONIC_BUNDLE_PATH` 设为可信、兼容的本地宏包目录、ZIP 或 TTB 的绝对路径。指定时不会改用默认在线宏包重试。HZAU 幻灯片模板需要 **隶书** 和 **Times New Roman**，缺字体不会静默替换。已经安装 npm 依赖但启动有问题时，可以运行 `npm --prefix _system run doctor` 检查。
 
-需要使用 AI 助手、全文翻译或版面解析时，在“模型设置”里填入自己的接口与密钥。密钥保存在 macOS 钥匙串或 Windows 凭据管理器里，不会明文写进仓库。
+源码启动脚本默认用插件模式打开原工作台，通用对话和模型选择由宿主负责。翻译和 OCR 保留独立设置。需要使用原内置助手时，先保存并停止工作台，再运行 `node _system/scripts/control.mjs start`。详见[模式切换与宿主接入](_system/docs/PLUGIN.md)。
 
 ## 补充说明
 

@@ -1,3 +1,4 @@
+import {workspaceHeaders} from './workspaceScope';
 export class ApiError extends Error {
   constructor(message: string, public status: number, public data: any) { super(message); }
 }
@@ -8,7 +9,7 @@ export async function api<T = any>(url: string, options: RequestInit & {timeoutM
   const abort=()=>controller.abort(signal?.reason),timer=timeoutMs===undefined?undefined:setTimeout(()=>{expired=true;controller.abort();},timeoutMs);
   signal?.addEventListener('abort',abort,{once:true});if(signal?.aborted)abort();
   try{
-    const response = await fetch(url, { ...request,signal:controller.signal,headers: { ...(options.body && !(options.body instanceof FormData) ? { 'Content-Type': 'application/json' } : {}), ...options.headers } });
+    const response = await fetch(url, { ...request,signal:controller.signal,headers: { ...(options.body && !(options.body instanceof FormData) ? { 'Content-Type': 'application/json' } : {}), ...options.headers, ...workspaceHeaders } });
     if (response.status === 204 || response.status === 205) return {} as T;
     let data: any;
     try { data = await response.json(); }

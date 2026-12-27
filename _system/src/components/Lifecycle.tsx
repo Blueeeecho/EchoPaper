@@ -1,3 +1,4 @@
+import { workspaceLocal as localStorage } from '../workspaceScope';
 import { useEffect, useRef, useState } from 'react';
 import { Archive, ArrowDownToLine, ArrowRight, Check, CheckCircle2, FileCheck2, FileText, GitCommitHorizontal, LoaderCircle, MessageSquareText, Plus, Save, Trash2 } from 'lucide-react';
 import { STAGES, STAGE_LABELS, type CompileTarget, type DeadlineSource, type HistoryEntry, type Project, type ReviewItem, type ReviewRoundDocument, type Submission } from '../../shared/types';

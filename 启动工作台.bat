@@ -9,7 +9,7 @@ if errorlevel 1 (
   pause
   exit /b 1
 )
-node _system\scripts\control.mjs start
+node _system\scripts\control.mjs start --plugin
 if errorlevel 1 (
   echo.
   echo 启动失败，请查看上方提示信息。

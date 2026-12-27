@@ -1,3 +1,4 @@
+import { internalRoot } from './layout.ts';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -41,7 +42,7 @@ export async function createReview(workspaceRoot: string, id: string, labelValue
     await fs.mkdir(path.join(roundRoot, 'original'), { recursive: true }); await fs.mkdir(path.join(roundRoot, 'response'), { recursive: true });
     await fs.writeFile(path.join(roundRoot, 'original', 'original.md'), '# 审稿原文\n\n请将收到的审稿意见原文保存在这里。\n');
     await fs.writeFile(path.join(roundRoot, 'changes.md'), '# 修改对照\n\n记录意见编号、修改内容、对应文件与位置。\n');
-    const templatePath = path.join(workspaceRoot, 'shared', 'templates', 'response', 'main.tex');
+    const templatePath = await assertNoSymlinks(internalRoot(workspaceRoot),'shared/templates/response/main.tex',true);
     let main = await fs.readFile(templatePath, 'utf8').catch(() => '\\documentclass[11pt]{article}\n\\usepackage[margin=1in]{geometry}\n\\usepackage{hyperref}\n\\begin{document}\n\\section*{Response to Reviewers}\n\\input{responses}\n\\end{document}\n');
     if (!/\\input\s*\{responses(?:\.tex)?\}/.test(main)) main = main.replace('\\end{document}', '\\input{responses}\n\\end{document}');
     await fs.writeFile(path.join(roundRoot, 'response', 'main.tex'), main);

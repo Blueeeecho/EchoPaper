@@ -1,3 +1,4 @@
+import { workspaceLocal as localStorage, workspaceSession as sessionStorage } from '../workspaceScope';
 import {useCallback,useEffect,useLayoutEffect,useId,useRef,useState,type ReactNode,type RefObject} from 'react';
 import type {PDFDocumentProxy} from 'pdfjs-dist';
 import {openPdfDocument} from '../pdfDocument';
@@ -35,6 +36,7 @@ export interface ResourceReaderProps {
  resource:Resource;
  onClose:()=>void;
  initialPage?:number;
+ excerptId?:string;
  embedded?:boolean;
  onAppendToNote?:(text:string)=>void;
  onGuardChange?:(guard:(()=>Promise<boolean>)|undefined)=>void;
@@ -56,17 +58,24 @@ export function readingExcerptMarkdown(resource:Resource,note:{quote:string;tran
  * translates it in place, and excerpts / notes live in a side panel that autosaves.
  * Persistence rules are unchanged: per-tab drafts, hash-checked saves, conflict keeps both sides.
  */
-export default function ResourceReader({resource:r,onClose,initialPage,embedded=false,onAppendToNote,onGuardChange,onImmersiveChange,embeddedToolbar}:ResourceReaderProps){
+export default function ResourceReader({resource:r,onClose,initialPage,excerptId,embedded=false,onAppendToNote,onGuardChange,onImmersiveChange,embeddedToolbar}:ResourceReaderProps){
  const key=`echopaper-reading:${r.id}`,posKey=key+':position';
  const panelId=useId();
  const raw=`/api/workspace/resources/${r.id}/raw`,isPdf=/\.pdf$/i.test(r.name);
- const [prefs,setPrefsState]=useState<Prefs>(readPrefs);
- const [embeddedPanel,setEmbeddedPanel]=useState(false);
+ const [prefs,setPrefsState]=useState<Prefs>(()=>{
+  const saved=readPrefs();
+  return excerptId?{...saved,panel:true,tab:'excerpts',view:'original'}:saved;
+ });
+ const [embeddedPanel,setEmbeddedPanel]=useState(!!excerptId);
  const [fullscreen,setFullscreen]=useState(false);
  const [bilingualToolbar,setBilingualToolbar]=useState<HTMLDivElement|null>(null);
  const showPanel=embedded?embeddedPanel:prefs.panel,activeTab=embedded?'excerpts':prefs.tab;
  const prefsRef=useRef(prefs);prefsRef.current=prefs;
- const setPrefs=(update:Partial<Prefs>)=>setPrefsState(p=>{const next={...p,...update};writePrefs(next);return next;});
+ const setPrefs=(update:Partial<Prefs>)=>{
+  setPrefsState(p=>({...p,...update}));
+  // The excerpt jump is temporary. Only persist choices made by the reader.
+  writePrefs({...readPrefs(),...update});
+ };
  const [saved,setSaved]=useState<Saved>(),[doc,setDoc]=useState<ReadingDocument>(),[error,setError]=useState(''),[status,setStatus]=useState('加载中'),[conflict,setConflict]=useState<Saved>();
  const [selected,setSelected]=useState<ReaderSelection>(),[translationCards,setTranslationCards]=useState<TranslationCard[]>([]),[translationError,setTranslationError]=useState('');
  const [adapters,setAdapters]=useState<TranslationAdapter[]>([]),[adapterError,setAdapterError]=useState(''),[translating,setTranslating]=useState(false);
@@ -385,6 +394,20 @@ export default function ResourceReader({resource:r,onClose,initialPage,embedded=
  useEffect(()=>{const onKey=(e:KeyboardEvent)=>onKeyRef.current(e);document.addEventListener('keydown',onKey);return()=>document.removeEventListener('keydown',onKey);},[]);
 
  const excerpts=doc?[...doc.notes].reverse():[];
+ const target=excerptId?doc?.notes.find(note=>note.id===excerptId):undefined;
+ useLayoutEffect(()=>{
+  if(!target||!showPanel||activeTab!=='excerpts')return;
+  // Wait for the editors to mount, then scroll only the list, leaving the PDF on its page.
+  const frame=requestAnimationFrame(()=>{
+   const card=shell.current?.querySelector<HTMLElement>('.reader-excerpt[aria-current="true"]');
+   const list=card?.parentElement;
+   if(!card||!list)return;
+   const box=card.getBoundingClientRect(),viewport=list.getBoundingClientRect();
+   const anchor=box.height>viewport.height&&target.comment?card.querySelector('.research-text-editor')?.getBoundingClientRect()??box:box;
+   list.scrollTop+=anchor.top-viewport.top-Math.max(8,(viewport.height-anchor.height)/2);
+  });
+  return()=>cancelAnimationFrame(frame);
+ },[target?.id,showPanel,activeTab]);
  const statusTone=conflict||readingError?'warn':dirtyView||busy?'busy':'ok';
  const popupOrigin=embedded&&pop?shell.current?.getBoundingClientRect():undefined;
  return <div ref={shell} className={`reader-shell ${embedded?'embedded':''} is-immersive`} role={embedded?'region':'dialog'} aria-modal={embedded?undefined:true} aria-label={`阅读 · ${r.title||r.name}`}>
@@ -442,8 +465,9 @@ export default function ResourceReader({resource:r,onClose,initialPage,embedded=
     {readingError&&<div className="reader-alert inline" role="alert"><p>笔记未能载入：{readingError}</p><p>原文阅读不受影响。</p><button disabled={readingLoading} onClick={()=>void loadReading()}>重试加载笔记</button></div>}
     {conflict&&doc&&<div className="reader-alert inline" role="alert"><p><strong>与服务器版本冲突</strong>，双方内容均已保留，未自动覆盖。</p><details><summary>查看服务器内容</summary><pre>{JSON.stringify(conflict.document,null,2)}</pre></details><button onClick={()=>{const merged={...doc,content:doc.content+'\n\n【服务器笔记，待合并】\n'+conflict.document.content,notes:[...doc.notes,...conflict.document.notes.filter(n=>!doc.notes.some(x=>JSON.stringify(x)===JSON.stringify(n))).map(n=>({...n,id:crypto.randomUUID()}))]};setSaved(conflict);savedRef.current=conflict;setConflict(undefined);conflictRef.current=undefined;edit(merged);}}>保留双方后继续编辑</button></div>}
     {doc&&activeTab==='excerpts'&&<div className="reader-excerpts">
+     {excerptId&&!target&&<p role="status">当前笔记中未找到这条摘录。</p>}
      {!excerpts.length&&<div className="reader-hint"><Quote size={20}/><p>{r.missing?'这篇文献还没有摘录。':'选中文字后，点击“存为摘录”。'}</p></div>}
-     {excerpts.map(n=>{const at=isPdf?readingPage(n):null;return <article key={n.id} className="reader-excerpt">
+     {excerpts.map(n=>{const at=isPdf?readingPage(n):null;return <article key={n.id} className="reader-excerpt" aria-current={n.id===excerptId?'true':undefined}>
       <header>{at!==null?<button className="reader-page-chip" disabled={n.sourceHash!==r.hash} onClick={()=>changePage(Math.min(pdf?.numPages||at,at))} title="跳转到该页">p.{at}</button>:<span className="reader-page-chip muted">未定位{n.locationKind===undefined?' · 待核对':''}</span>}{n.sourceHash!==r.hash&&<span className="reader-flag">原文件已变</span>}<time>{n.createdAt.slice(0,10)}</time><button className="reader-mini insert" aria-label="插入到笔记" title="以 Markdown 引用插入到笔记" onClick={()=>insertIntoNotes(n)}><CornerDownLeft size={13}/></button>{onAppendToNote&&<button className="reader-mini insert" aria-label="写入课题笔记" title="将此摘录和来源写入课题笔记" onClick={()=>appendExcerpt(n)}><NotebookPen size={13}/></button>}<button className="reader-mini" aria-label="删除摘录" title="删除摘录" onClick={()=>{if(confirm('删除这条摘录？保存后不可在此恢复。'))edit({...doc,notes:doc.notes.filter(v=>v.id!==n.id)});}}><Trash2 size={13}/></button></header>
       <blockquote>{n.quote}</blockquote>
       {n.translation&&<p className="reader-translation" title={n.translationSource}>{n.translation}</p>}
