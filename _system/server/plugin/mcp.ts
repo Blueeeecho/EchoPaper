@@ -1,4 +1,4 @@
-export const PLUGIN_VERSION = '0.3.0';
+export const PLUGIN_VERSION = '0.4.0';
 const PROTOCOL_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
 const MAX_MESSAGE_BYTES = 6 * 1024 * 1024;
 const MAX_ACTIVE_CALLS = 4;

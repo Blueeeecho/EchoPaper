@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { constants, promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import type { HostTarget } from '../../shared/host-handoff.ts';
+import { antigravityDraftUrl, type HostTarget } from '../../shared/host-handoff.ts';
 import { HttpError } from '../security.ts';
 import { codexTargets } from './codex-targets.ts';
 import type { HostBridge } from './host-handoff.ts';
@@ -112,8 +112,8 @@ export function installedHostBridge(workspace: string,
         return 'started';
       }
       if (target === 'antigravity' && clients.antigravity) {
-        const uri = 'antigravity://open?prompt=' + encodeURIComponent(text);
-        if (uri.length > 8000) throw new HttpError(400, '任务超过桌面草稿链接长度，请减少材料或选择其他宿主。');
+        const uri = antigravityDraftUrl(text);
+        if (!uri) throw new HttpError(400, '任务超过桌面草稿链接长度，请减少材料或选择其他宿主。');
         await launch({ file: clients.antigravity, args: ['-a','/Applications/Antigravity.app',uri] });
         return 'draft';
       }

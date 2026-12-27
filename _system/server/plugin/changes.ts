@@ -13,7 +13,7 @@ const idPattern = /^pc-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
 const statuses = ['proposed', 'applying', 'applied', 'undoing', 'undone', 'conflicted'] as const;
 type Status = typeof statuses[number];
 const inFlight = (status: Status) => status === 'applying' || status === 'undoing';
-type Input = { path: string; expectedHash: string | null; content: string; description?: string };
+type Input = { path: string; expectedHash: string | null; expectedManifestHash?: string; content: string; description?: string };
 interface Entry {
   version: 1;
   projectId: string;
@@ -21,6 +21,7 @@ interface Entry {
   path: string;
   description: string;
   beforeHash: string | null;
+  expectedManifestHash?: string;
   afterHash: string;
   confirmHash: string;
   status: Status;
@@ -37,7 +38,20 @@ const validText = (value: unknown): value is string =>
 // The digest binds a review to one immutable proposal. The caller controls write permission.
 function confirmation(entry: Entry) {
   return hash(JSON.stringify([entry.version, entry.projectId, entry.changeId, entry.path,
-    entry.beforeHash, entry.afterHash, entry.description, entry.createdAt]));
+    entry.beforeHash, entry.afterHash, entry.description, entry.createdAt,
+    // Keep the original digest for proposals made before target pinning.
+    ...(entry.expectedManifestHash ? [entry.expectedManifestHash] : [])]));
+}
+
+async function checkManifest(root:string, expected?:string) {
+  if (expected === undefined) return;
+  if (!isHash(expected)) throw new HttpError(400, 'Invalid expected manifest hash.');
+  const snapshot = await readBytes(root, 'project.json', 256 * 1024);
+  if (hash(snapshot) !== expected)
+    throw new HttpError(409, '论文配置已变化，请重新核对主稿入口和文件版本。');
+  const project=JSON.parse(snapshot.toString('utf8'));
+  if (project?.id!==path.basename(root) || project.archived || project.trashed)
+    throw new HttpError(409, 'Only an active, matching paper can be updated.');
 }
 
 async function clearMarker(root: string, changeId: string) {
@@ -65,6 +79,7 @@ async function load(root: string, changeId: string): Promise<Entry> {
       !statuses.includes(entry.status) || !isHash(entry.afterHash) || entry.beforeHash === entry.afterHash ||
       !(entry.beforeHash === null || isHash(entry.beforeHash)) || !validText(entry.description) ||
       entry.description.length > 1000 || typeof entry.createdAt !== 'string' || typeof entry.updatedAt !== 'string' ||
+      (entry.expectedManifestHash !== undefined && !isHash(entry.expectedManifestHash)) ||
       entry.confirmHash !== confirmation(entry)) throw invalidJournal();
   writablePaperPath(entry.path);
   return entry;
@@ -130,7 +145,8 @@ function describe(entry: Entry, before: string, after: string) {
   const diff = ['--- ' + (entry.beforeHash === null ? '/dev/null' : 'a/' + entry.path),
     '+++ b/' + entry.path, '@@ 第 ' + line + ' 行 @@', side('-', before), side('+', after)].join('\n');
   const { changeId, confirmHash, status, path, description, beforeHash, afterHash, createdAt, updatedAt } = entry;
-  return { changeId, confirmHash, status, path, description, beforeHash, afterHash, createdAt, updatedAt, diff, truncated };
+  return { changeId, confirmHash, status, path, description, beforeHash, afterHash, createdAt, updatedAt, diff, truncated,
+    ...(entry.expectedManifestHash ? {expectedManifestHash:entry.expectedManifestHash} : {}) };
 }
 
 export async function previewChange(root: string, input: Input) {
@@ -142,6 +158,7 @@ export async function previewChange(root: string, input: Input) {
   }
   if (isPrivateOutline(file, Buffer.from(content.slice(0, 96)))) throw new HttpError(403, '不能通过插件创建私有提纲。');
   return withProjectMutation(root, async () => {
+    await checkManifest(root,input.expectedManifestHash);
     const before = await current(root, file);
     if ((before?.hash ?? null) !== expectedHash) throw conflict(file, before?.hash ?? null);
     const afterHash = hash(content);
@@ -152,7 +169,7 @@ export async function previewChange(root: string, input: Input) {
     await storeSnapshot(root, afterHash, content);
     const entry: Entry = {
       version: 1, changeId: 'pc-' + randomUUID(), projectId: path.basename(root), path: file,
-      description, beforeHash: expectedHash, afterHash, status: 'proposed', confirmHash: '',
+      description, expectedManifestHash:input.expectedManifestHash, beforeHash: expectedHash, afterHash, status: 'proposed', confirmHash: '',
       createdAt: new Date().toISOString(), updatedAt: '',
     };
     entry.confirmHash = confirmation(entry);
@@ -172,7 +189,7 @@ export async function inspectChange(root: string, changeId: string) {
   return describe(entry, before, after);
 }
 
-async function createExclusive(root: string, file: string, content: string, check: () => void) {
+async function createExclusive(root: string, file: string, content: string | Buffer, check?: () => void) {
   const filename = await assertNoSymlinks(root, file, true);
   const folder = path.dirname(filename);
   await fs.mkdir(folder, { recursive: true });
@@ -181,13 +198,36 @@ async function createExclusive(root: string, file: string, content: string, chec
   try {
     await fs.writeFile(temporary, content, { flag: 'wx' });
     await assertNoSymlinks(root, file, true);
-    check();
+    check?.();
     // Linking a complete file fails atomically if another writer has created the target.
     await fs.link(temporary, filename);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw conflict(file);
     throw error;
   } finally { await fs.rm(temporary, { force: true }); }
+}
+
+// Binary uploads share the create-only primitive. Never read an arbitrary
+// host path here, execute a decoder, overwrite a previous asset or log its bytes.
+export async function addFigure(root:string, input:{
+  filename:string; expectedManifestHash:string; contentHash:string; contentBase64:string;
+}) {
+  const bytes=Buffer.from(input.contentBase64,'base64');
+  if (bytes.length>3*1024*1024 || bytes.toString('base64')!==input.contentBase64 || hash(bytes)!==input.contentHash)
+    throw new HttpError(400,'Invalid figure encoding, size or checksum.');
+  const ext=path.extname(input.filename);
+  const recognized=ext==='.pdf' ? bytes.subarray(0,5).equals(Buffer.from('%PDF-')) && bytes.subarray(-1024).includes('%%EOF')
+    : ext==='.png' ? bytes.subarray(0,8).equals(Buffer.from('89504e470d0a1a0a','hex')) && bytes.subarray(-12).includes('IEND')
+    : ['.jpg','.jpeg'].includes(ext) && bytes[0]===255 && bytes[1]===216 && bytes.at(-2)===255 && bytes.at(-1)===217;
+  if (!recognized || /[\\/]/.test(input.filename)) throw new HttpError(400,'Figure signature does not match the selected file type.');
+  const file='manuscript/tab_and_fig/'+input.filename;
+  return withProjectMutation(root,async()=>{
+    await checkManifest(root,input.expectedManifestHash);
+    await createExclusive(root,file,bytes);
+    const afterHash=hash(await readBytes(root,file,3*1024*1024));
+    if (afterHash!==input.contentHash) throw conflict(file,afterHash);
+    return {status:'created',path:file,afterHash,size:bytes.length};
+  });
 }
 
 async function commit(root: string, changeId: string, confirmHash: string, undo: boolean) {
@@ -210,6 +250,7 @@ async function commit(root: string, changeId: string, confirmHash: string, undo:
       const actual = (await current(root, entry.path))?.hash ?? null;
       if (entry.status === final && actual === desired) return describe(entry, before, after);
       if (entry.status !== (undo ? 'applied' : 'proposed')) throw new HttpError(409, '当前变更状态不允许此操作。');
+      if (!undo) await checkManifest(root,entry.expectedManifestHash);
       if (actual !== expected) {
         await record(root, entry, 'conflicted');
         throw conflict(entry.path, actual);

@@ -1,5 +1,4 @@
-import { internalRoot, workspaceManifest, topicDirectory } from './layout.ts';
-import { createHash } from 'node:crypto';
+import { internalRoot, workspaceManifest, topicDirectory, workspaceKey } from './layout.ts';
 import { claimWorkbench } from './plugin/coordination.ts';
 import { registerHostHandoff } from './plugin/host-handoff.ts';
 import { attachPluginWriter } from './plugin/workbench.ts';
@@ -60,7 +59,7 @@ export async function createApp(options: AppOptions = {}) {
 async function assembleApp(options:AppOptions, workspaceRoot:string, owner?:Awaited<ReturnType<typeof claimWorkbench>>) {
   const manifest = workspaceManifest(workspaceRoot);
   const portable = !!manifest;
-  const sessionKey = createHash('sha256').update([manifest?.workspaceId??'legacy', workspaceRoot].join('|')).digest('hex').slice(0,32);
+  const sessionKey = workspaceKey(workspaceRoot);
   const externalHarness = portable || (options.externalHarness ?? (process.env.ECHOPAPER_EXTERNAL_HARNESS === '1'));
   const ai = {...options.ai, externalHarness};
   await recoverPendingRestore(workspaceRoot);
@@ -148,7 +147,8 @@ async function assembleApp(options:AppOptions, workspaceRoot:string, owner?:Awai
   }
   const backupState = await registerBackupRoutes(app, workspaceRoot, builds, emit,{agentsBusy:()=>readingProcessing.busy()||agents?.busy()||workspace.busy()||presentations.busy()||literatureAnalysis.busy(),prepareAgentBackup:async()=>{await readingProcessing.checkpoint();await literatureAnalysis.checkpoint();await agents?.checkpointForBackup();await workspace.checkpoint();await presentations.checkpoint();},afterWorkspaceRestore:async()=>{await readingProcessing.close(false);await workspace.close();await presentations.close();},restart:options.desktop?.restart});
   workspaceLocked = backupState.isLocked;
-  if (owner) attachPluginWriter(app, workspaceRoot, builds, owner, fileChanged);
+  if (owner) attachPluginWriter(app, workspaceRoot, builds, owner, fileChanged, workspace,
+    projectId=>emit({type:'project.changed',projectId}));
   await registerProjectImportRoutes(app,workspaceRoot,emit,workspace);
   await registerSyncRoutes(app, workspaceRoot, builds);
   await registerConferenceRoutes(app, internalRoot(workspaceRoot));

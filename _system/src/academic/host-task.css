@@ -69,6 +69,20 @@
 .ep-host-options small { margin-top:2px; font-size:12px; color:var(--ep-text-2); }
 .ep-host-task .ep-host-receiver { color:var(--ep-accent); font-weight:600; overflow-wrap:anywhere; }
 #root .academic-app .ep-host-task .ep-host-task-label { margin-top:14px; }
+.ep-host-writing-context {
+ display:flex; align-items:flex-start; gap:10px; padding:10px 12px; margin-bottom:14px;
+ background:var(--bg-canvas); border:1px solid var(--ep-border); border-radius:var(--ep-radius-sm);
+ color:var(--ep-text); overflow-wrap:anywhere;
+}
+.ep-host-writing-context svg { flex:none; color:var(--ep-accent); margin-top:2px; }
+.ep-host-writing-context small { display:block; margin-top:3px; color:var(--ep-text-2); }
+#root .academic-app .ep-host-writing textarea { resize:vertical; min-height:92px; }
+#root .academic-app .ep-host-writing .ep-host-writing-compile {
+ flex-direction:row; align-items:center; justify-content:flex-start; min-height:30px; gap:9px;
+}
+#root .academic-app .ep-host-writing-compile input {
+ width:15px; height:15px; min-height:0; margin:0; accent-color:var(--ep-accent);
+}
 @media (max-width:520px) {
  #root .academic-app .academic-dialog:has(> .ep-host-task) > header,
  #root .academic-app .ep-host-task > .academic-form,

@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {prepareWorkspace} from '../scripts/workspace-layout.mjs';
 import {createApp} from '../server/index.ts';
+import {invokeTool} from '../server/plugin/operations.ts';
 
 // Run after the build. All writes stay in a disposable, portable workspace.
 // Never connect a local client or let a test start a build, OCR or a real handoff.
@@ -254,6 +255,135 @@ test('an unknown receipt cannot repeat a handoff',async({page})=>{
  await button(page,'发送到 Orca').click();
  await expect(page.getByText(/避免重复发送/)).toBeVisible();
  await expect(button(page,'发送到 Orca')).toHaveCount(0);
+ expect(sends).toBe(1);
+});
+test('writing defaults to the selected range and requires a fresh confirmation for an expanded scope',async({page})=>{
+ const lookups:{kind:string;text:string}[]=[];
+ let sends=0;
+ await page.route('**/api/host/targets',route=>{
+  lookups.push(route.request().postDataJSON());
+  return route.fulfill({json:{ticket:'write-'+lookups.length,targets:[{id:'t3',label:'T3 Code'}]}});
+ });
+ await page.route('**/api/host/send',route=>{
+  sends++;
+  expect(route.request().postDataJSON()).toEqual({...lookups[1],target:'t3',ticket:'write-2'});
+  return route.fulfill({json:{status:'started'}});
+ });
+ await page.goto(base+'/?plugin=1#/papers/First/writing?file=manuscript%2Fmain.tex');
+ await page.locator('.cm-line').filter({hasText:'Example'}).first().click();
+ await page.keyboard.press('Home');
+ await page.keyboard.press('Shift+End');
+ await button(page,'研究菜单').click();
+ await page.getByRole('menuitem',{name:'交给宿主写作'}).click();
+ const dialog=page.getByRole('dialog',{name:'交给宿主写作'});
+ await expect(dialog.getByLabel('修改范围')).toHaveValue('selection');
+ await expect(dialog.getByLabel('写回并核对后编译当前目标')).not.toBeChecked();
+ await expect(button(page,'预览并选择宿主')).toBeDisabled();
+ expect(lookups).toHaveLength(0);
+ const viewport=page.viewportSize()!;
+ await page.setViewportSize({width:320,height:540});
+ await expect(button(page,'预览并选择宿主')).toBeInViewport({ratio:0.99});
+ await expect.poll(()=>dialog.locator('.academic-form').evaluate(node=>node.scrollWidth-node.clientWidth)).toBeLessThanOrEqual(1);
+ await page.setViewportSize(viewport);
+ await dialog.getByLabel('本次写作要求').fill('用两句说明研究动机。');
+ await button(page,'预览并选择宿主').click();
+ const preview=dialog.locator('pre');
+ await expect(preview).toContainText('第 3 行第 1 列至第 3 行第 8 列');
+ await expect(preview).toContainText('本次不编译');
+ await button(page,'修改任务').click();
+ await dialog.getByLabel('修改范围').selectOption('manuscript');
+ await dialog.getByLabel('写回并核对后编译当前目标').check();
+ await button(page,'预览并选择宿主').click();
+ await expect(preview).toContainText('全文（当前目标）');
+ await expect(preview).toContainText('expectedSourceHash');
+ await expect(preview).toContainText('expectedTargetMain');
+ await expect(preview).toContainText('expectedManifestHash');
+ await expect(preview).toContainText('references/access.md');
+ const workspaceKey=await page.locator('meta[name="echopaper-workspace"]').getAttribute('content');
+ expect(workspaceKey).toMatch(/^[a-f0-9]{32}$/);
+ await expect(preview).toContainText(`workspaceKey "${workspaceKey}"`);
+ const binding={workspace:path.join(parent,'测试资料'),authoring:true,allowWrite:false,allowBuild:false};
+ expect(await invokeTool(binding,'paper_context',{projectId:'First'})).toMatchObject({workspaceKey,projectId:'First'});
+ expect(await invokeTool(binding,'paper_resolve',{projectId:'First',targetId:'main'})).toMatchObject({workspaceKey,state:'ready'});
+ await expect(preview).toContainText('change_preview');
+ await expect(preview).toContainText('change_apply');
+ await expect(preview).toContainText('论文 ID "First"');
+ await expect(preview).toContainText('用两句说明研究动机。');
+ await expect(preview).not.toContainText('Example');
+ await expect(preview).not.toContainText(parent);
+ await expect(preview).not.toContainText('第 3 行');
+ expect(sends).toBe(0);
+ await dialog.getByRole('radio',{name:/T3 Code/}).check();
+ await button(page,'发送到 T3 Code').click();
+ await expect(dialog.getByRole('status')).toContainText('宿主已接受启动请求');
+ expect(sends).toBe(1);
+ expect(lookups.map(task=>Object.keys(task).sort())).toEqual([['kind','text'],['kind','text']]);
+ expect(lookups.every(task=>task.kind==='write')).toBe(true);
+});
+test('switching papers invalidates the open writing confirmation',async({page})=>{
+ let sends=0;
+ await page.route('**/api/host/targets',route=>route.fulfill({json:{ticket:'old',targets:[{id:'orca',label:'Orca'}]}}));
+ await page.route('**/api/host/send',route=>{sends++;return route.abort();});
+ await page.goto(base+'/?plugin=1#/papers/First/writing?file=manuscript%2Fmain.tex');
+ await expect(page.locator('.cm-content').filter({hasText:'Example'}).first()).toBeVisible();
+ await button(page,'研究菜单').click();
+ await page.getByRole('menuitem',{name:'交给宿主写作'}).click();
+ await expect(page.getByLabel('修改范围')).toHaveValue('file');
+ await page.getByLabel('本次写作要求').fill('核对术语。');
+ await button(page,'预览并选择宿主').click();
+ await page.getByRole('radio',{name:/Orca/}).check();
+ await page.evaluate(()=>{location.hash='/papers/Other/writing?file=manuscript%2Fmain.tex';});
+ await expect(page.getByRole('button',{name:'切换论文'})).toContainText('Other');
+ await button(page,'发送到 Orca').click();
+ await expect(page.getByRole('dialog').getByRole('alert')).toContainText('请返回稿件核对后重新发起交接');
+ expect(sends).toBe(0);
+});
+test('writing does not send a saved version that changed while the dialog was open',async({page})=>{
+ let sends=0;
+ await page.route('**/api/host/targets',route=>route.fulfill({json:{ticket:'old',targets:[{id:'orca',label:'Orca'}]}}));
+ await page.route('**/api/host/send',route=>{sends++;return route.abort();});
+ await page.goto(base+'/?plugin=1#/papers/First/writing?file=manuscript%2Fmain.tex');
+ await expect(page.locator('.cm-content').filter({hasText:'Example'}).first()).toBeVisible();
+ await button(page,'研究菜单').click();
+ await page.getByRole('menuitem',{name:'交给宿主写作'}).click();
+ await page.getByLabel('本次写作要求').fill('核对术语。');
+ await button(page,'预览并选择宿主').click();
+ await page.getByRole('radio',{name:/Orca/}).check();
+ await page.route('**/api/projects/First/file?path=manuscript%2Fmain.tex',route=>route.fulfill({json:{
+  path:'manuscript/main.tex',hash:'a'.repeat(64),content:'由外部编辑的合成稿件',
+ }}));
+ await button(page,'发送到 Orca').click();
+ await expect(page.getByRole('dialog').getByRole('alert')).toContainText('保存版本已变化');
+ expect(sends).toBe(0);
+});
+test('the Antigravity preview blocks oversized drafts before dispatch',async({page})=>{
+ let lookups=0,sends=0;
+ await page.route('**/api/host/targets',route=>route.fulfill({json:{ticket:'size-'+(++lookups),targets:[
+  {id:'antigravity',label:'Antigravity'},{id:'t3',label:'T3 Code'},
+ ]}}));
+ await page.route('**/api/host/send',route=>{
+  sends++;
+  expect(route.request().postDataJSON()).toMatchObject({target:'antigravity',ticket:'size-2'});
+  return route.fulfill({json:{status:'draft'}});
+ });
+ await page.goto(base+'/?plugin=1#/papers/First/writing?file=manuscript%2Fmain.tex');
+ await expect(page.locator('.cm-content').filter({hasText:'Example'}).first()).toBeVisible();
+ await button(page,'研究菜单').click();
+ await page.getByRole('menuitem',{name:'交给宿主写作'}).click();
+ await page.getByLabel('本次写作要求').fill('核对术语。'.repeat(100));
+ await button(page,'预览并选择宿主').click();
+ await page.getByRole('radio',{name:/Antigravity/}).check();
+ await expect(page.getByRole('dialog').getByRole('alert')).toContainText('草稿链接限制');
+ await expect(button(page,'打开草稿')).toBeDisabled();
+ expect(sends).toBe(0);
+ await page.getByRole('radio',{name:/T3 Code/}).check();
+ await expect(button(page,'发送到 T3 Code')).toBeEnabled();
+ await button(page,'修改任务').click();
+ await page.getByLabel('本次写作要求').fill('核对术语与引用。');
+ await button(page,'预览并选择宿主').click();
+ await page.getByRole('radio',{name:/Antigravity/}).check();
+ await button(page,'打开草稿').click();
+ await expect(page.getByRole('dialog').getByRole('status')).toContainText('已请求打开 Antigravity 草稿');
  expect(sends).toBe(1);
 });
 test('a stale link or a different topic never falls back to writing another evidence item',async({page})=>{

@@ -1,8 +1,15 @@
 import fs from 'node:fs';
+import { createHash } from 'node:crypto';
 import path from 'node:path';
-import { isPortable } from '../scripts/workspace-layout.mjs';
+import { isPortable, workspaceManifest } from '../scripts/workspace-layout.mjs';
 import { assertNoSymlinks, HttpError, projectId } from './security.ts';
 export { isPortable, internalRoot, workspaceManifest } from '../scripts/workspace-layout.mjs';
+
+/** Opaque workbench/host identity comparison. This is never an authorization token. */
+export function workspaceKey(root:string) {
+  const id=workspaceManifest(root)?.workspaceId ?? 'legacy';
+  return createHash('sha256').update([id,fs.realpathSync(root)].join('|')).digest('hex').slice(0,32);
+}
 
 const topicIdPattern = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,100}$/;
 const paperIdPattern = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$/;

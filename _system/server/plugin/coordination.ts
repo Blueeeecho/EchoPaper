@@ -95,6 +95,9 @@ async function forward(owner:Owner, op:Operation, validate:()=>Promise<void>) {
     return data;
   } catch(e) {
     if (e instanceof HttpError) throw e;
+    if (op.name==='figure_add') throw new HttpError(503,'Upload response missing. Check the same asset in the workbench before retrying.');
+    if (op.name==='paper_create')
+      throw new HttpError(503,'Creation response missing. Check the same paper ID and topic before retrying. Do not create a second draft.');
     throw new HttpError(503,'Response missing. Check the proposal or build status before retrying.');
   }
 }

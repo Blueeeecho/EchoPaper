@@ -15,6 +15,9 @@ export type Binding = {
   project?: string;
   allowWrite: boolean;
   allowBuild: boolean;
+  /** Explicitly include connected research data and writing tools in this binding. */
+  authoring?: boolean;
+  allowCreate?: boolean;
 };
 
 function profileFile(profile: string) {
@@ -63,7 +66,9 @@ export function scopedPaperIds(workspace: string, topic: string) {
 // Only the CLI can create bindings. Workspace paths are never MCP tool arguments.
 export async function resolveBinding(raw: Binding): Promise<Binding> {
   if (!raw || typeof raw.workspace !== 'string' || !path.isAbsolute(raw.workspace) ||
-      typeof raw.allowWrite !== 'boolean' || typeof raw.allowBuild !== 'boolean') {
+      typeof raw.allowWrite !== 'boolean' || typeof raw.allowBuild !== 'boolean' ||
+      (raw.authoring !== undefined && typeof raw.authoring !== 'boolean') ||
+      (raw.allowCreate !== undefined && typeof raw.allowCreate !== 'boolean')) {
     throw new HttpError(400, 'Use an absolute EchoPaper workspace, research project or paper directory.');
   }
   const requested = path.resolve(raw.workspace);
@@ -110,7 +115,12 @@ export async function resolveBinding(raw: Binding): Promise<Binding> {
       throw new HttpError(404, 'Missing papers directory.');
   }
   if (topic) topicDirectory(workspace, topic);
-  const binding = { workspace, workspaceId, topic, project, allowWrite: raw.allowWrite, allowBuild: raw.allowBuild };
+  if (raw.authoring && !project && (raw.allowWrite || raw.allowBuild))
+    throw new HttpError(400, 'Bind a single paper for authoring edits or builds. Use --project PAPER_ID.');
+  if (raw.allowCreate && (!raw.authoring || project))
+    throw new HttpError(400, 'Creating papers requires --authoring on a workspace or research project.');
+  const binding = { workspace, workspaceId, topic, project, allowWrite: raw.allowWrite, allowBuild: raw.allowBuild,
+    ...(raw.authoring ? {authoring: true} : {}), ...(raw.allowCreate ? {allowCreate: true} : {}) };
   if (raw.workspaceId !== undefined && raw.workspaceId !== workspaceId) throw new HttpError(409, 'The bound workspace identity has changed. Rebind explicitly.');
   if (project) {
     const registered = await scopedPaperRoot(binding, project);

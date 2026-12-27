@@ -39,7 +39,7 @@ async function catalogStat(workspace: string, relative: string) {
   }
 }
 
-async function loadSqlite<T>(workspace: string, read: (db: DatabaseSync) => T) {
+export async function loadSqlite<T>(workspace: string, read: (db: DatabaseSync) => T) {
   const base = await catalogStat(workspace, CATALOG);
   if (!base) return;
   const filename = await assertNoSymlinks(workspace, CATALOG);

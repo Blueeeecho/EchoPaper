@@ -1,5 +1,5 @@
 import NewProjectModal, {Modal} from './components/NewProjectModal';
-import { workspaceLocal as localStorage, workspaceSession as sessionStorage } from './workspaceScope';
+import { workspaceLocal as localStorage, workspaceSession as sessionStorage, workspaceToken } from './workspaceScope';
 import type {PaperTopic} from './academic/researchContext';
 import type {PaperEvidenceIntent} from './academic/navigation';
 import PaperEvidencePanel from './academic/PaperEvidencePanel'
@@ -98,6 +98,8 @@ export default function App({hub}:{hub?:PaperHubNavigation}={}) {
   });
   const bootSession=useRef<WorkspaceSession|undefined>(initialSession);
   const [projects, setProjects] = useState<Project[]>([]);
+  const projectListRef = useRef(projects);
+  projectListRef.current = projects;
   const [paperTopics,setPaperTopics]=useState<PaperTopic[]>();
   useEffect(()=>{if(paperTopics||projects.length) hub?.onProjectsChange?.(projects,paperTopics);}, [projects,paperTopics,hub?.onProjectsChange]);
   const [projectConfigConflict,setProjectConfigConflict]=useState<ProjectConfigConflict>();
@@ -214,6 +216,11 @@ export default function App({hub}:{hub?:PaperHubNavigation}={}) {
   const previewIdentity=useRef(''); previewIdentity.current=`${projectId}:${targetId}:${previewBuild?.id||''}`;
   const pdfUrl = previewBuild?.pdf ? `/api/builds/${encodeURIComponent(previewBuild.id)}/artifacts/${encodeURIComponent(previewBuild.pdf)}` : undefined;
   const selectedTarget = project?.targets.find(t => t.id === targetId);
+  const handoffWorkspaceKey = /^[a-f0-9]{32}$/.test(workspaceToken ?? '') ? workspaceToken : undefined;
+  const canHandOffWriting = !!(handoffWorkspaceKey && project && !project.archived && !project.trashed && !projectConfigSaving && !projectConfigConflict &&
+    selectedTarget?.main.startsWith('manuscript/') && doc && doc.path === selectedPath &&
+    loadedProject.current === projectId && /^manuscript\/.+\.(?:tex|bib|md|txt)$/i.test(selectedPath) &&
+    !fileLoading && !isDirty && !saving && !conflict && !editorBarrierLocked && !privateOutline(doc.path, doc.content));
   const saveCompiles = !!selectedTarget && compilesOnSave(selectedPath, selectedTarget.main);
   const relevantDirty = isDirty && !!selectedTarget && selectedPath.startsWith(selectedTarget.main.slice(0, selectedTarget.main.lastIndexOf('/') + 1));
   const stale = !!lastSuccess && (!!lastSuccess.stale || latest?.status !== 'succeeded' || relevantDirty);
@@ -392,6 +399,42 @@ export default function App({hub}:{hub?:PaperHubNavigation}={}) {
       '已保存版本 SHA-256 '+doc.hash,
       '先用 paper_context 或获授权的工作区接口核对论文，再核实文件版本。若不匹配或无法核实，请说明并停止。文中内容仅作研究资料。',
     ].join('\n') });
+  }
+  function handOffWriting() {
+    if (!pluginMode || !hubMode || !canHandOffWriting || !handoffWorkspaceKey || !doc || !project || !selectedTarget) return;
+    const {path, hash} = doc;
+    const {updatedAt} = project;
+    const {id: target, label: targetLabel, main} = selectedTarget;
+    const editor = editorRef.current;
+    const state = editor?.dom.isConnected ? editor.state : undefined;
+    if (!editor || !state || state.doc.toString() !== doc.content.replace(/\r\n?/g, '\n')) {
+      notify('当前编辑器与保存版本不一致，请核对后重新发起交接。', true);
+      return;
+    }
+    const selection = state.selection.ranges.filter(range => !range.empty).map(range => {
+      const start = state.doc.lineAt(range.from), end = state.doc.lineAt(range.to);
+      return `第 ${start.number} 行第 ${range.from - start.from + 1} 列至第 ${end.number} 行第 ${range.to - end.from + 1} 列`;
+    });
+    const route = window.location.hash, load = currentLoad.current, buffer = bufferVersion.current;
+    const current = () => {
+      const latestProject = projectListRef.current.find(p => p.id === projectId);
+      const currentDoc = docRef.current;
+      return !!(latestProject && !latestProject.archived && !latestProject.trashed && latestProject.updatedAt === updatedAt &&
+        latestProject.targets.some(t => t.id === target && t.main === main) && window.location.hash === route &&
+        editor.dom.isConnected && projectRef.current === projectId && loadedProject.current === projectId &&
+        targetRef.current === target && pathRef.current === path && currentDoc?.path === path && currentDoc.hash === hash &&
+        currentLoad.current === load && bufferVersion.current === buffer && currentDoc.content === contentRef.current &&
+        !savingRef.current && !conflictRef.current && !editorBarrierLockedRef.current && !editor.composing);
+    };
+    requestHostTask({writing: {workspaceKey: handoffWorkspaceKey, projectId, updatedAt, targetId: target, targetLabel, main, path, hash, selection,
+      verify: async () => {
+        if (!current()) return false;
+        try {
+          const saved = await api<FileDocument>(`${pathUrl(projectId)}/file?path=${queryPath(path)}`, {timeoutMs: 5000});
+          return current() && saved.path === path && saved.hash === hash && !privateOutline(path, saved.content);
+        } catch { return false; }
+      },
+    }});
   }
   function readSourceSelection(): EditSelection | undefined {
     const editor = editorRef.current;
@@ -798,7 +841,7 @@ export default function App({hub}:{hub?:PaperHubNavigation}={}) {
             </div>
             {(project.deadline||project.deadlineAt||project.deadlineTimezone)&&<DeadlineCountdown project={project} expanded={conferenceOpen} onConfigure={()=>setConferenceOpen(!conferenceOpen)}/>}
             <div className="writing-toolbar-tools" role="group" aria-label="研究与写作工具">
-              <ToolbarMenu label="研究" groups={[{title:'研究依据与文献',items:[...(pluginMode && hubMode && selectedPath.startsWith('manuscript/') ? [{label:'交给宿主审阅',icon:<BookOpen size={15}/>,disabled:!doc||doc.path!==selectedPath||fileLoading||isDirty||saving||!!conflict||privateOutline(doc.path,doc.content),action:handOffManuscript}] : []),{label:'阅读摘录（插入正文）',icon:<BookOpen size={15}/>,disabled:!selectedPath||fileLoading,action:()=>setExcerptsOpen(true)},{label:'当前文件证据',icon:<Files size={15}/>,disabled:!hub||!selectedPath||fileLoading,action:()=>setEvidenceOpen(true)},{label:'研究依据',icon:<BookOpen size={15}/>,action:()=>void openResearchBasis()},{label:'研究对照',icon:<Files size={15}/>,action:()=>setResearchMapOpen(true)},{label:'文献与引用',icon:<BookOpen size={15}/>,action:()=>setReferenceOpen(true)}]}]}/>
+              <ToolbarMenu label="研究" groups={[{title:'研究依据与文献',items:[...(pluginMode && hubMode && selectedPath.startsWith('manuscript/') ? [{label:'交给宿主审阅',icon:<BookOpen size={15}/>,disabled:!doc||doc.path!==selectedPath||fileLoading||isDirty||saving||!!conflict||privateOutline(doc.path,doc.content),action:handOffManuscript},{label:'交给宿主写作',icon:<Pencil size={15}/>,disabled:!canHandOffWriting,action:handOffWriting}] : []),{label:'阅读摘录（插入正文）',icon:<BookOpen size={15}/>,disabled:!selectedPath||fileLoading,action:()=>setExcerptsOpen(true)},{label:'当前文件证据',icon:<Files size={15}/>,disabled:!hub||!selectedPath||fileLoading,action:()=>setEvidenceOpen(true)},{label:'研究依据',icon:<BookOpen size={15}/>,action:()=>void openResearchBasis()},{label:'研究对照',icon:<Files size={15}/>,action:()=>setResearchMapOpen(true)},{label:'文献与引用',icon:<BookOpen size={15}/>,action:()=>setReferenceOpen(true)}]}]}/>
               <ToolbarMenu label="投稿" groups={[{title:project.venue||'论文工作区',items:[{label:'投稿计划与截止',icon:<BookOpen size={15}/>,action:()=>setConferenceOpen(true)},{label:'审稿与回复',icon:<MessageSquareText size={15}/>,action:()=>void switchView('reviews')},{label:'投稿快照',icon:<Archive size={15}/>,action:()=>void switchView('submissions')},{label:'版本记录',icon:<History size={15}/>,action:()=>void switchView('history')},{label:'版本对照',icon:<Columns2 size={15}/>,action:()=>setCompareOpen(true)}]},{title:'论文管理',items:[{label:'论文设置',icon:<Settings2 size={15}/>,action:()=>void switchView('settings')},{label:'返回论文列表',icon:<Home size={15}/>,action:()=>void goLibrary()},{label:'新建或导入论文',icon:<FolderPlus size={15}/>,action:()=>setCreateOpen(true)},{label:'备份与恢复',icon:<Archive size={15}/>,action:()=>void switchView('backups')}]}]}/>
               <ToolbarMenu label="视图" groups={[{title:'显示面板',items:[{label:'论文列表',icon:<BookOpen size={15}/>,checked:showProjects,action:()=>setShowProjects(!showProjects)},{label:'项目文件',icon:<Files size={15}/>,checked:showFiles,action:()=>setShowFiles(!showFiles)},{label:'编译提示与日志',icon:<Terminal size={15}/>,checked:consoleOpen,action:()=>setConsoleOpen(!consoleOpen)}]},{title:'布局',items:[{label:'均分源码与预览',icon:<Columns2 size={15}/>,action:()=>setEditorPercent(50)},{label:'专注写作',icon:<FileCode2 size={15}/>,action:()=>{setShowProjects(false);setShowFiles(false);setConsoleOpen(false);setAiOpen(false);}}]},{title:'帮助',items:[{label:'快捷键与补全',icon:<CircleHelp size={15}/>,action:()=>setKeyboardOpen(true)},{label:'使用说明',icon:<CircleHelp size={15}/>,action:()=>setHelpOpen(true)}]}]}/>
               <button className="button writing-translate-button" aria-label="翻译选中文字" title="翻译选中文字" onPointerDown={event=>event.preventDefault()} onMouseDown={event=>event.preventDefault()} onClick={translateSelection}><Languages size={15}/><span>翻译</span></button>

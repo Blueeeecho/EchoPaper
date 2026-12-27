@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 import { fingerprint, sourceFiles, targetSource } from '../compile-utils.ts';
-import { isPortable, paperIds } from '../layout.ts';
+import { isPortable, paperIds, workspaceKey } from '../layout.ts';
 import { extractManuscriptTitle } from '../manuscript-title.ts';
 import { isPreprintBibEntry, localBibIntegrityIssues, normalizeDoi, parseBibTeXBlocks, stripBibMarkup } from '../bibtex.ts';
 import { assertNoSymlinks, HttpError, projectId, registeredRoot } from '../security.ts';
@@ -33,7 +33,7 @@ async function manifest(workspace: string, id: string) {
 type PaperSettings = Project & { titleMode?: 'auto' | 'custom' };
 
 type TextFile = Awaited<ReturnType<typeof readPaperText>>;
-type Grants = Pick<Binding, 'allowWrite' | 'allowBuild'>;
+type Grants = Pick<Binding, 'allowWrite' | 'allowBuild' | 'authoring'>;
 
 async function summarize(root: string, project: PaperSettings, grants?: Grants, documents?: Map<string, TextFile>) {
   const targets = project.targets.slice(0, 30).filter(target => typeof target?.main === 'string');
@@ -48,6 +48,7 @@ async function summarize(root: string, project: PaperSettings, grants?: Grants, 
   return {
     id: project.id,
     title: manuscriptTitle || title || project.id,
+    ...(grants?.authoring && manuscriptTitle && title && title !== manuscriptTitle ? {storedTitle: title} : {}),
     stage: normalizeStage(project.stage),
     updatedAt: typeof project.updatedAt === 'string' ? project.updatedAt.slice(0, 80) : '',
     archived: Boolean(project.archived),
@@ -172,7 +173,7 @@ export async function paperContext(workspace: string, id: string, grants?: Grant
     }
     return { path, size, writable };
   });
-  return { ...summary, projectId: id, targets, researchBasis, writingGuide:await installedWritingGuide(), files,
+  return { ...summary, projectId: id, workspaceKey:workspaceKey(workspace), manifestHash, targets, researchBasis, writingGuide:await installedWritingGuide(), files,
     truncated: truncated || project.targets.length > 30 };
 }
 

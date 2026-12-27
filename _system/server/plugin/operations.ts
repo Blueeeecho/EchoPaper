@@ -5,12 +5,17 @@ import { fingerprint, sourceFiles, targetSource } from '../compile-utils.ts';
 import { assertNoSymlinks, HttpError, registeredRoot } from '../security.ts';
 import { withLock } from '../storage.ts';
 import { workspaceMaintenance } from '../maintenance.ts';
-import { applyChange, inspectChange, previewChange, recoverChanges, undoChange } from './changes.ts';
+import { addFigure, applyChange, inspectChange, previewChange, recoverChanges, undoChange } from './changes.ts';
 import { coordinate } from './coordination.ts';
 import { paperPath, readBytes } from './paths.ts';
 import { assertBindingWorkspace, scopedPaperIds, scopedPaperRoot, type Binding } from './profile.ts';
 import { auditCitations, listPapers, paperContext, readPaper, searchPaper, traceEvidence } from './read.ts';
 import { parseTool, type Operation } from './tools.ts';
+import { resolvePaper } from './resolve.ts';
+import { writingSources } from './sources.ts';
+import { writingCheck } from './writing-check.ts';
+
+export type CreatePaper = (args:Extract<Operation,{name:'paper_create'}>['args'])=>Promise<unknown>;
 
 async function existingProject(workspace:string,id:string) {
   const root=await registeredRoot(workspace,id);
@@ -53,15 +58,24 @@ async function buildStatus(workspace:string,id:string,buildId:string) {
 }
 
 export async function runCoordinated(workspace:string,op:Operation,builds?:BuildService,
-                                      notify?:(id:string,path:string)=>void) {
-  if (op.name!=='build_start' && op.name!=='change_preview' && op.name!=='change_apply' && op.name!=='change_undo') {
+                                      notify?:(id:string,path:string)=>void,create?:CreatePaper) {
+  if (op.name!=='paper_create' && op.name!=='figure_add' && op.name!=='build_start' && op.name!=='change_preview' && op.name!=='change_apply' && op.name!=='change_undo') {
     throw new HttpError(403,'This operation cannot be delegated.');
   }
   return withLock('plugin:'+workspace,()=>workspaceMaintenance(workspace).withOperation(async()=>{
+    if (op.name==='paper_create') {
+      if (!create) throw new HttpError(503,'Start the local EchoPaper workbench for this workspace before creating a paper. No paper was created.');
+      return create(op.args);
+    }
     const id=op.args.projectId;
     const {root}=await existingProject(workspace,id);
     if (op.name==='build_start') return startBuild(workspace,root,op,builds);
     await recoverChanges(root);
+    if (op.name==='figure_add') {
+      const result=await addFigure(root,op.args);
+      notify?.(id,result.path);
+      return result;
+    }
     if (op.name==='change_preview') return previewChange(root, op.args);
     const {changeId,confirmHash}=op.args;
     const result=await (op.name==='change_apply'?applyChange:undoChange)(root,changeId,confirmHash);
@@ -73,6 +87,8 @@ export async function runCoordinated(workspace:string,op:Operation,builds?:Build
 async function startBuild(workspace:string,root:string,op:Extract<Operation,{name:'build_start'}>,attached?:BuildService) {
   const {projectId:id,targetId,expectedSourceHash,requestId}=op.args;
   const source=await checkSource(workspace,id,targetId);
+  if (op.args.expectedTargetMain!==undefined && source.main!==op.args.expectedTargetMain)
+    throw new HttpError(409,'Build target entry changed. Resolve the paper and verify the selected main file.');
   if (source.hash!==expectedSourceHash) throw new HttpError(409,'Source changed. Inspect the new target hash before compiling.');
   await assertNoSymlinks(root,'build',true);
   const standalone=attached?undefined:createBuildService({workspaceRoot:workspace,onlyProject:id,emit:()=>{}});
@@ -93,10 +109,13 @@ export async function invokeTool(binding:Binding,name:string,raw:unknown):Promis
   const validate = async () => {
     await assertBindingWorkspace(binding);
     const id = op.args.projectId ?? binding.project;
-    if (binding.topic && id) await scopedPaperRoot(binding, id);
+    if (binding.topic && id && op.name!=='paper_create') await scopedPaperRoot(binding, id);
   };
   await validate();
   switch(op.name) {
+    case 'paper_resolve': return resolvePaper(binding,op.args);
+    case 'writing_sources': return writingSources(binding,op.args);
+    case 'writing_check': return writingCheck(binding,op.args);
     case 'paper_context': {
       const id=op.args.projectId??binding.project;
       return id ? paperContext(w,id,binding) : listPapers(w,binding.topic ? scopedPaperIds(w,binding.topic) : undefined,binding);

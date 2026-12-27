@@ -150,18 +150,18 @@ async function findMain(root: string): Promise<string> {
   await walk(root); if (found.length !== 1) throw new HttpError(400, found.length ? '导入目录中有多个 main.tex，请选择更具体的源码目录。' : '导入目录中没有 main.tex。'); return found[0];
 }
 export interface PaperOwner {
-  topics():{id:string;archived?:boolean}[];
+  topics():{id:string;title:string;paperIds:string[];archived?:boolean}[];
   createTopic(input:{title:string}):Promise<{id:string}>;
   linkCreatedPaper(paperId:string,topicId:string):Promise<unknown>;
 }
 export interface NewPaper {id?:string;title?:string;template?:string;importPath?:string;topicId?:string}
 export async function createProject(workspaceRoot:string, body:NewPaper,
-    imported?:{source:string;main:string;beforePublish?:(root:string)=>Promise<void>},owner?:PaperOwner):Promise<Project> {
+    imported?:{source:string;main:string;beforePublish?:(root:string)=>Promise<void>},owner?:PaperOwner,newTopicTitle?:string):Promise<Project> {
   const id = projectId(body.id); const title = stringValue(body.title, '标题').trim(); if (!title) throw new HttpError(400, '请输入文章标题。');
-  return withLock(`create:${id}`, async () => {
+  return withLock(`create:${workspaceRoot}:${id.toLowerCase()}`, async () => {
     const portable = isPortable(workspaceRoot);
-    if ((await paperIds(workspaceRoot)).includes(id)) throw new HttpError(409,'项目编号已存在。');
-    if (portable && body.topicId && owner && !owner.topics().some(t=>t.id===body.topicId && !t.archived))
+    if ((await paperIds(workspaceRoot)).some(existing=>existing.toLowerCase()===id.toLowerCase())) throw new HttpError(409,'项目编号已存在。');
+    if (body.topicId && owner && !owner.topics().some(t=>t.id===body.topicId && !t.archived))
       throw new HttpError(400,'当前科研项目不存在或已归档。');
     let source: string;
     if(imported){source=imported.source;await assertNoSymlinks(source);}else if (body.importPath) {
@@ -191,7 +191,9 @@ export async function createProject(workspaceRoot:string, body:NewPaper,
       await fs.writeFile(path.join(root, 'notes', 'research-basis.md'), RESEARCH_BASIS_TEMPLATE, {flag:'wx'});
       await imported?.beforePublish?.(root);
       await checkpoint(root, imported?'导入 ZIP 源码（原始包已备份）':body.importPath ? '导入本地源码（原目录保留）' : '从模板创建论文');
-      const topicId=portable ? body.topicId || (await owner?.createTopic({title}))?.id : undefined;
+      // Stage and validate the template before creating any requested topic.
+      // Legacy workspaces use the same catalog link but retain papers/<id>.
+      const topicId=body.topicId || (portable || newTopicTitle ? (await owner?.createTopic({title:newTopicTitle || title}))?.id : undefined);
       const papers=await paperContainer(workspaceRoot,topicId);
       const finalRoot=path.join(papers,id);
       if(await fs.lstat(finalRoot).then(()=>true).catch(()=>false)) throw new HttpError(409,'项目编号已存在。');

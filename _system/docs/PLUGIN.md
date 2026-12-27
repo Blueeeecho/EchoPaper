@@ -37,6 +37,8 @@ node dist/cli.mjs ui --section library --no-open
 
 ### 把科研任务交给宿主
 
+写作页的「研究 → 交给宿主写作」按选区、文件或全文明确修改范围。可单独选择写回后编译。确认前查看具体要求、论文 ID、目标入口与已保存版本。宿主必须另行核对授权和实际主稿。发送回执只证明投递，只有回读写入版本并核对构建状态后才能确认相应结果。
+
 在写作页保存稿件，选择「研究 → 交给宿主审阅」。可选综合审阅、段落润色、论证结构、写作格式或实验数字。选择「写作格式」时，主入口无选区会沿引用核对相关章节和图表。有选区时只检查所选行涉及的格式，其他文件只检查当前文件。任务引用论文 ID、项目内相对路径、已保存版本和选区所在行，不附稿件正文。切换审阅重点会重新获取确认凭据。整理检索词、文献分析、文献问答、建图、拟定汇报大纲和单页改写也可从原位置发起。查看任务内容，选择会话或宿主，确认后再发送。
 
 | 宿主 | 确认后的操作 |
@@ -98,6 +100,25 @@ node dist/cli.mjs doctor --profile default
 
 两条 `doctor` 命令分别临时检查指定目录和检查已保存的绑定。程序返回运行环境、绑定范围、可见论文数量、是否截断、可用权限和工具名，不打印本机路径、标题或正文。诊断不保存配置，不编译，不联络宿主。权限表示可见结果中至少有一篇符合条件，具体论文与单个文件仍须查 `paper_context`。更换电脑后需在该执行主机绑定项目并注册服务。
 
+## 按名称定位并写回单篇
+
+以下命令在插件安装目录运行。将示例根目录、论文 ID 和名称替换为已核实的值。宿主有 MCP 时调用同名工具即可。仅有 CLI 的宿主也可用 `call 工具名 --input -` 从标准输入接收 JSON。
+
+```sh
+node dist/cli.mjs resolve "示例课题" --workspace "/absolute/path/to/EchoPaper" --authoring
+node dist/cli.mjs config --workspace "/absolute/path/to/EchoPaper" --project DEMO --authoring --allow-write --allow-build
+```
+
+1. `paper_resolve` 可传完整名称 `query`，或传确定的 `projectId`、`topicId` 和 `targetId`。工作台交接有 `workspaceKey` 时必须与定位结果相符，该值仅用于识别工作区。选择结果 `ready` 只说明主稿已定位，写权限另看 `permissions`。同名、同一课题多篇或目标有歧义时列出候选。准确指定后再继续。保留已配置的主文件和已有结构。
+2. 阅读 `paper_context.writingGuide`、已有研究依据及 `writing_sources` 相关记录。可按 `overview`、`experiment`、`evidence`、`literature` 查询，跟随 `nextOffset` 翻页。用课题 ID 与条目 ID 获取限长详情，核实数据来源和适用范围。返回的文献元数据与重点笔记无法替代原论文。
+3. 启用 `--authoring` 时，修改和编译只开放给单篇绑定。`change_preview` 必须同时传入原文件 `expectedHash` 和定位时的 `expectedManifestHash`。后者取自 `manifestHash`，防止审阅后入口变化。核对全文差异后按授权应用并用 `afterHash` 回读。多文件依次保存，独立图表和章节在先，主入口最后。遇到冲突先重读比较，不能自动覆盖。
+4. `writing_check` 沿选定目标的可解析引用检查实际文件，返回 `issues`、`uncovered` 和已读 TeX 的 `checkedTexHash`。它不执行 TeX，也不证明实验数据或版面正确。编译时按选定的入口和最新 `paper_context` 中的 `sourceHash` 传入 `expectedTargetMain` 和 `expectedSourceHash`。CLI 可用 `--expected-main` 和 `--expected-hash`。
+5. 只有作者明确新建时才单独使用 `paper_create`。传入未占用的 `projectId`、确定的 `title` 和已有 `topicId`。已绑定课题可省略课题 ID。明确新建课题时改用 `newTopic`。模板可选 `english` 或 `chinese`。工作台须运行在同一数据根目录。关联失败或请求超时时先查原 ID，避免新建副本。
+
+### 新增论文图片
+
+宿主本机能读取成图时，直接用 `node dist/cli.mjs figure add "/absolute/path/plot.pdf" --workspace "/absolute/path/to/EchoPaper" --project DEMO --authoring --allow-write --expected-manifest-hash MANIFEST_HASH`。替换为已确认的 `manifestHash`。仅支持普通文件，使用小写扩展名，文件名使用中英文、数字、点、连字符或下划线。MCP 工具 `figure_add` 只接收编号、文件名、版本、Base64 和二进制内容摘要，不能指定磁盘路径。返回的 `afterHash` 来自实际保存的文件。检查签名和摘要不能判断图中的科学内容，仍须核对数据与渲染。超过 3 MiB 用工作台上传。随后独立写入同目录图表 TeX，在正文中引用。
+
 ## 工作区与权限
 
 默认绑定文件为 `~/.config/echopaper/profiles/default.json`。使用不同的 `--profile NAME` 为各工作区或项目保留独立绑定，`ECHOPAPER_CONFIG_DIR` 可指定绝对配置目录。配置保留在执行主机。要临时使用，给命令加 `--workspace` 即可。`config` 输出含本机路径，供个人合入宿主配置。浏览器切换工作区或项目时，已有 MCP 会话继续使用已加载的绑定。工作区搬迁或身份变化后，先显式重新绑定，再重启对应 MCP 会话。
@@ -114,6 +135,9 @@ node dist/cli.mjs tools
 |---|---|---|
 | 默认只读 | `paper_context`、`paper_read`、`paper_search` | 读取配置中的目标、整文件哈希和行号。指定单篇绑定时，空上下文请求直接返回该篇 |
 | 默认只读 | `citation_audit`、`evidence_trace`、`build_status` | 离线检查本地引用、证据状态和构建产物。未找到证据不能直接推导出结论错误 |
+| `--authoring` | `paper_resolve`、`writing_sources`、`writing_check` | 按名称定位，读取关联课题、实验、证据及书目信息，静态检查实际稿件结构。默认不开启 |
+| `--authoring --allow-write` | `figure_add` | 仅限单篇。只新增已授权的 PNG、JPEG、PDF，最多 3 MiB，固定在 `manuscript/tab_and_fig/`。同名不覆盖 |
+| `--authoring --allow-create` | `paper_create` | 仅工作区或课题绑定。单独授权使用运行中的工作台创建论文和关联课题，不含改稿和编译权限 |
 | `--allow-write` | `change_preview`、`change_inspect`、`change_apply`、`change_undo` | 允许持久化单文件提案、检查差异、应用及撤销。写入不会触发编译 |
 | `--allow-build` | `build_start` | 仅允许已有 Tectonic 显式编译配置中的目标。缺少缓存时返回失败诊断 |
 

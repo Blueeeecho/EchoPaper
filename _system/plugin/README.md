@@ -12,6 +12,21 @@ Use a separate `--profile NAME` to keep each workspace or project binding availa
 
 The host can send returned excerpts to a model. Use the narrowest useful project scope. Write access lets the host apply edits. The confirmation hash identifies a proposal, and your host controls human approval. A proposal stores private snapshots under `.workbench/plugin-changes/` in that paper. Keep them out of version control and shared archives. Save external editor buffers before applying changes. An older running workbench may need a restart before edits or builds.
 
+## Write to one paper
+
+Authoring is opt-in. It adds lookup by exact name, read access to linked research records and a static layout check. A read-only lookup leaves manuscripts untouched. After an explicit writing request, use a separate single-paper binding on the authorized execution host. The example assumes `DEMO` is the resolved paper ID.
+
+```sh
+node dist/cli.mjs resolve "Example study" --workspace "/absolute/path/to/workspace" --authoring
+node dist/cli.mjs config --workspace "/absolute/path/to/workspace" --project DEMO --authoring --allow-write --allow-build
+```
+
+Register the resulting stdio entry in the host, or run `call TOOL --input -` with that same authorized selection and JSON on stdin. Use `paper_resolve`, then `paper_context` and `writing_sources`. Check the manuscript entry and saved versions. Review each `change_preview` before `change_apply`, reread the result and run `writing_check`. In authoring mode, edits and builds require a single-paper binding. Pass `manifestHash` from `paper_context` as `expectedManifestHash` in each preview. Pin builds with the original `expectedTargetMain` and the latest `expectedSourceHash` (CLI `--expected-main` and `--expected-hash`). Writing, compiling and inspecting the PDF are separate steps. The host may have only some of these permissions.
+
+To add an approved PNG, JPEG or PDF up to 3 MiB, use `node dist/cli.mjs figure add "/absolute/path/plot.pdf" --workspace "/absolute/path/to/workspace" --project DEMO --authoring --allow-write --expected-manifest-hash MANIFEST_HASH`. Use the selected paper's `manifestHash`. The CLI reads a local file, checks the bytes saved under `manuscript/tab_and_fig/` and refuses to replace existing files. Use a portable filename with a lowercase extension. Create its TeX wrapper separately.
+
+For an explicitly requested new paper, use `--authoring --allow-create` in a workspace or topic binding with its workbench running. `paper_create` takes a new `projectId`, title and an existing `topicId` or a requested `newTopic`. Creation grants no edit or build rights. Single-paper bindings cannot create siblings. Check the same ID and topic link after an uncertain response.
+
 ## Check your setup
 
 Run `node dist/cli.mjs info` before binding to see the plugin version and bundled skill directories. Use `--version` for just the plugin version. Host activation and the manuscript's chosen writing style are separate. Run `node dist/cli.mjs doctor --profile default` on the execution host. To inspect a folder without saving a profile, use `node dist/cli.mjs doctor --workspace "/absolute/path/to/workspace"`. The report shows the local runtime, scope, visible counts, effective permissions and available tools. It omits paper names and paths. A permission may apply to only some papers. Check `paper_context` for the individual target and reconnect your host after changing the binding.
@@ -32,7 +47,7 @@ The source launchers for macOS and Windows start in plugin mode. You can also ru
 
 ### Send a research request to your host
 
-Use **研究 → 交给宿主审阅** on a saved manuscript, or choose a host action for search terms, paper analysis, questions, graph extraction, outlines or slide revisions. Review the text and destination, then confirm. Choose a general review, paragraph revision, structural critique or check of experimental numbers. The request identifies the paper ID, paper-relative file, saved version and any selected line ranges. The workbench does not attach the manuscript. Your host handles execution, permissions, history and replies. EchoPaper does not automatically import the answer.
+Use **研究 → 交给宿主写作** to request changes to a selection, a file or a manuscript, with an optional build. Review the proposed scope and instructions first. A handoff receipt confirms transmission only. The host needs a matching binding and permission to save. For read-only feedback, use **研究 → 交给宿主审阅** on a saved manuscript, or choose a host action for search terms, paper analysis, questions, graph extraction, outlines or slide revisions. Review the text and destination, then confirm. Choose a general review, paragraph revision, structural critique or check of experimental numbers. The request identifies the paper ID, paper-relative file, saved version and any selected line ranges. The workbench does not attach the manuscript. Your host handles execution, permissions, history and replies. EchoPaper does not automatically import the answer.
 
 - **Codex** lists recent interactive sessions for this workspace through the local [app-server](https://developers.openai.com/codex/app-server/). It rechecks the session before using [`codex queue`](https://github.com/openai/codex/blob/main/codex-rs/cli/src/main.rs) with `--resume`. A queue receipt confirms submission. Open the session if it does not resume.
 - **[T3 Code](https://github.com/pingdotgg/t3code/blob/main/docs/user/outside-agents.md)** requests the original project folder using `--local` when supported. The older CLI is accepted only when its help confirms that default. **[Orca](https://orca.dev/docs/cli/reference)** targets `--environment local` and the current workspace path. Both require compatible local CLIs and host setup.
