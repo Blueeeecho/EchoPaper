@@ -1,0 +1,11 @@
+/* Decorations never change the source, line geometry or PDF rendering. */
+.source-editor.show-writing-provenance .cm-provenance-human { background-color: #dcf3e4; box-shadow: inset 0 -1px #75ac88; }
+.source-editor.show-writing-provenance .cm-provenance-ai { background-color: #ede3fb; box-shadow: inset 0 -1px #a58ac8; }
+.source-editor.show-writing-provenance .cm-provenance-mixed { background-color: #dfedff; box-shadow: inset 0 -1px #7ca2cb; }
+.writing-provenance-legend { display:flex; align-items:center; flex-wrap:wrap; gap:6px 12px; padding:5px 12px; font-size:10px; line-height:1.5; color:var(--text-muted,#53617a); border-bottom:1px solid var(--line,#e3e7ed); background:var(--bg-canvas,#fafbfc); }
+.writing-provenance-legend span { display:inline-flex; align-items:center; gap:5px; white-space:nowrap; }
+.writing-provenance-legend i { width:9px; height:9px; flex-shrink:0; border-radius:2px; border:1px solid transparent; }
+.writing-provenance-legend .human { background:#dcf3e4; border-color:#75ac88; }
+.writing-provenance-legend .ai { background:#ede3fb; border-color:#a58ac8; }
+.writing-provenance-legend .mixed { background:#dfedff; border-color:#7ca2cb; }
+.writing-provenance-legend .unknown { background:var(--bg-canvas,#fff); border-color:#929dab; }

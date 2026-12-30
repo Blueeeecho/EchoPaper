@@ -221,6 +221,54 @@ test('a real external file event shortly after autosave updates the editor witho
 
 test.describe('standalone workbench', () => {
   test.use({standalone: true});
+  test('writing provenance colors only accepted AI edits, retains manual changes and survives reload', async ({page,workspace}) => {
+    await openEditor(page, workspace);
+    await page.getByRole('button',{name:'视图菜单'}).click();
+    await page.getByRole('menuitemcheckbox',{name:'文字来源'}).click();
+    await expect(page.getByLabel('文字来源图例')).toBeVisible();
+    // Historical manuscript text has unknown origin, not an inferred human/AI label.
+    await expect(editor(page).locator('[class*="cm-provenance-"]')).toHaveCount(0);
+    const line=editor(page).locator('.cm-line').filter({hasText:'Continuity baseline'});
+    await line.click();
+    await page.keyboard.press('End');
+    await page.keyboard.insertText(' Human');
+    await expect(editor(page).locator('.cm-provenance-human')).toHaveText(' Human');
+    await expect.poll(async()=> (await workspace.read(main)).content).toContain('Continuity baseline Human');
+    await page.route('**/api/ai/config',route=>route.fulfill({json:{configured:true,defaultModel:'fixture',models:[{id:'fixture',label:'Fixture',configured:true,efforts:['medium']}]}}));
+    await page.route('**/api/ai/chat',route=>route.fulfill({contentType:'application/x-ndjson',body:[
+      JSON.stringify({type:'delta',text:'Continuity baseline Human improved'}),
+      JSON.stringify({type:'done',model:'fixture',finishReason:'stop'})
+    ].join('\n')+'\n'}));
+    await page.route('**/api/projects/Continuity/checkpoints',route=>route.continue());
+    await line.click();
+    await page.keyboard.press('Home');
+    await page.keyboard.press('Shift+End');
+    await button(page,'AI 选区润色').click();
+    await page.getByRole('button',{name:'表达润色'}).click();
+    await page.getByRole('button',{name:'生成建议'}).click();
+    await page.getByRole('button',{name:'接受所选修改'}).click();
+    await expect(page.getByRole('dialog',{name:'AI 修改差异审阅'})).toHaveCount(0);
+    await expect(editor(page).locator('.cm-provenance-ai')).toHaveText(' improved');
+    await expect(editor(page).locator('.cm-provenance-human')).toHaveText(' Human');
+    await line.click();
+    await page.keyboard.press('End');
+    for(let i=0;i<8;i++)await page.keyboard.press('Shift+ArrowLeft');
+    await page.keyboard.insertText('reworked');
+    await expect(editor(page).locator('.cm-provenance-mixed')).toHaveText('reworked');
+    await button(page,'撤销').click();
+    await expect(editor(page).locator('.cm-provenance-ai')).toHaveText(' improved');
+    await button(page,'重做').click();
+    await expect(editor(page).locator('.cm-provenance-mixed')).toHaveText('reworked');
+    await expect.poll(async()=> (await workspace.read(main)).content).toContain('Continuity baseline Human reworked');
+    await page.reload();
+    await expect(editor(page).locator('.cm-provenance-mixed')).toHaveText('reworked');
+    await expect(editor(page).locator('.cm-provenance-human')).toHaveText(' Human');
+    await page.getByRole('button',{name:'视图菜单'}).click();
+    await page.getByRole('menuitemcheckbox',{name:'文字来源'}).click();
+    await expect(editor(page).locator('[class*="cm-provenance-"]')).toHaveCount(0);
+    expect((await workspace.read(main)).content).toContain('Continuity baseline Human reworked');
+  });
+
   test('the directory never opens a hidden editor or saves a recovered draft', async ({page, workspace}) => {
     const baseline = await workspace.read(main);
     const requests: string[] = [];

@@ -1,32 +1,42 @@
 # EchoPaper
 
-**English** | [简体中文](README.zh-CN.md)
+**English** | [简体中文](README.zh-CN.md) | [日本語](README.ja.md) | [한국어](README.ko.md)
 
-Research usually ends up scattered across too many places: PDFs in one app, translations in a browser tab, notes in Markdown files, manuscripts in a LaTeX editor, and group-meeting slides in PowerPoint. **EchoPaper** brings those pieces together into one ordinary local folder on your computer—open it in your browser, work directly on your own files, and keep everything on disk without cloud lock-in.
+EchoPaper is a local research workspace for reading papers, keeping track of experiments and writing LaTeX manuscripts. It runs in a browser and works directly with files on your computer. You can use your usual editor or work with a coding assistant on the same files.
 
-## What you can do with it
+For example, while reading a paper, you can translate a passage, save it in your reading notes, and come back to its original PDF page later. When you're writing the related work or discussing an experiment, those notes and the original records are still in the workspace.
 
-- **Read papers without losing context**: Connect your local paper folders to browse titles, translated Chinese titles, venues/years, and keywords at a glance, search across originals and translations, and read PDFs side-by-side with translations and Markdown notes.
-- **Keep each research topic straight**: Track milestones, daily todos, experiment notes, and explore an interactive map showing how the papers in a topic connect to one another.
-- **Write and revise LaTeX in one place**: Edit manuscripts with Tectonic PDF preview, jump back and forth between source lines and the PDF, leave highlights or sticky notes on pages, manage point-by-point reviewer responses, and bundle clean submission archives.
-- **Get AI help and draft slides**: Plug in your own OpenAI-compatible model to discuss papers or polish drafts (proposed edits always pause for your review before touching a file), and turn papers or notes into editable `.pptx` slides when a group meeting is coming up.
+## Features
 
-## Quick start
+- Read PDFs from your local library, search original and Chinese-translated titles, filter by venue, year or keyword, and read translations alongside the original. Save excerpts and Markdown notes as you read.
+- Organize papers by research topic, keep experiment records and daily progress, and view a map of relationships between papers. Link evidence from an experiment to the part of a manuscript that uses it.
+- Edit LaTeX and compile with Tectonic. Jump between the source and PDF, annotate pages, compare versions, organize reviewer responses and check submission packages before exporting them.
+- Configure your own AI model for paper discussion or draft revision. The writing tool shows suggested changes so you can choose which ones to apply. You can also generate editable `.pptx` presentations from papers or notes.
+- In the source editor, turn on **View → Writing provenance** (文字来源) to see manually typed text, accepted AI edits and text edited by both, in three colors. Existing text, pasted text and external changes with no recorded origin stay unmarked. The colors do not change the manuscript or PDF.
+- Use the CLI or MCP plugin to work on the same project from an external assistant.
 
-**Windows installer (v1.0.0)**: Download [EchoPaper-1.0.0-win-x64.exe](https://github.com/Blueeeecho/EchoPaper/releases/download/v1.0.0/EchoPaper-1.0.0-win-x64.exe) from the [v1.0.0 release](https://github.com/Blueeeecho/EchoPaper/releases/tag/v1.0.0) and choose a local workspace folder for your papers and notes. The installer bundles Node.js, Python, Git, and Tectonic. This preview installer is unsigned; Windows may show a SmartScreen warning.
+## Install and run
 
-**macOS or Windows from source**:
+### Windows installer (v1.0.0)
 
-Use **Node.js 22.13 or later in the 22.x line, or Node.js 24.x**, and install **Git 2.28+** and **Python 3**. Git is needed to open the paper workspace even if you downloaded a ZIP. Keep the whole repository folder together, not just `_system`.
+Download [EchoPaper-1.0.0-win-x64.exe](https://github.com/Blueeeecho/EchoPaper/releases/download/v1.0.0/EchoPaper-1.0.0-win-x64.exe) from the [v1.0.0 release](https://github.com/Blueeeecho/EchoPaper/releases/tag/v1.0.0). Run the installer and choose a local workspace for your papers and notes. It includes Node.js, Python, Git and Tectonic.
+
+The preview installer is unsigned, so Windows may show a SmartScreen warning. It predates the current source version; use the following instructions if you want to try the newer features.
+
+### Run from source on macOS or Windows
+
+Install **Node.js 22.13 or later in the 22.x line, or Node.js 24.x**, **Git 2.28+** and **Python 3**. Git is required even if you download the source as a ZIP. Keep the entire repository together, including folders outside `_system`.
 
 ```sh
 git clone https://github.com/Blueeeecho/EchoPaper.git
 cd EchoPaper
 ```
 
-**Easiest way**: double-click `启动工作台.command` on macOS or `启动工作台.bat` on Windows. To stop the server, use the matching `停止工作台` script. First launch (or moving between macOS and Windows) needs internet access to install the locked npm dependencies from `registry.npmmirror.com` and their platform binaries. If the browser doesn't open, use the local address printed by the launcher. It normally uses `http://127.0.0.1:4173`, but picks another port if needed.
+Double-click `启动工作台.command` on macOS or `启动工作台.bat` on Windows. Use the matching `停止工作台` script to stop EchoPaper. The first launch, or the first launch after moving between macOS and Windows, needs internet access to install the locked npm dependencies and platform binaries from `registry.npmmirror.com`.
 
-**Prefer the terminal?**
+If the browser doesn't open automatically, use the address printed by the launcher. It normally uses `http://127.0.0.1:4173`, or another port if that one is occupied.
+
+You can also start from the terminal:
 
 ```sh
 npm --prefix _system ci --no-audit --no-fund
@@ -34,19 +44,29 @@ npm --prefix _system run build
 node _system/scripts/control.mjs start
 ```
 
-Reading, notes, local search and LaTeX editing don't need an API key. To compile LaTeX, install **Tectonic** (set `TECTONIC_PATH` if it isn't found) and the template's fonts. The first build may need to download a TeX bundle; offline builds need cached assets or a trusted local Tectonic resource bundle. Set `TECTONIC_BUNDLE_PATH` to the absolute path of a compatible directory, ZIP or TTB before starting EchoPaper. If it is set, EchoPaper uses that bundle without retrying the default network bundle. The HZAU slide template requires **LiSu (隶书)** and **Times New Roman** and does not silently replace them. If setup fails, run `npm --prefix _system run doctor` after installing npm dependencies.
+To run the source build in plugin mode with an external assistant, stop any running instance and start it again with `node _system/scripts/control.mjs start --plugin`. See the [plugin guide](_system/docs/PLUGIN.md) for host configuration.
 
-For AI chat, document translation, or OCR parsing, add your own endpoint and key in **Settings**. Credentials stay in macOS Keychain or Windows Credential Manager, not in the repository.
+The repository contains a synthetic sample project at `papers/DEMO/`. You can edit a LaTeX file without compiling on every keystroke. Save a build target or click Compile when you want a new PDF.
 
-## Working with this source version
+### Optional setup
 
-The source tree includes the research workspace, a standalone [CLI and MCP plugin](_system/plugin/README.md) and the browser app. The prebuilt v1.0.0 installer predates these changes. Use the source build above for the updated reader, keyboard navigation, writing tools and background processing.
+- **LaTeX:** Install Tectonic and the template's fonts. Set `TECTONIC_PATH` if the compiler is not detected. The first build may download a TeX bundle. For offline builds, use cached assets or set `TECTONIC_BUNDLE_PATH` to the absolute path of a trusted, compatible local directory, ZIP or TTB before starting EchoPaper. With this setting, EchoPaper uses the specified bundle without retrying the default network bundle.
+- **AI, translation and OCR:** Reading, notes, local search and LaTeX editing work without an API key. To use AI chat, document translation or OCR, configure your own endpoint and credentials in Settings. Those services may receive the text or document you ask them to process. macOS Keychain or Windows Credential Manager stores the credentials, rather than the repository.
+- **Presentations:** The included HZAU slide template needs LiSu (隶书) and Times New Roman. EchoPaper does not silently substitute missing fonts.
 
-On macOS, a locked credential pauses automatic OCR and translation and keeps completed work. In Settings, test the selected OCR or translation service, then enable automatic processing again in the library. A deliberate credential test or save can open a system prompt. See the [service guide](_system/docs/TRANSLATION_SERVICES.md) for details.
+If startup fails after dependency installation, run `npm --prefix _system run doctor`.
 
-## More
+On macOS, a locked Keychain pauses automatic OCR and translation while keeping completed work. Test the affected service in Settings, then enable automatic processing again in the library. Testing or saving a credential can open a system prompt. See the [service guide](_system/docs/TRANSLATION_SERVICES.md).
 
-- Sample project lives in `papers/DEMO/`; LaTeX edits sync on disk and only compile when you save a build target or click Compile.
-- Looking for CLI commands, local APIs, translation setup, or the optional macOS launcher? See [`LOCAL_API.md`](_system/docs/LOCAL_API.md), [`ACADEMIC_API.md`](_system/docs/ACADEMIC_API.md), [`TRANSLATION_SERVICES.md`](_system/docs/TRANSLATION_SERVICES.md), and [`_system/native/README.md`](_system/native/README.md).
-- This is a sanitized public source release with no personal papers or credentials ([`SHARING_NOTES.md`](SHARING_NOTES.md)). After using it locally, avoid zipping the whole folder to share.
-- Third-party packages keep their original licenses, and the included HZAU slide template assets retain their original rights ([`ACADEMIC_REUSE.md`](_system/docs/ACADEMIC_REUSE.md)); no unified open-source license is declared for the repository as a whole.
+## Documentation
+
+- [CLI and MCP plugin](_system/plugin/README.md)
+- [Local API](_system/docs/LOCAL_API.md) and [academic API](_system/docs/ACADEMIC_API.md)
+- [Translation and OCR setup](_system/docs/TRANSLATION_SERVICES.md)
+- [macOS launcher](_system/native/README.md)
+
+## Sharing and licenses
+
+This public source release has been cleaned of personal papers, libraries and credentials. After using EchoPaper, avoid sharing a ZIP of your entire local workspace. See [SHARING_NOTES.md](SHARING_NOTES.md) for what to exclude.
+
+EchoPaper’s original code and documentation are available under the [MIT License](LICENSE). Third-party packages retain their own licenses. The MIT License does not cover the HZAU slide template, university logos, photos, or other third-party materials; their rights remain with the original owners. See [ACADEMIC_REUSE.md](_system/docs/ACADEMIC_REUSE.md).

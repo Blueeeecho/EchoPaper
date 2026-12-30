@@ -1,7 +1,9 @@
 import { memo, useMemo, useCallback, useEffect, useRef, useState } from 'react';
 import CodeMirror from '@uiw/react-codemirror';
 import { EditorState, type Extension } from '@codemirror/state';
-import { EditorView } from '@codemirror/view';
+import { EditorView, type ViewUpdate } from '@codemirror/view';
+import {writingProvenance,provenanceHistory,provenanceDecorations} from '../writingProvenance';
+import type {ProvenanceRange} from '../../shared/writing-provenance';
 import {undoDepth,redoDepth} from '@codemirror/commands';
 import { StreamLanguage, HighlightStyle, syntaxHighlighting } from '@codemirror/language';
 import { tags } from '@lezer/highlight';
@@ -21,9 +23,9 @@ const setup={foldGutter:true,highlightActiveLine:false,highlightSelectionMatches
 const comment=EditorState.languageData.of(()=>[{commentTokens:{line:'%'}}]);
 const theme=EditorView.theme({'&':{fontSize:'12px',height:'100%'},'.cm-scroller':{fontFamily:"'Times New Roman', 'PingFang SC', serif",lineHeight:'1.8',overflow:'auto'},'.cm-content':{padding:'16px 0 60px',userSelect:'text','-webkit-user-select':'text'},'.cm-gutters':{backgroundColor:'var(--bg-canvas)',color:'var(--text-muted)',border:'none',paddingRight:'8px'},'.cm-activeLineGutter':{backgroundColor:'var(--accent-tint)'},'.cm-activeLine':{backgroundColor:'#c8ddf52e'},'.cm-selectionBackground':{backgroundColor:'#bdd4f6'},'&.cm-focused .cm-selectionBackground':{backgroundColor:'#a9c9fa'},'&.cm-focused':{outline:'none'}});
 export interface EditorHistoryAvailability{canUndo:boolean;canRedo:boolean}
-interface Props{workspaceId?:string;restorePosition?:boolean;path:string;value:string;readOnly:boolean;completion:Extension;keyboard:Extension;onChange:(value:string)=>void;onReady:(editor:EditorView)=>void;onHistoryChange?:(availability:EditorHistoryAvailability)=>void;diagnostics?:Diagnostic[];diagnosticsStale?:boolean;diagnosticBuildId?:string}
+interface Props{workspaceId?:string;restorePosition?:boolean;path:string;value:string;readOnly:boolean;completion:Extension;keyboard:Extension;onChange:(value:string,update:ViewUpdate)=>void;initialProvenance?:readonly ProvenanceRange[];showProvenance?:boolean;onReady:(editor:EditorView)=>void;onHistoryChange?:(availability:EditorHistoryAvailability)=>void;diagnostics?:Diagnostic[];diagnosticsStale?:boolean;diagnosticBuildId?:string}
 /** Stable language/theme extensions keep unrelated toolbar/SSE renders out of the editor. */
-export default memo(function SourceEditor({workspaceId='',restorePosition=true,path,value,readOnly,completion,keyboard,onChange,onReady,onHistoryChange,diagnostics=noDiagnostics,diagnosticsStale=false,diagnosticBuildId}:Props){
+export default memo(function SourceEditor({workspaceId='',restorePosition=true,path,value,readOnly,completion,keyboard,onChange,onReady,onHistoryChange,initialProvenance,showProvenance=false,diagnostics=noDiagnostics,diagnosticsStale=false,diagnosticBuildId}:Props){
  // The manuscript opens as TeX. Fetch the Markdown language only for a Markdown file.
  const isMarkdown=path.endsWith('.md');
  const [markdown,setMarkdown]=useState<Extension>();
@@ -42,7 +44,9 @@ export default memo(function SourceEditor({workspaceId='',restorePosition=true,p
  const positionListener=useMemo(()=>EditorView.updateListener.of(update=>{if(update.selectionSet||update.docChanged)remember(update.view);}),[remember]);
  const reportHistory=useCallback((editor:EditorView)=>onHistoryChange?.({canUndo:!editor.state.readOnly&&undoDepth(editor.state)>0,canRedo:!editor.state.readOnly&&redoDepth(editor.state)>0}),[onHistoryChange]);
  const historyListener=useMemo(()=>EditorView.updateListener.of(update=>reportHistory(update.view)),[reportHistory]);
- const extensions=useMemo(()=>[EditorView.contentAttributes.of({'aria-label':'论文源码编辑器','aria-multiline':'true'}),keyboard,historyListener,positionListener,translationMouse,editorSearch,sourceLocationHighlight,editorDiagnostics,completion,path.endsWith('.tex')?comment:[],isMarkdown?markdown??[]:tex,highlight,EditorView.lineWrapping,theme],[keyboard,historyListener,positionListener,completion,path,isMarkdown,markdown]);
+ const initialRanges=useRef(initialProvenance??[]);
+ const provenance=useMemo(()=>[writingProvenance.init(()=>initialRanges.current),provenanceHistory],[]);
+ const extensions=useMemo(()=>[...provenance,...(showProvenance?[provenanceDecorations]:[]),EditorView.contentAttributes.of({'aria-label':'论文源码编辑器','aria-multiline':'true'}),keyboard,historyListener,positionListener,translationMouse,editorSearch,sourceLocationHighlight,editorDiagnostics,completion,path.endsWith('.tex')?comment:[],isMarkdown?markdown??[]:tex,highlight,EditorView.lineWrapping,theme],[provenance,showProvenance,keyboard,historyListener,positionListener,completion,path,isMarkdown,markdown]);
  const view=useRef<EditorView|null>(null);
  const input=useRef({path,diagnostics,stale:diagnosticsStale,buildId:diagnosticBuildId});
  input.current={path,diagnostics,stale:diagnosticsStale,buildId:diagnosticBuildId};
@@ -52,5 +56,5 @@ export default memo(function SourceEditor({workspaceId='',restorePosition=true,p
  },[onReady,reportHistory,positionKey,restorePosition,remember,flushPosition]);
  useEffect(()=>{if(view.current)updateEditorDiagnostics(view.current,input.current);},[path,diagnostics,diagnosticsStale,diagnosticBuildId]);
  useEffect(()=>()=>{clearTimeout(saveTimer.current);positionCleanup.current?.();cancelAnimationFrame(frame.current);view.current=null;onHistoryChange?.({canUndo:false,canRedo:false});},[onHistoryChange]);
- return <CodeMirror className="source-editor" readOnly={readOnly} value={value} height="100%" theme="light" extensions={extensions} onCreateEditor={ready} onChange={onChange} basicSetup={setup}/>;
+ return <CodeMirror className={showProvenance?"source-editor show-writing-provenance":"source-editor"} readOnly={readOnly} value={value} height="100%" theme="light" extensions={extensions} onCreateEditor={ready} onChange={onChange} basicSetup={setup}/>;
 });

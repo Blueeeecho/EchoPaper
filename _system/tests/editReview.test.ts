@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { applyAcceptedChanges, reviewChanges } from '../src/editReview.ts';
+import { acceptedEdits, applyAcceptedChanges, reviewChanges } from '../src/editReview.ts';
 import { replaceSelectedText } from '../src/selectionContext.ts';
 test('partial AI changes preserve rejected content and unchanged TeX',()=>{
   const before='We has a result.\\cite{key}\nOld ending.', after='We have a result.\\cite{key}\nNew ending.';
@@ -44,4 +44,18 @@ test('insertions, deletions, punctuation, Unicode and whitespace groups apply by
     assert.equal(applyAcceptedChanges(before, after, groups, new Set()), before);
     assert.equal(applyAcceptedChanges(before, after, groups, new Set(groups.map((_, index) => index))), after);
   }
+});
+
+
+test('accepted provenance edits exclude unchanged snippet context and rejected groups', () => {
+  const before='Alpha good $x$. Beta bad \\cite{key}.';
+  const after='Alpha great $x$. Beta excellent \\cite{key}.';
+  const groups=reviewChanges(before,after);
+  const accepted=new Set([0]);
+  const edits=acceptedEdits(after,groups,accepted);
+  let result=before;
+  for(const edit of edits.slice().reverse()) result=result.slice(0,edit.from)+edit.insert+result.slice(edit.to);
+  assert.equal(result,applyAcceptedChanges(before,after,groups,accepted));
+  assert.ok(edits.every(edit=>edit.to<before.indexOf('$x$')));
+  assert.match(result,/Beta bad/);
 });
