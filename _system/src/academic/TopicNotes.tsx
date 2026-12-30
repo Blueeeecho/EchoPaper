@@ -1,3 +1,4 @@
+import { workspaceSession as sessionStorage } from '../workspaceScope';
 import {useCallback,useEffect,useId,useRef,useState,type MouseEvent} from 'react';
 import {ArrowLeft,BookOpen,BookmarkPlus,Columns2,FileText,NotebookPen,PanelRightClose,PanelRightOpen,Search} from 'lucide-react';
 import type {ResearchTopic,Resource} from '../../shared/workspace-types';
@@ -6,27 +7,26 @@ import type {TopicIdea} from '../../shared/topic-notebook';
 import {IDEA_KIND_LABELS} from '../../shared/topic-notebook';
 import {paperTitle,uniquePaperResources} from '../../shared/resource-order';
 import {prettyDate} from '../api';
-import AiMarkdown from '../components/AiMarkdown';
+import AiMarkdown from '../components/StyledMarkdown';
 import ResearchNotes,{type ResearchNoteAppend} from './ResearchNotes';
-import ResourceReader from './ResourceReader';
+import {ResourceReader} from './ReadingPanels';
 import ReadingSplit from './ReadingSplit';
 import './topic-notes.css';
 
 type SaveGuard=()=>Promise<boolean>;
-export interface TopicPaperRequest {id:string;paper:Resource}
 function rememberedStudy(topicId:string):{expanded:boolean;paperId?:string;notesVisible:boolean}{
  try{const value=JSON.parse(sessionStorage.getItem(`echopaper:topic-study:${topicId}`)||'null');return {expanded:value?.expanded===true,paperId:typeof value?.paperId==='string'?value.paperId:undefined,notesVisible:value?.notesVisible!==false};}
  catch{return {expanded:false,notesVisible:true};}
 }
 
 /** The note editor stays mounted as the left-hand paper changes. */
-export default function TopicNotes({topic,files,paperRequest,noteRequest,legacyIdeas,onRefresh,onGuardChange}:{topic:ResearchTopic;files:Resource[];paperRequest?:TopicPaperRequest;noteRequest?:{id:string;noteId:string};legacyIdeas:TopicIdea[];onRefresh:()=>Promise<void>;onGuardChange:(guard:SaveGuard|undefined)=>void}){
+export default function TopicNotes({topic,files,noteRequest,legacyIdeas,onRefresh,onGuardChange,onRememberPaper}:{topic:ResearchTopic;files:Resource[];noteRequest?:{id:string;noteId:string};legacyIdeas:TopicIdea[];onRefresh:()=>Promise<void>;onGuardChange:(guard:SaveGuard|undefined)=>void;onRememberPaper?:(resource:Resource)=>void}){
  const panel=useRef<HTMLElement>(null),notesId=useId();
  const [initial]=useState(()=>rememberedStudy(topic.id));
  const [notesVisible,setNotesVisible]=useState(initial.notesVisible);
- const [immersive,setImmersive]=useState(false);
  const [expanded,setExpanded]=useState(initial.expanded),[paper,setPaper]=useState<Resource>(),[paperQuery,setPaperQuery]=useState('');
  const [currentNote,setCurrentNote]=useState<ResearchNoteDocument>(),[appendRequest,setAppendRequest]=useState<ResearchNoteAppend>();
+ const [emptyActions,setEmptyActions]=useState<HTMLDivElement|null>(null);
  const [noteBusy,setNoteBusy]=useState(false);
  const [error,setError]=useState(''),[mobilePane,setMobilePane]=useState<'paper'|'note'>(initial.notesVisible?'note':'paper');
  const [startPage,setStartPage]=useState<number>(),[readerGeneration,setReaderGeneration]=useState(0);
@@ -65,8 +65,8 @@ export default function TopicNotes({topic,files,paperRequest,noteRequest,legacyI
   if(sequence!==switchRequest.current)return;
   setError('');setPaper(value);setStartPage(page);if(page!==undefined)setReaderGeneration(previous=>previous+1);
   if(open)setExpanded(true);setMobilePane('paper');
+  onRememberPaper?.(value);
  }
- useEffect(()=>{if(paperRequest)void selectPaper(paperRequest.paper);},[paperRequest]);
  useEffect(()=>{if(!noteRequest)return;setNotesVisible(true);setMobilePane('note');if(!expanded)panel.current?.scrollIntoView({block:'start',behavior:'smooth'});},[noteRequest]);
  async function collapse(){if(readerGuard.current&&!await readerGuard.current())return;setExpanded(false);}
  function toggleNotes(){setNotesVisible(value=>!value);setMobilePane(notesVisible?'paper':'note');}
@@ -96,19 +96,19 @@ export default function TopicNotes({topic,files,paperRequest,noteRequest,legacyI
   actions:<>{paper&&currentNote&&<button type="button" className="reader-icon" aria-label="记录来源" title="记录来源" disabled={noteBusy} onClick={()=>append(`[${paperTitle(paper)}](/api/workspace/resources/${paper.id}/raw)`)}><BookmarkPlus size={15}/></button>}<button type="button" className="reader-study-note-toggle" aria-label={notesVisible?'隐藏课题笔记':'展开课题笔记'} aria-expanded={notesVisible} aria-controls={notesId} onClick={toggleNotes}>{notesVisible?<PanelRightClose size={15}/>:<PanelRightOpen size={15}/>}<span>笔记</span></button></>,
   fullscreenTarget:panel,
  };
- return <section ref={panel} className={`topic-notes ${expanded?'is-expanded':''} ${expanded&&immersive?'is-immersive':''} mobile-${mobilePane}`} role={expanded?'dialog':undefined} aria-modal={expanded||undefined} aria-label={expanded?'课题笔记与文献分栏工作区':'课题笔记'}>
+ return <section ref={panel} className={`topic-notes ${expanded?'is-expanded':''} mobile-${mobilePane}`} role={expanded?'dialog':undefined} aria-modal={expanded||undefined} aria-label={expanded?'课题笔记与文献分栏工作区':'课题笔记'}>
   <header className="topic-notes-head">
    <div>{expanded&&<button type="button" className="academic-secondary" aria-label="退出边读边记" onClick={()=>void collapse()}><ArrowLeft size={15}/>返回课题</button>}<h2><NotebookPen size={17}/>课题笔记</h2>{expanded&&<span>{topic.title}</span>}</div>
-   <div>{expanded?<nav className="topic-notes-mobile-tabs" aria-label="分栏工作区面板"><button type="button" aria-pressed={mobilePane==='paper'} onClick={()=>setMobilePane('paper')}><BookOpen size={14}/>文献</button><button type="button" aria-pressed={mobilePane==='note'} onClick={()=>{setNotesVisible(true);setMobilePane('note');}}><FileText size={14}/>笔记</button></nav>:<button type="button" className="academic-primary" onClick={()=>{setNotesVisible(true);setExpanded(true);setMobilePane('note');}}><Columns2 size={15}/>边读边记</button>}{expanded&&<button type="button" className="academic-secondary topic-notes-visibility-toggle" aria-label={notesVisible?'隐藏课题笔记':'展开课题笔记'} aria-expanded={notesVisible} aria-controls={notesId} onClick={toggleNotes}>{notesVisible?<PanelRightClose size={15}/>:<PanelRightOpen size={15}/>}{notesVisible?'隐藏笔记':'展开笔记'}</button>}</div>
+   <div>{!expanded&&<div className="topic-empty-actions" ref={setEmptyActions}/>}{expanded?<nav className="topic-notes-mobile-tabs" aria-label="分栏工作区面板"><button type="button" aria-pressed={mobilePane==='paper'} onClick={()=>setMobilePane('paper')}><BookOpen size={14}/>文献</button><button type="button" aria-pressed={mobilePane==='note'} onClick={()=>{setNotesVisible(true);setMobilePane('note');}}><FileText size={14}/>笔记</button></nav>:<button type="button" className="academic-secondary" onClick={()=>{setNotesVisible(true);setExpanded(true);setMobilePane('note');}}><Columns2 size={15}/>边读边记</button>}{expanded&&<button type="button" className="academic-secondary topic-notes-visibility-toggle" aria-label={notesVisible?'隐藏课题笔记':'展开课题笔记'} aria-expanded={notesVisible} aria-controls={notesId} onClick={toggleNotes}>{notesVisible?<PanelRightClose size={15}/>:<PanelRightOpen size={15}/>}{notesVisible?'隐藏笔记':'展开笔记'}</button>}</div>
   </header>
   {error&&<p role="alert" className="academic-inline-error">{error}</p>}
   <ReadingSplit className="topic-notes-columns" enabled={expanded&&notesVisible} label="调整文献与课题笔记比例" storageKey="echopaper:topic-note-split" defaultWidth={55} stackBelow={0}>
    <aside className="topic-notes-paper" hidden={!expanded} aria-label="左侧文献阅读">
     <div className="topic-notes-paper-picker"><label><Search size={14}/><input aria-label="筛选分栏文献" value={paperQuery} onChange={event=>setPaperQuery(event.target.value)} placeholder="按标题筛选文献"/></label><select aria-label="切换左侧文献" value={paper?.id||''} onChange={event=>choosePaper(event.target.value)}><option value="" disabled>选择课题文献</option>{choices.map(file=><option key={file.id} value={file.id}>{paperTitle(file)}</option>)}</select>{paper&&currentNote&&<button type="button" className="academic-secondary" disabled={noteBusy} onClick={()=>append(`[${paperTitle(paper)}](/api/workspace/resources/${paper.id}/raw)`)}>记录来源</button>}</div>
-    <div className="topic-notes-reader">{expanded&&paper?<ResourceReader key={`${paper.id}:${paper.hash||''}:${readerGeneration}`} embedded resource={paper} initialPage={startPage} onClose={()=>void collapse()} onGuardChange={setReaderGuard} onImmersiveChange={setImmersive} embeddedToolbar={embeddedToolbar} onAppendToNote={currentNote&&!noteBusy?append:undefined}/>:<div className="topic-notes-paper-empty"><BookOpen size={28}/><p>课题中添加 PDF 后，可在这里切换阅读。</p></div>}</div>
+    <div className="topic-notes-reader">{expanded&&paper?<ResourceReader key={`${paper.id}:${paper.hash||''}:${readerGeneration}`} embedded resource={paper} initialPage={startPage} onClose={()=>void collapse()} onGuardChange={setReaderGuard} embeddedToolbar={embeddedToolbar} onAppendToNote={currentNote&&!noteBusy?append:undefined}/>:<div className="topic-notes-paper-empty"><BookOpen size={28}/><p>课题中添加 PDF 后，可在这里切换阅读。</p></div>}</div>
    </aside>
    <div id={notesId} className="topic-notes-writing" hidden={expanded&&!notesVisible} onClickCapture={followSource}>
-    <ResearchNotes topicId={topic.id} section="ideation" onGuardChange={setNoteGuard} onRefresh={onRefresh} onDocumentChange={setCurrentNote} compact={expanded} appendRequest={appendRequest} onAppendConsumed={consumeAppend} onBusyChange={setNoteBusy} openRequest={noteRequest}/>
+    <ResearchNotes emptyActions={expanded?undefined:emptyActions} topicId={topic.id} section="ideation" onGuardChange={setNoteGuard} onRefresh={onRefresh} onDocumentChange={setCurrentNote} compact={expanded} appendRequest={appendRequest} onAppendConsumed={consumeAppend} onBusyChange={setNoteBusy} openRequest={noteRequest}/>
    </div>
   </ReadingSplit>
   {!expanded&&legacyIdeas.length>0&&<details className="topic-notes-legacy"><summary>原有想法记录 · {legacyIdeas.length}</summary>{legacyIdeas.map(idea=><article key={idea.id}><small>{IDEA_KIND_LABELS[idea.kind]} · {prettyDate(idea.createdAt)}</small><AiMarkdown text={idea.text}/></article>)}</details>}

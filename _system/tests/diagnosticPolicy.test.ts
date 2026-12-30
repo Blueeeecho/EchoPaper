@@ -9,7 +9,9 @@ test('submission blockers are serious even when TeX emitted a PDF, without mutat
  assert.ok(items.every(item=>submissionSeverity(item)==='error'));
  assert.deepEqual(items,original);
  const build={status:'succeeded',diagnostics:items} as Build;
- assert.equal(buildStatusLabel(build),'已生成 PDF · 4 项严重问题');
+ assert.equal(buildStatusLabel(build),'已生成 PDF · 3 项严重问题 · 1 项待补内容');
+ assert.equal(buildStatusLabel({...build,diagnostics:[items[2]]}),'已生成 PDF · 1 项待补内容');
+ assert.equal(submissionSeverity(items[2]),'error');
  assert.deepEqual(issueCounts(items),{error:1,reference:2,warning:0,placeholder:1,info:0});
  assert.equal(buildStatusLabel({...build,status:'failed'}),'编译失败');
 });

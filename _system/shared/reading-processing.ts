@@ -10,21 +10,26 @@ export type ReadingStage='uncached'|'queued'|'ocr'|'translating'|'complete'|'fai
 export interface ReadingStatus {
  resourceId:string;
  stage:ReadingStage;
+ lockedService?:ReadingProgress['lockedService'];
  done:number;
  total:number;
  pageCount:number;
  appendix:boolean;
  error?:string;
+ retryAt?:number;
  updatedAt?:string;
  ocrMs?:number;
  translationMs?:number;
 }
-export interface ReadingProcessingSnapshot {
+export interface ReadingProgress {
  revision:number;
+ lockedService?:'ocr'|'translations';
  settings:ReadingSettings;
- sources:{engine:string;translation:string};
- choices:{engines:ReadingEngineChoice[];translations:ReadingTranslationChoice[]};
  statuses:Record<string,ReadingStatus>;
  queue:{pending:number;active:number;failed:number};
  parallelism?:{ocr:number;translation:number;activeDocuments:number;activeOcr:number;activeTranslations:number;throttled?:boolean;ocrMax?:number;translationMax?:number};
+}
+export interface ReadingProcessingSnapshot extends ReadingProgress {
+ sources:{engine:string;translation:string};
+ choices:{engines:ReadingEngineChoice[];translations:ReadingTranslationChoice[]};
 }

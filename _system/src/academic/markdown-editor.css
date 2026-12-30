@@ -1,3 +1,4 @@
+@import './table-sizing.css';
 .markdown-editor{min-width:0;flex:1;cursor:text}
 .markdown-editor .cm-editor{background:transparent;color:var(--ep-text,#27313a);font-size:14px}
 .markdown-editor .cm-editor.cm-focused{outline:none}
@@ -5,21 +6,31 @@
 .markdown-editor .cm-content{padding:14px 0 28px;caret-color:var(--ep-accent,#2b5a8c)}
 .markdown-editor .cm-line{padding:0 18px;text-align:justify;text-align-last:start;text-justify:auto}
 .markdown-editor .cm-placeholder{color:var(--ep-text-3,#8b9098);font-family:inherit}
-.markdown-editor .markdown-live-heading{font-weight:650;line-height:1.5;padding-top:16px;padding-bottom:8px;color:var(--ep-text,#27313a);text-align:start;text-align-last:auto}
+.markdown-editor .markdown-live-heading{line-height:1.5;padding-top:16px;padding-bottom:8px;color:var(--ep-text,#27313a);text-align:start;text-align-last:auto}
 .markdown-editor .markdown-live-heading span{text-decoration:none}
-.markdown-editor .markdown-live-heading.h1{font-size:22px}
-.markdown-editor .markdown-live-heading.h2{font-size:19px}
-.markdown-editor .markdown-live-heading.h3{font-size:16px}
-.markdown-editor .markdown-live-heading:is(.h4,.h5,.h6){font-size:14px}
 .markdown-live-strong{font-weight:650}
 .markdown-live-em{font-style:italic}
 .markdown-live-strike{text-decoration:line-through}
-.markdown-editor .markdown-live-widget a,.markdown-live-link{color:var(--ep-accent,#2b5a8c);text-decoration:underline;text-underline-offset:3px}
+.markdown-editor .markdown-live-widget a{color:var(--ep-accent,#2b5a8c);text-decoration:underline;text-underline-offset:3px}
 .markdown-live-code{font-family:var(--ep-mono,monospace);font-size:.92em;background:var(--ep-surface-2,#f3f4f6);border-radius:3px}
 .markdown-editor .markdown-live-code-line{font-family:var(--ep-mono,monospace);font-size:13px;background:var(--ep-surface-2,#f3f4f6);text-align:start;text-align-last:auto}
 .markdown-editor .markdown-live-quote{border-left:3px solid var(--ep-border-strong,#c4d2e1);margin-left:18px;padding-left:12px;color:var(--ep-text-2,#576270)}
 .markdown-live-bullet{color:var(--ep-text-2,#576270)}
+#root .academic-app input.markdown-task { width:14px; height:14px; min-height:14px; margin:0 2px 0 0; vertical-align:-2px; accent-color:var(--ep-accent); cursor:pointer; }
 .markdown-live-widget.block{padding:8px 18px;overflow-x:auto;cursor:text}
+/* Paragraph controls stay outside the horizontally scrollable table. */
+.note-table-paragraphs { display:flex; align-items:center; flex-wrap:wrap; gap:3px; }
+.note-grid-tools .note-table-paragraphs { margin-inline-start:auto; }
+.markdown-live-widget > .note-table-paragraphs { margin-bottom:6px; }
+#root .academic-app .note-table-paragraphs button {
+ appearance:none; min-height:25px; padding:3px 6px; border:0; border-radius:4px;
+ font:500 12px/1.45 var(--ep-font); background:transparent; color:var(--ep-text-2,#4b5563);
+ box-shadow:none; white-space:nowrap; cursor:pointer;
+}
+#root .academic-app .note-table-paragraphs button:is(:hover,:focus-visible) {
+ background:var(--ep-accent-soft,#edf3f9); color:var(--ep-accent-text,#214d78);
+}
+.markdown-editor .cm-content[contenteditable=false] .note-table-paragraphs { display:none; }
 .markdown-live-widget.inline,.markdown-live-widget.inline p{display:inline;margin:0;padding:0}
 .markdown-live-widget :is(h1,h2,h3,h4){line-height:1.5;margin:10px 0;font-weight:650}
 .markdown-live-widget h1{font-size:22px}.markdown-live-widget h2{font-size:19px}
@@ -29,8 +40,147 @@
 .markdown-live-widget :is(th,td){border:1px solid var(--ep-border,#dce1e7);padding:7px 10px;text-align:left;overflow-wrap:anywhere}
 .markdown-live-widget th{font-weight:600;background:var(--ep-surface-2,#f3f4f6)}
 .markdown-live-widget .katex-display{margin:8px 0;overflow-x:auto;overflow-y:hidden}
+/* CodeMirror normally paints selection behind the text. Code and highlight
+   backgrounds are opaque, so blend the selection above them, below the caret. */
+.markdown-editor .cm-selectionLayer {
+ z-index:1!important;
+ pointer-events:none;
+ mix-blend-mode:multiply;
+}
 .markdown-editor .cm-selectionBackground{background:#d8e6f7!important}
+.markdown-editor .cm-focused .cm-selectionBackground{background:#bfdaff!important}
 .markdown-editor .cm-cursor{border-left-color:var(--ep-accent,#2b5a8c)}
 .research-text-editor:has(>.markdown-editor){border:1px solid var(--ep-border,#dce1e7);border-radius:6px;background:var(--ep-surface,#fff);overflow:hidden}
 .research-text-editor>.note-assistant{flex:none}
 .research-text-editor:has(>.markdown-editor)>.note-assistant{padding:2px 8px}
+
+[data-ink=yellow] { --note-ink:#ffeb94; --note-swatch:#f5d34e; }
+[data-ink=green],mark.note-ink-green { --note-ink:#c6edcf; --note-swatch:#7ece99; }
+[data-ink=blue],mark.note-ink-blue { --note-ink:#c9e5ff; --note-swatch:#82bcf0; }
+[data-ink=pink],mark.note-ink-pink { --note-ink:#ffd5dc; --note-swatch:#f49bae; }
+[data-ink=purple],mark.note-ink-purple { --note-ink:#e3d8ff; --note-swatch:#bba2ef; }
+.markdown-editor .markdown-live-highlight,.research-note-markdown mark {
+ color:inherit; background:linear-gradient(transparent 10%,var(--note-ink,#ffeb94) 10% 95%,transparent 95%);
+ -webkit-box-decoration-break:clone; box-decoration-break:clone; border-radius:2px;
+}
+.markdown-source .cm-line { font-family:var(--ep-mono,monospace); text-align:start; }
+.note-assistant :is(.note-highlight-trigger,.note-source-trigger) { border-color:transparent; background:transparent; color:var(--ep-text-2,#4b5563); }
+.note-assistant .note-highlight-trigger svg { border-bottom:3px solid var(--note-swatch); box-sizing:content-box; }
+.note-assistant .note-highlight-trigger:hover { background:var(--note-ink); }
+.note-assistant .note-source-trigger:is(:hover,[aria-pressed=true]) { background:var(--ep-accent-soft,#edf3f9); color:var(--ep-accent,#2b5a8c); }
+.markdown-editor .cm-tooltip.note-highlight-popover,.note-ink-menu:popover-open {
+ border:1px solid var(--ep-border,#d9d4c9); border-radius:8px; padding:5px;
+ background:var(--ep-surface,#fff); color:var(--ep-text,#27313a); box-shadow:0 3px 12px #30271721;
+}
+.note-ink-menu:popover-open { position:fixed; margin:0; inset:auto; }
+.markdown-editor .cm-tooltip.note-highlight-popover,.note-ink-menu > div { display:flex; gap:2px; align-items:center; }
+#root :is(.note-ink-menu,.note-highlight-popover) .note-ink-swatch {
+ width:26px; height:26px; min-height:26px; padding:0; display:grid; place-items:center; flex:none;
+ border:0; border-radius:50%; background:none; cursor:pointer;
+}
+.note-ink-swatch::before { content:''; width:17px; height:17px; background:var(--note-swatch); border-radius:50%; border:1px solid #0001; box-sizing:border-box; }
+.note-ink-swatch:is(:hover,:focus-visible,[aria-pressed=true])::before { outline:1.5px solid var(--ep-text-2,#515966); outline-offset:2px; }
+#root :is(.note-ink-menu,.note-highlight-popover) .note-ink-clear {
+ width:auto; height:26px; min-height:26px; padding:3px 6px; border:0; font:500 12px/1.5 system-ui; white-space:nowrap;
+ border-radius:4px; background:transparent; cursor:pointer; color:var(--ep-text-2,#4b5563);
+}
+#root .note-ink-menu button.note-ink-clear { width:100%; margin-top:4px; }
+#root :is(.note-ink-menu,.note-highlight-popover) .note-ink-clear:hover { background:var(--ep-surface-2,#f4f2ed); }
+.markdown-editor .cm-editor:not(.cm-focused) .note-highlight-popover { display:none; }
+.note-highlight-hint { padding:6px 14px; font-size:12px; color:var(--ep-text-2,#4b5563); background:var(--ep-surface-2,#f4f2ed); }
+
+/* The document editor uses the same typography in the library, topic, and research panes. */
+#root .academic-app .markdown-editor .cm-editor { font-size:14px; }
+.markdown-editor .markdown-live-heading { letter-spacing:-.012em; font-weight:660; }
+.markdown-editor .markdown-live-heading.h1 { font-size:26px; }
+.markdown-editor .markdown-live-heading.h2 { font-size:22px; }
+.markdown-editor .markdown-live-heading.h3 { font-size:19px; }
+.markdown-editor .markdown-live-heading.h4 { font-size:17px; }
+.markdown-editor .markdown-live-heading.h5 { font-size:16px; }
+.markdown-editor .markdown-live-heading.h6 { font-size:15px; }
+.markdown-live-heading[data-heading-hint] { position:relative; }
+.markdown-live-heading[data-heading-hint]::after {
+ content:attr(data-heading-hint); color:var(--ep-text-3,#81878f); opacity:.68;
+ position:absolute; inset-block-start:16px; inset-inline-start:var(--note-gutter,28px); pointer-events:none;
+}
+.markdown-editor .note-grid { position:relative; padding-block:8px 14px; overflow:visible; cursor:default; }
+.note-grid-scroll { max-width:100%; overflow-x:auto; padding:1px; }
+#root .academic-app .note-grid table { min-width:100%; width:max-content; max-width:none; table-layout:auto; border-collapse:separate; border-spacing:0; margin:0; font-size:14px; }
+#root .academic-app .note-grid :is(td,th) {
+ position:relative; padding:0; vertical-align:middle; border:0; border-inline-end:1px solid var(--ep-border); border-bottom:1px solid var(--ep-border);
+ background:var(--ep-surface); cursor:text; min-width:100px; max-width:400px;
+}
+#root .academic-app .note-grid th { font-weight:600; background:var(--ep-surface-2); border-top:1px solid var(--ep-border); }
+#root .academic-app .note-grid :is(td,th):first-child { border-inline-start:1px solid var(--ep-border); }
+#root .academic-app .note-grid th:first-child { border-start-start-radius:6px; }
+#root .academic-app .note-grid th:last-child { border-start-end-radius:6px; }
+#root .academic-app .note-grid tbody tr:last-child td:first-child { border-end-start-radius:6px; }
+#root .academic-app .note-grid tbody tr:last-child td:last-child { border-end-end-radius:6px; }
+#root .academic-app .note-grid textarea.note-grid-field {
+ display:block; box-sizing:border-box; margin:0; padding:8px 12px; width:100%; min-width:100%; max-width:100%; height:auto; min-height:37px;
+ field-sizing:content; border:none; border-radius:inherit; resize:none; overflow:hidden; font:inherit; font-variant-numeric:tabular-nums;
+ color:inherit; background:transparent; text-align:inherit; line-height:1.55; outline:none; box-shadow:none; cursor:text; white-space:pre-wrap;
+}
+#root .academic-app .note-grid :is(td,th):hover { background:color-mix(in srgb,var(--ep-accent-soft) 44%,var(--ep-surface)); }
+#root .academic-app .note-grid .note-grid-field[data-style=bold] { font-weight:700; }
+#root .academic-app .note-grid .note-grid-field[data-style=italic] { font-style:italic; }
+#root .academic-app .note-grid .note-grid-field[data-style=strike] { text-decoration:line-through; }
+#root .academic-app .note-grid .note-grid-field[data-style=code] { font-family:var(--ep-mono,monospace) !important; }
+#root .academic-app .note-grid :is(td,th):focus-within { outline:1.5px solid var(--ep-accent); outline-offset:-1px; z-index:1; background:var(--ep-surface); }
+.note-grid-preview { display:none; padding:8px 12px; font-size:inherit; line-height:1.55; overflow-wrap:anywhere; }
+.note-grid-preview p { text-align:inherit; margin:0; }
+.note-grid .has-format:not(:focus-within) .note-grid-preview { display:block; }
+#root .academic-app .note-grid .has-format:not(:focus-within) .note-grid-field { position:absolute; inset:0; height:100%; opacity:0; }
+.note-grid-tools { display:flex; align-items:center; flex-wrap:wrap; gap:3px; min-height:30px; padding:0 0 5px; color:var(--ep-text-3); }
+#root .academic-app .note-grid-tools button { appearance:none; padding:3px 6px; min-height:25px; font:500 12px/1.45 var(--ep-font); border:0; border-radius:4px; background:transparent; box-shadow:none; color:inherit; white-space:nowrap; }
+#root .academic-app .note-grid-tools button:nth-of-type(5) { margin-left:5px; }
+#root .academic-app .note-grid-tools button:is(:hover,[aria-pressed=true]):enabled { background:var(--ep-accent-soft); color:var(--ep-accent-text); }
+#root .academic-app .note-grid-tools button:disabled { opacity:.45; }
+.note-grid-tools span { color:var(--ep-warning); font-size:12px; }
+.note-grid.read-only .note-grid-tools { display:none; }
+
+#root .academic-app .note-format-bar {
+ display:flex; align-items:center; gap:2px; flex-wrap:wrap; padding:5px 14px; min-height:40px;
+ background:var(--ep-surface); color:var(--ep-text-2); border-bottom:1px solid var(--ep-border); flex:none;
+}
+#root .academic-app .note-format-bar :is(button,select) {
+ height:29px; min-height:29px; width:auto; min-width:29px; margin:0; padding:0 6px; font:500 12px/1.4 var(--ep-font);
+ border:0; border-radius:5px; background-color:transparent; box-shadow:none; color:inherit; cursor:pointer;
+}
+#root .academic-app .note-format-bar button { display:inline-flex; gap:5px; align-items:center; justify-content:center; }
+#root .academic-app .note-format-bar select { min-width:86px; padding-inline-end:19px; font-size:12.5px; }
+#root .academic-app .note-format-bar :is(button,select):enabled:hover { background-color:var(--ep-surface-2); }
+#root .academic-app .note-format-bar button:disabled { cursor:default; opacity:.38; }
+#root .academic-app .note-format-bar button[aria-pressed=true] { background:var(--ep-accent-soft); color:var(--ep-accent-text); }
+#root .academic-app .note-format-bar > span { width:1px; height:15px; background:var(--ep-border); margin-inline:5px; }
+#root .academic-app .note-format-bar :focus-visible { outline:2px solid var(--ep-accent); }
+@container reading-panel (max-height:360px) {
+ #root .academic-app .note-format-bar { padding:2px 6px; gap:1px; min-height:32px; }
+ #root .academic-app .note-format-bar :is(button,select) { height:26px; min-height:26px; }
+ #root .academic-app .note-format-bar button { min-width:25px; padding:0 4px; }
+ #root .academic-app .note-format-bar select { min-width:68px; padding-inline:4px; }
+ #root .academic-app .note-format-bar > span { margin-inline:2px; }
+}
+@container reading-panel (max-width:460px) and (max-height:360px) {
+ #root .academic-app .note-format-bar button span { display:none; }
+}
+@container research-note (max-width:520px) {
+ #root .academic-app .note-format-bar { padding:4px 7px; gap:1px; }
+ #root .academic-app .note-format-bar button { min-width:27px; padding-inline:4px; }
+ #root .academic-app .note-format-bar > span { margin-inline:2px; }
+}
+
+/* Code and prompts stay in the same editable text flow, including blank lines. */
+#root .academic-app .markdown-editor .cm-line.markdown-live-code-line {
+ --code-inset:var(--note-gutter,18px);
+ background:var(--ep-surface-2,#f3f1ec); color:var(--ep-text);
+ margin-inline:var(--code-inset); padding:0 12px; font:13px/22px var(--ep-mono,monospace) !important;
+ text-align:left; text-align-last:auto; text-justify:auto; tab-size:4; overflow-wrap:anywhere;
+}
+#root .academic-app .research-notes-editor .markdown-editor .cm-line.markdown-live-code-line { --code-inset:var(--note-gutter,28px); padding-inline:12px; }
+#root .academic-app .markdown-editor .cm-line.code-first { padding-top:10px; border-start-start-radius:6px; border-start-end-radius:6px; }
+#root .academic-app .markdown-editor .cm-line.code-last { padding-bottom:10px; border-end-start-radius:6px; border-end-end-radius:6px; }
+#root .academic-app .note-format-bar small { color:var(--ep-accent-text); font-size:12px; margin-inline-start:6px; }
+#root .academic-app .markdown-editor .note-painting .cm-content { cursor:crosshair; }
+#root .academic-app .markdown-editor .note-highlight-popover { max-width:min(98%,320px); flex-wrap:wrap; }
+#root .academic-app .markdown-editor .note-highlight-popover button.note-ink-clear { color:var(--ep-accent-text); padding-inline:7px; }

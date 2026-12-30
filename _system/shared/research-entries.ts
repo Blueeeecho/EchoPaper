@@ -14,3 +14,10 @@ export interface ResearchEntry extends ResearchEntryVersion {id:string;kind:Rese
 export interface ResearchSourceStatus {state:'current'|'changed'|'unavailable';message:string;current?:ResearchEntrySource;children?:{source:ResearchEntrySource;status:ResearchSourceStatus}[]}
 export const entryStates=(kind:ResearchEntryKind)=>kind==='experiment'?EXPERIMENT_STATES:EVIDENCE_STATES;
 export const entryPath=(topicId:string,entry:Pick<ResearchEntry,'id'|'kind'>,revision?:number)=>`/${entry.kind==='experiment'?'experiments':'results'}?${new URLSearchParams({topic:topicId,entry:entry.id,...(revision?{revision:String(revision)}:{})})}`;
+
+export type SourceCheckState=ResearchSourceStatus['state']|'unlinked';
+export interface EvidenceReviewBatch {
+ revision:number;
+ total:number;
+ items:{id:string;revision:number;state:SourceCheckState}[];
+}

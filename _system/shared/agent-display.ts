@@ -1,4 +1,4 @@
-import type { AgentRun, ChangeSet } from './agent-types';
+import { ACTIVE_RUN_STATUSES, type AgentRun, type ChangeSet } from './agent-types';
 import type { Build } from './types';
 
 export type AgentDisplayTone = 'neutral' | 'progress' | 'success' | 'warning' | 'error';
@@ -75,7 +75,7 @@ export function agentResultDisplay(run: AgentRun, builds: readonly Build[] = [])
   else if (changes.applied) verification = '修改已保存；本轮未编译。';
   else verification = '本轮未编译。';
 
-  const active = ['queued', 'running', 'cancelling'].includes(run.status);
+  const active = ACTIVE_RUN_STATUSES.includes(run.status);
   let label: string = lifecycleLabels[run.status], tone: AgentDisplayTone = active ? 'progress' : 'neutral';
   if (run.status === 'waiting_confirmation') {
     label = changes.proposed ? '待审阅 · 建议未应用' : '等待决定'; tone = 'warning';

@@ -1,5 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import fs from 'node:fs/promises';
+import { Worker } from 'node:worker_threads';
 import { parse } from 'yaml';
 import { HttpError, assertNoSymlinks } from './security.ts';
 import { atomicWrite } from './storage.ts';
@@ -58,46 +59,54 @@ export function parseConferenceData(yaml: string): ConferenceEdition[] {
   if (!editions.length) throw new Error('会议数据中没有可识别的记录。');
   return editions;
 }
-interface Cached { fetchedAt: string; yaml: string; conferences: ConferenceEdition[] }
+/** Keep small lookups cheap. Parse the full dataset away from the server's event loop. */
+async function loadConferences(yaml: string): Promise<ConferenceEdition[]> {
+  if (Buffer.byteLength(yaml) < 32 * 1024) return parseConferenceData(yaml);
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(new URL('./conferences-worker.mjs', import.meta.url), { workerData: yaml, execArgv: [] });
+    worker.once('message', resolve);
+    worker.once('error', reject);
+    worker.once('exit', code => { if (code !== 0) reject(new Error('会议数据解析进程意外退出。')); });
+  });
+}
+interface Cached { fetchedAt: string; conferences: ConferenceEdition[] }
 export function conferenceSelection(edition: ConferenceEdition, round: ConferenceRound, fetchedAt: string): ConferenceSelection | undefined {
   if (!round.deadlineAt || !round.deadlineTimezone) return;
   return { venue: `${edition.title} ${edition.year}`, deadlineAt: round.deadlineAt, deadlineTimezone: round.deadlineTimezone, deadlineSource: { sourceUrl: CONFERENCE_SOURCE, conferenceId: edition.id, year: edition.year, roundId: round.id, fetchedAt, ...(edition.officialUrl ? { officialUrl: edition.officialUrl } : {}), notes: ['CCFDDL 聚合记录，未独立核对会议官网。', `${round.label}；原始截止：${round.rawDeadline}；时区：${round.sourceTimezone}`, round.rawAbstractDeadline ? `摘要截止原文：${round.rawAbstractDeadline}` : '', round.comment, ...round.notes].filter(Boolean).join('\n').slice(0,4000) } };
 }
 export interface ConferenceOptions { fetcher?: typeof fetch; now?: () => number; timeoutMs?: number }
 export function createConferenceService(workspaceRoot: string, options: ConferenceOptions = {}) {
-  let cached: Cached | undefined, pending: Promise<void> | undefined, loaded = false, warning: string | undefined;
+  let cached: Cached | undefined, pending: Promise<void> | undefined, initialRead: Promise<void> | undefined, warning: string | undefined;
   const now = options.now ?? Date.now;
   async function readCache() {
-    if (loaded) return; loaded = true;
     try {
       const file = await assertNoSymlinks(workspaceRoot, '_system/runtime/conferences-cache.json', true);
       if ((await fs.stat(file)).size > MAX_BYTES * 2) return;
       const value = JSON.parse(await fs.readFile(file,'utf8'));
       if (typeof value.yaml !== 'string' || typeof value.fetchedAt !== 'string' || !Number.isFinite(Date.parse(value.fetchedAt)) || Date.parse(value.fetchedAt) > now()+60000) return;
-      cached = { fetchedAt: value.fetchedAt, yaml: value.yaml, conferences: parseConferenceData(value.yaml) };
+      cached = { fetchedAt: value.fetchedAt, conferences: await loadConferences(value.yaml) };
     } catch { /* Cache is disposable; a network refresh can rebuild it. */ }
   }
   async function refresh() {
-    if (pending) return pending;
-    pending = (async () => {
-      const controller = new AbortController(), timer = setTimeout(()=>controller.abort(),options.timeoutMs ?? 15000);
-      try {
-        const response = await (options.fetcher ?? fetch)(CONFERENCE_DATASET, { signal: controller.signal, redirect: 'error', headers: { Accept: 'text/yaml,text/plain' } });
-        if (!response.ok || !response.body) throw new Error(`数据源响应 ${response.status}`);
-        if (Number(response.headers.get('content-length')) > MAX_BYTES) throw new Error('数据源内容过大');
-        const reader = response.body.getReader(); const chunks: Uint8Array[] = []; let size = 0;
-        try { while (true) { const part = await reader.read(); if (part.done) break; size += part.value.length; if (size > MAX_BYTES) throw new Error('数据源内容过大'); chunks.push(part.value); } } finally { await reader.cancel().catch(()=>{}); }
-        const yaml = new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks)), conferences = parseConferenceData(yaml), fetchedAt = new Date(now()).toISOString();
-        cached = { yaml, conferences, fetchedAt }; warning = undefined;
-        try { const file = await assertNoSymlinks(workspaceRoot,'_system/runtime/conferences-cache.json',true); await atomicWrite(file,JSON.stringify({fetchedAt,yaml})); }
-        catch { warning = '已取得公开数据，但本地缓存写入失败；本次结果仍可使用。'; }
-      } catch { warning = cached ? '公开数据刷新失败，正显示上次成功缓存；采用前请核对官网。' : '无法取得 CCFDDL 数据，请检查网络后重试。'; }
-      finally { clearTimeout(timer); pending = undefined; }
-    })();
-    return pending;
+    const controller = new AbortController(), timer = setTimeout(()=>controller.abort(),options.timeoutMs ?? 15000);
+    try {
+      const response = await (options.fetcher ?? fetch)(CONFERENCE_DATASET, { signal: controller.signal, redirect: 'error', headers: { Accept: 'text/yaml,text/plain' } });
+      if (!response.ok || !response.body) throw new Error(`数据源响应 ${response.status}`);
+      if (Number(response.headers.get('content-length')) > MAX_BYTES) throw new Error('数据源内容过大');
+      const reader = response.body.getReader(); const chunks: Uint8Array[] = []; let size = 0;
+      try { while (true) { const part = await reader.read(); if (part.done) break; size += part.value.length; if (size > MAX_BYTES) throw new Error('数据源内容过大'); chunks.push(part.value); } } finally { await reader.cancel().catch(()=>{}); }
+      const yaml = new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks)), conferences = await loadConferences(yaml), fetchedAt = new Date(now()).toISOString();
+      cached = { conferences, fetchedAt }; warning = undefined;
+      try { const file = await assertNoSymlinks(workspaceRoot,'_system/runtime/conferences-cache.json',true); await atomicWrite(file,JSON.stringify({fetchedAt,yaml})); }
+      catch { warning = '已取得公开数据，但本地缓存写入失败；本次结果仍可使用。'; }
+    } catch { warning = cached ? '公开数据刷新失败，正显示上次成功缓存；采用前请核对官网。' : '无法取得 CCFDDL 数据，请检查网络后重试。'; }
+    finally { clearTimeout(timer); }
   }
   async function dataset(force = false): Promise<Cached> {
-    await readCache(); if (force || !cached || now()-Date.parse(cached.fetchedAt)>TTL) await refresh();
+    await (initialRead ??= readCache());
+    if (force || !cached || now()-Date.parse(cached.fetchedAt)>TTL) {
+      await (pending ??= refresh().finally(() => { pending = undefined; }));
+    }
     if (!cached) throw new HttpError(503,warning ?? '会议数据暂不可用。');
     return cached;
   }

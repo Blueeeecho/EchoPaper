@@ -2,7 +2,7 @@ import type { Build } from '../shared/types';
 import { issueGroups, type IssueKind } from './buildIssueSummary';
 
 export type BuildIssueFilter = 'problems' | 'all' | IssueKind;
-export const issueOrder: IssueKind[] = ['error', 'reference', 'warning', 'placeholder', 'info'];
+const issueOrder: IssueKind[] = ['error', 'reference', 'warning', 'placeholder', 'info'];
 
 export function visibleIssueKinds(filter: BuildIssueFilter) {
   return issueOrder.filter(kind => filter === 'all' ||

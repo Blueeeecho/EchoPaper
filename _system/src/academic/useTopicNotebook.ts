@@ -46,6 +46,7 @@ export function useTopicNotebook(topicId:string,onError:(message:string)=>void){
   let reload=false;
   try{
    const value=await api<{notebook:TopicNotebook;hash:string|null}>(endpoint,{...json('PUT',{notebook:next,expectedHash}),timeoutMs:15000});
+   if(next.keyRefs!==previous.keyRefs&&typeof window!=='undefined')window.dispatchEvent(new Event('echopaper-stars'));
    if(sequence!==readRequest.current)return false;
    hashRef.current=value.hash;
    current.current=value.notebook;

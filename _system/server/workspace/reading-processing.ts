@@ -1,3 +1,4 @@
+import {internalRoot} from '../layout.ts';
 import fs from 'node:fs/promises';
 import {setTimeout as delay} from 'node:timers/promises';
 import type {FastifyInstance} from 'fastify';
@@ -7,7 +8,7 @@ import {workspaceMaintenance} from '../agents/maintenance';
 import type {ProviderRegistry} from '../model-providers';
 import {buildBilingualDocument,type DocumentLayout} from '../../shared/bilingual';
 import {textFingerprint,translationCacheKey,translationKeyIndex} from '../../shared/bilingual-cache';
-import type {ReadingSettings,ReadingStatus,ReadingProcessingSnapshot,ReadingEngineChoice} from '../../shared/reading-processing';
+import type {ReadingSettings,ReadingStatus,ReadingProgress,ReadingProcessingSnapshot,ReadingEngineChoice} from '../../shared/reading-processing';
 import type {WorkspaceService} from './index';
 import type {EnsureLayoutOptions} from './bilingual';
 import {layoutStore,OcrResumeBlocked,PARSE_ENGINES,type OcrJobPart} from './document-layout';
@@ -17,14 +18,15 @@ import {isDedicatedTranslationSource,type PublicRegistry} from '../../shared/mod
 interface ProcessingJob extends ReadingStatus {
  hash:string;
  attempts:number;
- retryAt?:number;
  ocrStartedAt?:string;
  ocr?:{engineId:string;parts:Record<number,OcrJobPart>};
  translationStartedAt?:string;
+ pausedForCredentials?:boolean;
 }
 interface ProcessingState {
  version:1;
  ocrCheckpoints?:true;
+ recoveredTransientFailures?:true;
  revision:number;
  settings:ReadingSettings;
  seen:Record<string,string>;
@@ -40,6 +42,14 @@ interface ProcessingOptions {
 type BilingualService={engineOptions:()=>Promise<ReadingEngineChoice[]>;ensureLayout:(id:string,options?:EnsureLayoutOptions)=>Promise<DocumentLayout>};
 type WorkspaceView=Pick<WorkspaceService,'resources'|'resourceFile'>&Partial<Pick<WorkspaceService,'resourcesRef'|'onResourcesChanged'|'onEvent'>>;
 
+function transientOcrFailure(job:ProcessingJob,message:string){
+ const parts=Object.values(job.ocr?.parts??{});
+ return parts.some(p=>p.state==='failed')&&!parts.some(p=>p.state==='submitting')&&
+  /(?:状态码\s*|HTTP\s*)(?:429|500|502|503|504|529)\b|busy|overload|超时|timeout/i.test(message);
+}
+function clearFailedParts(job:ProcessingJob){
+ if(job.ocr)for(const [part,value] of Object.entries(job.ocr.parts))if(value.state==='failed')delete job.ocr.parts[Number(part)];
+}
 function isPermanentAuthOrQuotaError(error:unknown):boolean {
  if(error instanceof HttpError&&[401,402,403,456].includes(error.statusCode))return true;
  const extraStatus=(error as {extra?:{upstreamStatus?:number}}|undefined)?.extra?.upstreamStatus;
@@ -47,6 +57,7 @@ function isPermanentAuthOrQuotaError(error:unknown):boolean {
  const upstream=(error as {upstream?:number}|undefined)?.upstream;
  if(typeof upstream==='number'&&[401,402,403,456].includes(upstream))return true;
  const msg=error instanceof Error?error.message:'';
+ if(msg.includes('限流或额度不足'))return false;
  return /用量上限|额度已用尽|额度已耗尽|额度不足|余额或额度不足|insufficient.?quota|令牌无效|无权调用|认证失败|APP ID 或密钥无效/i.test(msg);
 }
 
@@ -67,7 +78,7 @@ export async function registerReadingProcessingRoutes(app:FastifyInstance,root:s
  let filename: string;
  let state:ProcessingState;
  try {
-  filename=await assertNoSymlinks(root,'workspace/reading-layout/_processing.json',true);
+  filename=await assertNoSymlinks(internalRoot(root),'workspace/reading-layout/_processing.json',true);
   state=JSON.parse(await fs.readFile(filename,'utf8'));
   if(state?.version!==1||!Number.isSafeInteger(state.revision)||typeof state.settings?.enabled!=='boolean'
      ||!state.jobs||typeof state.jobs!=='object'||Array.isArray(state.jobs)
@@ -79,7 +90,7 @@ export async function registerReadingProcessingRoutes(app:FastifyInstance,root:s
      ||!state.seen||typeof state.seen!=='object'||Array.isArray(state.seen))throw Error('文献处理队列格式无效。');
  }catch(error) {
   if((error as NodeJS.ErrnoException).code!=='ENOENT')return unavailable(error);
-  filename=await assertNoSymlinks(root,'workspace/reading-layout/_processing.json',true);
+  filename=await assertNoSymlinks(internalRoot(root),'workspace/reading-layout/_processing.json',true);
   state={version:1,revision:1,settings:{enabled:true,translateAppendix:false,engineId:'aistudio-vl',translationSourceId:null},seen:{},jobs:{}};
   // Existing imports remain available for explicit bulk processing. New imports are detected durably.
   for(const resource of (workspace.resourcesRef?.()??workspace.resources()))if(resource.hash)state.seen[resource.id]=resource.hash;
@@ -111,7 +122,7 @@ export async function registerReadingProcessingRoutes(app:FastifyInstance,root:s
  };
  async function fileStamp(id:string,suffix:string):Promise<string>{
   try{
-   const target=await assertNoSymlinks(root,`workspace/reading-layout/${id}${suffix}.json`,true);
+   const target=await assertNoSymlinks(internalRoot(root),`workspace/reading-layout/${id}${suffix}.json`,true);
    const stat=await fs.stat(target);
    return `${stat.mtimeMs}:${stat.size}`;
   }catch(error:any){if(error.code==='ENOENT')return '';throw error;}
@@ -129,6 +140,21 @@ export async function registerReadingProcessingRoutes(app:FastifyInstance,root:s
   }
   if(job.stage==='ocr'||job.stage==='translating')job.stage='queued';
  }
+ // Recover legacy transient failures once, without replaying ambiguous submissions
+ // or reviving exhausted jobs on each subsequent server restart.
+ if(!state.recoveredTransientFailures){
+  const hashes=new Map(pdfs().map(r=>[r.id,r.hash]));
+  let stagger=0;
+  for(const job of Object.values(state.jobs)){
+   if(job.stage!=='failed'||hashes.get(job.resourceId)!==job.hash||!job.error)continue;
+   if(Object.values(job.ocr?.parts??{}).some(p=>p.state==='submitting'))continue;
+   if(!transientOcrFailure(job,job.error)&&!job.error.includes('翻译服务限流或额度不足')&&
+      !(job.done>0&&job.error.includes('翻译服务返回 HTTP 400')))continue;
+   clearFailedParts(job);
+   job.stage='queued';job.retryAt=Date.now()+15000*(++stagger);touch(job);
+  }
+  state.recoveredTransientFailures=true;
+ }
  state.ocrCheckpoints=true;
  try { await save(); } catch (error) { return unavailable(error); }
 
@@ -137,11 +163,12 @@ export async function registerReadingProcessingRoutes(app:FastifyInstance,root:s
   if(wakeTimer){clearTimeout(wakeTimer);wakeTimer=undefined;}
   let wait=delayMs;
   if(wait===undefined){
-   if(!state.settings.enabled)return;
+   if(!state.settings.enabled||running.size>=effectiveOcrLimit()+translationPool.limit())return;
+   const busyHashes=new Set([...running.keys()].map(id=>state.jobs[id].hash));
    const now=Date.now();
    let earliest=Infinity;
    for(const job of Object.values(state.jobs)){
-    if(job.stage!=='queued'||running.has(job.resourceId))continue;
+    if(job.stage!=='queued'||running.has(job.resourceId)||busyHashes.has(job.hash))continue;
     earliest=Math.min(earliest,job.retryAt??now);
    }
    if(!Number.isFinite(earliest))return;
@@ -150,7 +177,7 @@ export async function registerReadingProcessingRoutes(app:FastifyInstance,root:s
   wakeTimer=setTimeout(()=>{
    wakeTimer=undefined;
    void tick().catch(error=>app.log.error(error,'Background reading processing failed'));
-  },wait);
+  },Math.min(wait,2147483647));
   wakeTimer.unref();
  }
 
@@ -186,14 +213,14 @@ export async function registerReadingProcessingRoutes(app:FastifyInstance,root:s
    }catch(error){
     if(signal.aborted||isPermanentAuthOrQuotaError(error))throw error;
     if(error instanceof HttpError&&[429,500,502,503,504].includes(error.statusCode))translationPool.reduce();
-    if(!(error instanceof HttpError)||![429,503].includes(error.statusCode)||attempt>=2)throw error;
+    if(!(error instanceof HttpError)||![429,503].includes(error.statusCode)||attempt>=2||error.extra?.retryAfterMs)throw error;
     await delay((options.retryDelayMs??1000)*2**attempt,undefined,{signal});
    }
   }
  }
 
  async function process(job:ProcessingJob,signal:AbortSignal,hasLayout:boolean) {
-  job.attempts++;delete job.error;delete job.retryAt;
+  job.attempts++;delete job.error;delete job.retryAt;delete job.pausedForCredentials;delete job.lockedService;
   const source=translationSource(await registry.publicConfig());
   if(!source.configured)throw new HttpError(503,`${source.label}尚未配置密钥，请在设置中补齐。`);
   const engineId=job.ocr?.engineId??state.settings.engineId;
@@ -274,9 +301,24 @@ export async function registerReadingProcessingRoutes(app:FastifyInstance,root:s
     const {block,fp}=queueItems[next++];
     try{
      signal.throwIfAborted();
-     const pieces=block.text.match(/[\s\S]{1,5500}/g)??[];
+     const pieces=block.text.match(/[\s\S]{1,5500}/gu)??[];
      const translated:string[]=[];
-     for(const piece of pieces)translated.push(await translate(job.resourceId,source.id,piece,signal));
+     for(const piece of pieces){
+      try{translated.push(await translate(job.resourceId,source.id,piece,signal));}
+      catch(error){
+       // A provider can reject one long paragraph after accepting others.
+       // Retry once with smaller inputs, never repeatedly send the same bad request.
+       if(!(error instanceof HttpError)||![400,413].includes(Number(error.extra?.upstreamStatus))||piece.length<32||isPermanentAuthOrQuotaError(error))throw error;
+       const chars=Array.from(piece),mid=Math.floor(chars.length/2);
+       let cut=mid;
+       while(cut>mid/2&&!/[\s。！？]/u.test(chars[cut-1]))cut--;
+       if(cut<=mid/2)cut=mid;
+       for(const part of [chars.slice(0,cut),chars.slice(cut)]){
+        const input=part.join('').trim();
+        if(input)translated.push(await translate(job.resourceId,source.id,input,signal));
+       }
+      }
+     }
      signal.throwIfAborted();
      const key=translationCacheKey(source,'zh-CN',block.text),text=translated.join('\n');
      translations[key]=text;
@@ -328,7 +370,10 @@ export async function registerReadingProcessingRoutes(app:FastifyInstance,root:s
     job.stage='queued';job.attempts=Math.max(0,job.attempts-1);delete job.error;delete job.retryAt;
    }else if(isPermanentAuthOrQuotaError(error)){
     job.error=error instanceof HttpError?error.message:'上游服务鉴权或额度受限，自动处理已暂停，请检查配置后恢复。';
-    job.stage='failed';
+    if(error instanceof HttpError&&error.extra?.code==='credential_locked'){
+     job.lockedService=job.stage==='ocr'?'ocr':'translations';
+    }
+    job.stage='failed';job.pausedForCredentials=true;
     delete job.retryAt;
     if(state.settings.enabled){
      state.settings.enabled=false;
@@ -336,8 +381,20 @@ export async function registerReadingProcessingRoutes(app:FastifyInstance,root:s
     }
    }else{
     job.error=error instanceof HttpError?error.message:'处理暂未完成，请重试。已完成的缓存已保留。';
-    job.stage=!(error instanceof OcrResumeBlocked)&&job.attempts<3?'queued':'failed';
-    job.retryAt=Date.now()+Math.min(60000,10000*job.attempts);
+    const status=error instanceof HttpError?Number(error.extra?.upstreamStatus??error.statusCode):0;
+    const retryOcr=error instanceof OcrResumeBlocked&&transientOcrFailure(job,job.error);
+    const retryable=error instanceof OcrResumeBlocked?retryOcr:
+     ![400,404,413,422].includes(status)&&!/尚未配置|请重新选择|请在设置中启用/.test(job.error);
+    const delays=retryOcr?[30000,120000]:[15000,60000,180000,600000,1800000];
+    const backoff=delays[job.attempts-1];
+    if(retryable&&backoff!==undefined){
+     if(retryOcr)clearFailedParts(job);
+     const requested=error instanceof HttpError?Number(error.extra?.retryAfterMs)||0:0;
+     job.stage='queued';
+     job.retryAt=Date.now()+Math.max(backoff,requested);
+    }else{
+     job.stage='failed';delete job.retryAt;
+    }
    }
    touch(job);await save();emitProcessing();
   }).finally(()=>{
@@ -398,6 +455,8 @@ export async function registerReadingProcessingRoutes(app:FastifyInstance,root:s
    }
   })();
   try{await pumping;}finally{pumping=undefined;}
+  // A long translation must not monopolize the timer for other documents.
+  if(started.length)scheduleWake();
   await Promise.allSettled(started);
   scheduleWake();
  }
@@ -440,20 +499,24 @@ export async function registerReadingProcessingRoutes(app:FastifyInstance,root:s
   return Object.fromEntries(entries.filter(entry=>entry!==null));
  }
 
- app.get<{Querystring:{ids?:string}}>('/api/workspace/bilingual/processing',async request=>{
+ app.get<{Querystring:{ids?:string;summary?:string}}>('/api/workspace/bilingual/processing',async request=>{
   const ids=[...new Set((request.query.ids??'').split(',').filter(Boolean))];
   if(ids.length>1000)throw new HttpError(400,'一次最多查询 1000 篇文献。');
-  const [config,engines]=await Promise.all([registry.publicConfig(),bilingual.engineOptions()]);
-  let source:ReturnType<typeof translationSource>|undefined;
-  try{source=translationSource(config);}catch{/* Keep an unavailable saved selection visible in the controls. */}
   const jobs=Object.values(state.jobs);
-  const snapshot:ReadingProcessingSnapshot={revision:state.revision,settings:{...state.settings},
-   sources:{engine:PARSE_ENGINES.find(engine=>engine.id===state.settings.engineId)?.label??'所选 OCR 不可用',translation:source?.label??'所选翻译来源不可用'},
-   choices:{engines,translations:translationChoices(config)},
+  const progress:ReadingProgress={revision:state.revision,settings:{...state.settings},
+   lockedService:state.settings.enabled?undefined:jobs.find(job=>job.stage==='failed'&&job.lockedService)?.lockedService,
    statuses:await statuses(ids),queue:{pending:jobs.filter(job=>job.stage==='queued').length,
     active:jobs.filter(job=>job.stage==='ocr'||job.stage==='translating').length,failed:jobs.filter(job=>job.stage==='failed').length},
    parallelism:{ocr:effectiveOcrLimit(),translation:translationPool.limit(),activeDocuments:running.size,activeOcr:ocrPool.active(),activeTranslations:translationPool.active(),throttled:ocrPool.throttled()||translationPool.throttled(),ocrMax:effectiveOcrMax(),translationMax:translationPool.maximum()}};
-  return snapshot;
+  // Polling a document's progress must not touch provider configuration or the OS keychain.
+  if(request.query.summary==='1')return progress;
+  const [config,engines]=await Promise.all([registry.publicConfig(),bilingual.engineOptions()]);
+  let source:ReturnType<typeof translationSource>|undefined;
+  try{source=translationSource(config);}catch{/* Keep an unavailable saved selection visible in the controls. */}
+  return {...progress,
+   sources:{engine:PARSE_ENGINES.find(engine=>engine.id===progress.settings.engineId)?.label??'所选 OCR 不可用',translation:source?.label??'所选翻译来源不可用'},
+   choices:{engines,translations:translationChoices(config)}
+  } satisfies ReadingProcessingSnapshot;
  });
 
  app.put<{Body:Partial<ReadingSettings>&{expectedRevision:number}}>('/api/workspace/bilingual/processing',async request=>{
@@ -473,6 +536,7 @@ export async function registerReadingProcessingRoutes(app:FastifyInstance,root:s
    await withLock(lock,async()=>{
     if(request.body.expectedRevision!==state.revision)throw new HttpError(409,'自动处理设置已更新，请刷新后重试。');
     const sourceChanged=(engineId!==undefined&&engineId!==state.settings.engineId)||(translationSourceId!==undefined&&translationSourceId!==state.settings.translationSourceId);
+    const resuming=request.body.enabled===true&&!state.settings.enabled;
     const appendixChanged=request.body.translateAppendix!==undefined&&request.body.translateAppendix!==state.settings.translateAppendix;
     for(const key of ['enabled','translateAppendix'] as const) {
      if(request.body[key]!==undefined)state.settings[key]=request.body[key];
@@ -480,7 +544,7 @@ export async function registerReadingProcessingRoutes(app:FastifyInstance,root:s
     if(engineId!==undefined)state.settings.engineId=engineId;
     if(translationSourceId!==undefined)state.settings.translationSourceId=translationSourceId;
     for(const job of Object.values(state.jobs)) {
-     if(sourceChanged&&job.stage!=='complete'){job.stage='queued';job.attempts=0;delete job.error;delete job.retryAt;touch(job);}
+     if((sourceChanged||resuming&&job.pausedForCredentials)&&job.stage!=='complete'){job.stage='queued';job.attempts=0;delete job.error;delete job.retryAt;touch(job);}
      if(job.appendix===state.settings.translateAppendix)continue;
      job.appendix=state.settings.translateAppendix;job.attempts=0;job.stage='queued';delete job.retryAt;
     }

@@ -1,4 +1,3 @@
-import type {ResearchTopic} from './workspace-types';
 export type ResearchWorkTarget =
  | {kind:'paper-file';paperId:string;path:string}
  | {kind:'review';paperId:string;reviewId:string}
@@ -34,4 +33,3 @@ export function previousTaskIndex(previous:string[],updated:string[],index:numbe
  if(previous.length===updated.length&&!previous.includes(text)&&!updated.includes(previous[index]))return index;
  return -1;
 }
-export function taskTarget(topic:ResearchTopic,entryId:string,index:number){return topic.dailyTaskStates?.[`${entryId}:${index}`]?.target;}

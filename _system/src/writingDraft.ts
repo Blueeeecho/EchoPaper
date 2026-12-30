@@ -1,5 +1,5 @@
 import type { AiReply } from './aiStream';
-import { replaceSelectedText, type EditSelection } from './editReview';
+import { replaceSelectedText, type EditSelection } from './selectionContext';
 
 export type { WritingTask as WritingContract } from '../shared/agent-types';
 

@@ -1,14 +1,16 @@
 import type {AgentAttachment} from './attachment-types';
-export type AgentToolId = 'list_files' | 'read_file' | 'search_files' | 'read_diagnostics' | 'reference_index' | 'verify_reference' | 'inspect_pdf' | 'propose_changes' | 'apply_changes' | 'compile' | 'delegate' | 'accept_review';
-export const AGENT_TOOL_IDS: AgentToolId[] = ['list_files','read_file','search_files','read_diagnostics','reference_index','verify_reference','inspect_pdf','propose_changes','apply_changes','compile','delegate','accept_review'];
+export type AgentToolId = 'list_files' | 'read_file' | 'search_files' | 'read_diagnostics' | 'reference_index' | 'verify_reference' | 'query_topic_library' | 'read_paper_evidence' | 'fetch_verified_bib' | 'inspect_pdf' | 'propose_changes' | 'apply_changes' | 'compile' | 'delegate' | 'accept_review';
+export const AGENT_TOOL_IDS: AgentToolId[] = ['list_files','read_file','search_files','read_diagnostics','reference_index','verify_reference','query_topic_library','read_paper_evidence','fetch_verified_bib','inspect_pdf','propose_changes','apply_changes','compile','delegate','accept_review'];
 export interface AgentDefinition { id:string; name:string; description:string; instructions:string; modelId:string|null; tools:AgentToolId[]; enabled:boolean; maxSteps:number }
 // modelCalls/tokens and role maxSteps are retained as zero-valued legacy fields; execution is unmetered.
 export interface AgentLimits { modelCalls:number; tokens:number; minutes:number; parallelAgents:number; repairRounds:number }
 export const DEFAULT_AGENT_LIMITS:AgentLimits={modelCalls:0,tokens:0,minutes:60,parallelAgents:3,repairRounds:0};
 const reader:AgentToolId[]=['list_files','read_file','search_files','read_diagnostics','reference_index','verify_reference','inspect_pdf','propose_changes'];
+const libraryTools:AgentToolId[]=['query_topic_library','read_paper_evidence','fetch_verified_bib'];
+const LIBRARY_ROLE_IDS=new Set(['coordinator','writer','reviewer','references']);
 export function defaultAgentDefinitions():AgentDefinition[]{
  const roles=[['coordinator','主助手','统筹任务、委派和验证','按用户限定范围完成任务，按需委派。只根据工具实际返回报告修改与验证结果。'],['writer','学术写作','结构、论证与语言润色','处理复杂可分离的章节写作和语言润色，普通单句润色由主助手处理。保留作者事实和证据边界，不捏造结果，只提出范围内的增量修改；写作者不能自称独立审稿人或为自己的改稿盖章。'],['reviewer','论文审稿人','独立审阅冻结稿的论证与证据','以论文审稿人视角在本次相关范围独立审阅：核对具体前置文献与实质贡献差异，问题/假设/方法一致性及可证伪性，实验/对比/等预算/消融对主张的支持，证据与结论匹配及可复现条件，论证与表达可读性。局部任务只审相关项，不机械套用完整清单。先给证据支持的总体判断，再优先列关键问题；每条指出原文位置或证据、对结论的影响和具体修改或补证建议。区分致命证据缺口、主要论证问题、次要表达问题；未提供实验或原文时标无法判断，不给假评分或录用保证。实际读取冻结材料及可读差异，记录未解项。同模型仅为独立上下文审阅，不称跨模型核验；写作者不能自审盖章。'],['polisher','文本润色','指定文本语言修改','保留语义、公式、命令、引用键及选区外文本，返回可审阅的修改。'],['formatter','格式检查','源码和 PDF 格式','检查源码、编译诊断及 PDF 信息，区分确定问题与无法验证的投稿要求。'],['references','文献核验','文献元数据与引用','通过实际检索核对文献，保留来源；无匹配或网络失败只能标为未核实。'],['repair','LaTeX 修复','编译与引用问题','定位当前版本问题，使用最小补丁，不修改官方模板或类文件，不虚构缺失事实。'],['organizer','文件整理','项目内文件与引用路径','整理项目内文件，移动须更新可确定的资源引用；动态路径不确定时停止该操作。']];
- return roles.map(([id,name,description,instructions])=>({id,name,description,instructions,modelId:null,tools:id==='coordinator'?[...reader,'apply_changes','compile','delegate','accept_review']:[...reader],enabled:!['polisher','formatter','repair','organizer'].includes(id),maxSteps:0}));
+ return roles.map(([id,name,description,instructions])=>({id,name,description,instructions,modelId:null,tools:id==='coordinator'?[...reader,...libraryTools,'apply_changes','compile','delegate','accept_review']:LIBRARY_ROLE_IDS.has(id)?[...reader,...libraryTools]:[...reader],enabled:!['polisher','formatter','repair','organizer'].includes(id),maxSteps:0}));
 }
 export interface AssistantSettings { modelIds:string[]; defaultModelId:string|null; roles:AgentDefinition[]; limits:AgentLimits }
 export type AgentRunStatus='queued'|'running'|'waiting_confirmation'|'conflicted'|'cancelling'|'completed'|'failed'|'cancelled'|'interrupted'|'budget_exceeded';
@@ -29,4 +31,5 @@ export interface AgentRequestContext {tokens:number;estimated:boolean;contextWin
 export interface AgentRun {targeting?:'structured';editContext?:AgentEditContext;requiredRoles?:string[];context?:AgentRequestContext;id:string;projectId:string;continuationOf?:string;continuedBy?:string;conversationId?:string;requestId:string;input:string;writingTask?:WritingTask;attachments?:AgentAttachment[];targetId:string;modelId:string;status:AgentRunStatus;phase:string;createdAt:string;updatedAt:string;finishedAt?:string;configRevision:string;summary:string;reply?:string;error?:string;outcome?:'resolved'|'partial';scope:AgentScope;changesets:ChangeSet[];children:AgentChild[];buildIds:string[];verifiedSourceHash?:string;verifiedBuildId?:string;currentSourceVerified?:boolean;usage:{modelCalls:number;tokens:number;estimated:boolean};limits:AgentLimits;lastEventSeq:number;pendingDecision?:{kind?:'suggestion'|'delete';id:string;message:string;changesetId?:string};version:number}
 export interface AgentRunDetail {run:AgentRun;events:RunEvent[];tools:ToolCall[]}
 export interface EditorBarrier {id:string;paths:string[];expiresAt:number}
-export const ACTIVE_RUN_STATUSES:AgentRunStatus[]=['queued','running','cancelling'];
+export const ACTIVE_RUN_STATUSES:readonly AgentRunStatus[]=['queued','running','cancelling'];
+export const PENDING_RUN_STATUSES:readonly AgentRunStatus[]=[...ACTIVE_RUN_STATUSES,'waiting_confirmation'];

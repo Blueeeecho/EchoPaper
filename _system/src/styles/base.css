@@ -23,8 +23,6 @@ body {
   -webkit-font-smoothing: antialiased;
   accent-color: var(--accent);
   caret-color: var(--accent);
-  scrollbar-color: var(--border-strong) transparent;
-  scrollbar-width: thin;
 }
 
 /* Browser surfaces: text selection, scrollbars, focus rings, underlines, tabular numerals */
@@ -33,22 +31,9 @@ body {
   color: var(--text-primary);
 }
 
-::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
-}
-
-::-webkit-scrollbar-thumb {
-  background: var(--border-strong);
-  border-radius: 6px;
-}
-
-::-webkit-scrollbar-thumb:hover {
-  background: var(--text-muted);
-}
-
-::-webkit-scrollbar-track {
-  background: transparent;
+/* Keep native overlay scrolling and respect the system's visibility preference. */
+:where(html, body, .academic-app .academic-page, .academic-app .reference-rows, .academic-app .reader-rail-list) {
+  scrollbar-width: thin;
 }
 
 h1,
@@ -133,10 +118,8 @@ textarea {
 /* Tabular numerals across all counters, dates, badges, timers, and page numbers */
 :is(
   time,
-  .tabular-nums,
   .count,
   .page-label,
-  .zoom-label,
   .academic-sidebar nav a small,
   .topic-literature-tabs span,
   .library-view-tabs small,
@@ -162,18 +145,27 @@ textarea {
   font-family: var(--font-serif);
 }
 
-/* Polite reduced-motion: preserve essential state/opacity feedback while removing spatial motion */
+/* Respect the system motion preference while keeping the busy indicator visible. */
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
   *::after {
-    animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
-    transition-duration: 80ms !important;
     scroll-behavior: auto !important;
   }
+
+  * {
+    animation-duration: 0.001ms !important;
+    transition: none !important;
+  }
+
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 80ms !important;
+  }
+
   .spin {
     animation: spin 1.6s linear infinite !important;
-    animation-iteration-count: infinite !important;
   }
 }

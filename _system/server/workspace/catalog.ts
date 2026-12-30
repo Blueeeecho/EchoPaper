@@ -1,7 +1,8 @@
+import type {CatalogSourceRoot} from './paths.ts';
+import {internalRoot} from '../layout.ts';
 import fs from 'node:fs/promises';
-import path from 'node:path';
 import {createRequire} from 'node:module';
-import type {ResearchTopic,SourceRoot,Resource,FileOperation} from '../../shared/workspace-types.ts';
+import type {ResearchTopic,Resource,FileOperation} from '../../shared/workspace-types.ts';
 import type {ResearchNoteSection} from '../../shared/research-notes';
 import type {ConferenceTimeline} from '../../shared/conference-timeline.ts';
 import {atomicWrite} from '../storage.ts';
@@ -18,7 +19,7 @@ export interface JournalOperation extends FileOperation {
   createdFileIdentity?:{device:string;inode:string};
   recoveryFileIdentity?:{device:string;inode:string};
 }
-export interface CatalogState {version:1;topics:ResearchTopic[];roots:SourceRoot[];resources:IndexedResource[];operations:JournalOperation[];conferenceTimeline:ConferenceTimeline}
+export interface CatalogState {version:1;libraryStars?:Record<string,boolean>;topics:ResearchTopic[];roots:CatalogSourceRoot[];resources:IndexedResource[];operations:JournalOperation[];conferenceTimeline:ConferenceTimeline}
 interface Statement {get(...args:unknown[]):unknown;all(...args:unknown[]):unknown[];run(...args:unknown[]):unknown}
 interface Database {exec(sql:string):void;prepare(sql:string):Statement;transaction<T extends (...args:any[])=>any>(fn:T):T;close():void;pragma(sql:string,options?:{simple?:boolean}):unknown}
 
@@ -27,6 +28,9 @@ const empty=():CatalogState=>({version:1,topics:[],roots:[],resources:[],operati
 function validateState(state:CatalogState){
   if(state?.version!==1||!['topics','roots','resources','operations'].every(key=>Array.isArray(state[key as keyof CatalogState]))){
     throw new HttpError(409,'工作区目录索引格式无效，请保留 catalog 文件并检查。');
+  }
+  if(state.libraryStars!==undefined&&(!state.libraryStars||typeof state.libraryStars!=='object'||Array.isArray(state.libraryStars)||Object.values(state.libraryStars).some(value=>typeof value!=='boolean'))){
+    throw new HttpError(409,'资料库收藏记录格式无效，请保留 catalog 文件并检查。');
   }
   if(state.conferenceTimeline===undefined)state.conferenceTimeline={revision:0,conferences:[]};
   if(!state.conferenceTimeline||!Number.isSafeInteger(state.conferenceTimeline.revision)||state.conferenceTimeline.revision<0||!Array.isArray(state.conferenceTimeline.conferences)){
@@ -51,11 +55,11 @@ const SCHEMA_SQL=`
 
 /** The catalog stores metadata in normalized SQLite tables and keeps extracted search text out of RAM. */
 export async function openCatalog(workspaceRoot:string){
-  const folder=await assertNoSymlinks(workspaceRoot,'workspace',true);
+  const folder=await assertNoSymlinks(internalRoot(workspaceRoot),'workspace',true);
   await fs.mkdir(folder,{recursive:true,mode:0o700});
-  await assertNoSymlinks(workspaceRoot,'workspace');
-  const sqlite=await assertNoSymlinks(workspaceRoot,'workspace/catalog.sqlite',true);
-  const json=await assertNoSymlinks(workspaceRoot,'workspace/catalog.json',true);
+  await assertNoSymlinks(internalRoot(workspaceRoot),'workspace');
+  const sqlite=await assertNoSymlinks(internalRoot(workspaceRoot),'workspace/catalog.sqlite',true);
+  const json=await assertNoSymlinks(internalRoot(workspaceRoot),'workspace/catalog.json',true);
   let db:Database|undefined;
   try{
     const Constructor=createRequire(import.meta.url)('better-sqlite3') as new(filename:string)=>Database;
@@ -77,7 +81,7 @@ export async function openCatalog(workspaceRoot:string){
   const savedRoots=new Map<string,string>();
   const savedResources=new Map<string,string>();
   const savedOperations=new Map<string,string>();
-  let savedTimeline='';
+  let savedTimeline='',savedStars='';
 
   function snapshotSaved(current:CatalogState){
     savedTopics.clear();
@@ -89,6 +93,7 @@ export async function openCatalog(workspaceRoot:string){
     savedOperations.clear();
     current.operations.forEach((item,ord)=>savedOperations.set(item.id,`${ord}:${JSON.stringify(item)}`));
     savedTimeline=JSON.stringify(current.conferenceTimeline);
+    savedStars=JSON.stringify(current.libraryStars??{});
   }
 
   if(db){
@@ -97,14 +102,16 @@ export async function openCatalog(workspaceRoot:string){
     const hasNormalized=tables.has('meta')&&(db.prepare("SELECT value FROM meta WHERE key='schema_version'").get() as {value:string}|undefined)?.value==='2';
     if(hasNormalized){
       const versionRow=db.prepare("SELECT value FROM meta WHERE key='version'").get() as {value:string}|undefined;
+      const starsRow=db.prepare("SELECT value FROM meta WHERE key='libraryStars'").get() as {value:string}|undefined;
       const timelineRow=db.prepare("SELECT value FROM meta WHERE key='conferenceTimeline'").get() as {value:string}|undefined;
       const topics=(db.prepare('SELECT data FROM topics ORDER BY ord').all() as {data:string}[]).map(r=>JSON.parse(r.data) as ResearchTopic);
-      const roots=(db.prepare('SELECT data FROM roots ORDER BY ord').all() as {data:string}[]).map(r=>JSON.parse(r.data) as SourceRoot);
+      const roots=(db.prepare('SELECT data FROM roots ORDER BY ord').all() as {data:string}[]).map(r=>JSON.parse(r.data) as CatalogSourceRoot);
       const resources=(db.prepare('SELECT data FROM resources ORDER BY ord').all() as {data:string}[]).map(r=>JSON.parse(r.data) as IndexedResource);
       const operations=(db.prepare('SELECT data FROM operations ORDER BY ord').all() as {data:string}[]).map(r=>JSON.parse(r.data) as JournalOperation);
       state={
         version:(versionRow?Number(versionRow.value):1) as 1,
         topics,roots,resources,operations,
+        ...(starsRow?{libraryStars:JSON.parse(starsRow.value)}:{}),
         conferenceTimeline:timelineRow?JSON.parse(timelineRow.value):{revision:0,conferences:[]},
       };
       validateState(state);
@@ -125,6 +132,7 @@ export async function openCatalog(workspaceRoot:string){
         putMeta.run('schema_version','2');
         putMeta.run('version',String(state.version));
         putMeta.run('conferenceTimeline',JSON.stringify(state.conferenceTimeline));
+        if(state.libraryStars)putMeta.run('libraryStars',JSON.stringify(state.libraryStars));
         state.topics.forEach((item,ord)=>putTopic.run(item.id,ord,JSON.stringify(item)));
         state.roots.forEach((item,ord)=>putRoot.run(item.id,ord,JSON.stringify(item)));
         state.resources.forEach((item,ord)=>{
@@ -151,6 +159,7 @@ export async function openCatalog(workspaceRoot:string){
         putMeta.run('schema_version','2');
         putMeta.run('version','1');
         putMeta.run('conferenceTimeline',JSON.stringify(state.conferenceTimeline));
+        if(state.libraryStars)putMeta.run('libraryStars',JSON.stringify(state.libraryStars));
       })();
       snapshotSaved(state);
       await fs.chmod(sqlite,0o600);
@@ -258,10 +267,11 @@ export async function openCatalog(workspaceRoot:string){
 
         const timelineJson=JSON.stringify(state.conferenceTimeline??{revision:0,conferences:[]});
         const timelineChanged=timelineJson!==savedTimeline;
+        const starsJson=JSON.stringify(state.libraryStars??{}),starsChanged=starsJson!==savedStars;
 
         if(!topicUpserts.length&&!topicDeletes.length&&!rootUpserts.length&&!rootDeletes.length
            &&!resourceUpserts.length&&!resourceDeletes.length&&!textUpserts.length&&!textDeletes.length
-           &&!opUpserts.length&&!opDeletes.length&&!timelineChanged){
+           &&!opUpserts.length&&!opDeletes.length&&!timelineChanged&&!starsChanged){
           return;
         }
 
@@ -277,6 +287,7 @@ export async function openCatalog(workspaceRoot:string){
           for(const id of textDeletes)deleteTextStmt!.run(id);
           for(const [id,ord,data] of opUpserts)upsertOpStmt!.run(id,ord,data);
           for(const id of opDeletes)deleteOpStmt!.run(id);
+          if(starsChanged)upsertMetaStmt!.run('libraryStars',starsJson);
           if(timelineChanged)upsertMetaStmt!.run('conferenceTimeline',timelineJson);
         })();
 
@@ -289,6 +300,7 @@ export async function openCatalog(workspaceRoot:string){
         for(const [id,,,key] of opUpserts)savedOperations.set(id,key);
         for(const id of opDeletes)savedOperations.delete(id);
         if(timelineChanged)savedTimeline=timelineJson;
+        if(starsChanged)savedStars=starsJson;
         // Free persisted extracted text from in-memory catalog objects.
         for(const item of state.resources){if(Object.hasOwn(item,'text'))delete item.text;}
         dirtySinceCheckpoint=true;
@@ -306,7 +318,7 @@ export async function openCatalog(workspaceRoot:string){
       const serializable={...state,resources:state.resources.map(item=>fallbackTexts.has(item.id)?{...item,text:fallbackTexts.get(item.id)}:item)};
       const payload=JSON.stringify(serializable);
       if(payload===lastJsonSaved)return;
-      await assertNoSymlinks(workspaceRoot,'workspace/catalog.json',true);
+      await assertNoSymlinks(internalRoot(workspaceRoot),'workspace/catalog.json',true);
       await atomicWrite(json,payload+'\n');
       await fs.chmod(json,0o600);
       lastJsonSaved=payload;

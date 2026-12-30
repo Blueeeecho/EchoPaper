@@ -1,6 +1,6 @@
 import type {ConferenceMilestone,ConferenceTimeline,TrackedConference} from '../../shared/conference-timeline';
 
-export const TIMELINE_COLORS=['#365c98','#7b4294','#a14d2d','#1e7473','#914865','#655d24','#326a48','#85553c','#4d5a9b','#8e3f53','#396a7c','#74517a'];
+const TIMELINE_COLORS=['#365c98','#7b4294','#a14d2d','#1e7473','#914865','#655d24','#326a48','#85553c','#4d5a9b','#8e3f53','#396a7c','#74517a'];
 const DAY=86400000;
 export function milestoneInput(at:string):string {
  if(!at||!Number.isFinite(Date.parse(at)))return '';
@@ -17,7 +17,7 @@ export function timelineEvents(timeline:ConferenceTimeline,now:number){
  const start=beijingToday(now);
  return timeline.conferences.filter(conference=>conference.enabled).flatMap(conference=>conference.milestones.map(milestone=>({conference,milestone,at:milestoneTime(milestone)})).filter(event=>Number.isFinite(event.at)&&event.at>=start)).sort((a,b)=>a.at-b.at||a.conference.title.localeCompare(b.conference.title));
 }
-export const isResultMilestone=(milestone:ConferenceMilestone)=>/出分|最终决定|录用|审稿结果|结果通知|notification|decision|acceptance/i.test(milestone.label);
+const isResultMilestone=(milestone:ConferenceMilestone)=>/出分|最终决定|录用|审稿结果|结果通知|notification|decision|acceptance/i.test(milestone.label);
 export function timelineAxis(timeline:ConferenceTimeline,now:number,width=640){
  const start=beijingToday(now),future=timelineEvents(timeline,now),results=future.filter(event=>isResultMilestone(event.milestone));
  const lastResult=results.at(-1),end=Math.max(start+DAY,lastResult?.at||future.at(-1)?.at||start+30*DAY);

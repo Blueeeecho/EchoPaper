@@ -1,6 +1,6 @@
 import type {AssistantSettings} from './agent-types';
 export type ModelConfigPurpose='assistant'|'translation'|'connections';
-export type TranslationServiceKind='niutrans'|'baidu-translate'|'deepl'|'microsoft-translator'|'qwen-mt'|'siliconflow-translate'|'zhipu-translate'|'minimax-translate';
+export type TranslationServiceKind='niutrans'|'baidu-translate'|'deepl'|'microsoft-translator'|'qwen-mt'|'siliconflow-translate'|'zhipu-translate'|'minimax-translate'|'bilibili-translate'|'volcengine-translate';
 export interface ModelProvider {id:string;label:string;kind:'minimax'|'openai-compatible'|TranslationServiceKind;baseUrl:string;plan:string;auth:'bearer'|'none';enabled:boolean;includeUsage:boolean;passReasoning:boolean;appId?:string;region?:string;rateLimitGroup?:string;updatedAt?:string}
 export function isTranslationService(provider:Pick<ModelProvider,'kind'>):boolean{return !['minimax','openai-compatible'].includes(provider.kind);}
 /** Dedicated translation engines use contextWindow=0: they cannot enter a chat session. */

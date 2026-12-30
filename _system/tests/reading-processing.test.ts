@@ -428,6 +428,50 @@ test('completed jobs fast-path status queries without re-reading layout JSON',as
  }finally{fs.readFile=originalReadFile;}
 });
 
+test('progress polling skips the OCR and translation credential backends',async t=>{
+ const f=await fixture(t);
+ let checks=0;
+ f.providerRegistry.publicConfig=async()=>{checks++;return config;};
+ f.bilingual.engineOptions=async()=>{checks++;return engineOptions();};
+ for(let n=0;n<5;n++){
+  const progress=await f.app.inject('/api/workspace/bilingual/processing?ids=paper&summary=1');
+  assert.equal(progress.statusCode,200);
+  assert.equal(progress.json().choices,undefined);
+  assert.ok(progress.json().queue);
+ }
+ assert.equal(checks,0);
+ assert.ok((await f.status()).choices.engines.length);
+ assert.equal(checks,2);
+});
+
+test('a locked keychain pauses background processing until the user explicitly resumes it',async t=>{
+ const f=await fixture(t);
+ let calls=0;
+ const parse=f.bilingual.ensureLayout;
+ f.bilingual.ensureLayout=async()=>{
+  calls++;
+  throw new HttpError(403,'登录钥匙串需要授权，已保留原凭据。',{code:'credential_locked'},true);
+ };
+ f.resources.push(resource());
+ await f.service.tick();
+ const blocked=await f.status();
+ assert.equal(blocked.settings.enabled,false);
+ assert.equal(blocked.lockedService,'ocr');
+ assert.equal(blocked.statuses.paper.lockedService,'ocr');
+ assert.equal(blocked.statuses.paper.stage,'failed');
+ assert.equal(blocked.statuses.paper.retryAt,undefined);
+ assert.match(blocked.statuses.paper.error,/钥匙串/);
+ await f.service.tick();
+ assert.equal(calls,1);
+ f.bilingual.ensureLayout=parse;
+ const resume=await f.app.inject({method:'PUT',url:'/api/workspace/bilingual/processing',
+  payload:{expectedRevision:blocked.revision,enabled:true}});
+ assert.equal(resume.statusCode,200);
+ await f.service.tick();
+ assert.equal((await f.status()).lockedService,undefined);
+ assert.equal((await f.status()).statuses.paper.stage,'complete');
+});
+
 test('permanent 402 quota errors fail fast without retry and auto-pause the queue',async t=>{
  let calls=0;
  const f=await fixture(t,async()=>{calls++;throw new HttpError(502,'余额或额度不足',{upstreamStatus:402});});
@@ -442,4 +486,121 @@ test('permanent 402 quota errors fail fast without retry and auto-pause the queu
  const afterFirst=calls;
  await f.service.tick();
  assert.equal(calls,afterFirst);
+});
+
+
+test('429 with a provider delay keeps the queue enabled and resumes without user action',async t=>{
+ let limited=true;
+ const f=await fixture(t,async()=>{
+  if(limited)throw new HttpError(429,'翻译服务限流或额度不足，请检查账户后重试。',{upstreamStatus:429,retryAfterMs:90000});
+  return '恢复译文';
+ });
+ f.resources.push(resource());const now=Date.now();await f.service.tick();
+ const snap=await f.status();
+ assert.equal(snap.settings.enabled,true);assert.equal(snap.statuses.paper.stage,'queued');
+ assert.ok(snap.statuses.paper.retryAt>=now+90000);
+ limited=false;await f.service.tick();assert.equal((await f.status()).statuses.paper.stage,'queued');
+ t.mock.method(Date,'now',()=>now+95000);
+ await f.service.tick();assert.equal((await f.status()).statuses.paper.stage,'complete');
+ assert.equal(f.counts().parses,1);
+});
+
+test('an explicitly failed OCR 500 retries only the failed part and preserves accepted tasks',async t=>{
+ const f=await fixture(t),ensure=f.bilingual.ensureLayout;
+ let calls=0;
+ f.bilingual.ensureLayout=async(id,options)=>{
+  const cp=options.checkpoint;
+  if(++calls===1){
+   await cp.write(0,{state:'accepted',id:'resume-this'});
+   await cp.write(1,{state:'failed',id:'failed-part'});
+   throw new OcrResumeBlocked('AI Studio 解析失败：OCR服务请求失败，状态码 500');
+  }
+  assert.equal(cp.read(0).id,'resume-this');assert.equal(cp.read(1),undefined);
+  return ensure(id,options);
+ };
+ f.resources.push(resource());await f.service.tick();
+ const job=(await f.status()).statuses.paper;assert.equal(job.stage,'queued');
+ t.mock.method(Date,'now',()=>job.retryAt+1);await f.service.tick();
+ assert.equal((await f.status()).statuses.paper.stage,'complete');assert.equal(calls,2);
+});
+
+test('a translation HTTP 400 splits a paragraph once and saves only the complete result',async t=>{
+ let rejected=0;
+ const f=await fixture(t,async(_id,_source,text)=>{
+  if(text.length>=32){rejected++;throw new HttpError(502,'翻译服务返回 HTTP 400',{upstreamStatus:400});}
+  return '短段落译文';
+ });
+ f.resources.push(resource());await f.service.tick();
+ assert.ok(rejected>0);
+ const job=(await f.status()).statuses.paper;
+ assert.equal(job.stage,'complete');assert.equal(job.done,job.total);
+});
+
+test('an ambiguous OCR submission is never automatically sent again',async t=>{
+ const f=await fixture(t);let calls=0;
+ f.bilingual.ensureLayout=async(_id,options)=>{
+  calls++;await options.checkpoint.write(0,{state:'submitting'});
+  throw new OcrResumeBlocked('OCR 接单状态未知，HTTP 500');
+ };
+ f.resources.push(resource());await f.service.tick();await f.service.tick();
+ const job=(await f.status()).statuses.paper;
+ assert.equal(job.stage,'failed');assert.equal(job.retryAt,undefined);assert.equal(calls,1);
+});
+
+
+test('a previously exhausted rate limit is recovered once across restarts and respects pause',async t=>{
+ const f=await fixture(t);f.resources.push(resource());await f.service.close();
+ const pathToQueue=path.join(f.root,'workspace/reading-layout/_processing.json');
+ const read=async()=>JSON.parse(await fs.readFile(pathToQueue,'utf8'));
+ const old=await read();delete old.recoveredTransientFailures;
+ old.settings.enabled=false;old.seen.paper='hash1';
+ old.jobs.paper={resourceId:'paper',hash:'hash1',stage:'failed',error:'翻译服务限流或额度不足，请检查账户后重试。',attempts:1,done:6,total:10,appendix:false,pageCount:1};
+ await fs.writeFile(pathToQueue,JSON.stringify(old));
+ for(let i=0;i<2;i++){
+  const app=Fastify();let calls=0;
+  const service=await registerReadingProcessingRoutes(app,f.root,f.workspace,registry,f.bilingual,{intervalMs:100000,translate:async()=>{calls++;return '译文';}});
+  await app.ready();await service.tick();await app.close();
+  const saved=await read();assert.equal(calls,0);assert.equal(saved.settings.enabled,false);
+  assert.equal(saved.jobs.paper.stage,i===0?'queued':'failed');assert.equal(saved.jobs.paper.done,6);
+  saved.jobs.paper.stage='failed';await fs.writeFile(pathToQueue,JSON.stringify(saved));
+ }
+});
+
+test('persistent transient errors have a finite retry budget and stop scheduling',async t=>{
+ const f=await fixture(t,async()=>{throw new HttpError(502,'暂时不可用');});
+ let now=Date.now();t.mock.method(Date,'now',()=>now);f.resources.push(resource());
+ for(let i=1;i<=6;i++){
+  await f.service.tick();const job=(await f.status()).statuses.paper;
+  assert.equal(job.attempts,i);
+  if(i<6){assert.equal(job.stage,'queued');assert.ok(job.retryAt>now);now=job.retryAt+1;}
+  else{assert.equal(job.stage,'failed');assert.equal(job.retryAt,undefined);}
+ }
+ await f.service.tick();assert.equal((await f.status()).statuses.paper.attempts,6);
+});
+
+
+test('a long translation does not block another document whose retry becomes due', {timeout:5000},async t=>{
+ const f=await fixture(t);await f.service.close();
+ const file=path.join(f.root,'workspace/reading-layout/_processing.json');
+ const state=JSON.parse(await fs.readFile(file,'utf8'));
+ f.resources.push(resource(),resource('other','hash2'));
+ for(const r of f.resources){
+  state.seen[r.id]=r.hash;
+  state.jobs[r.id]={resourceId:r.id,hash:r.hash,stage:'queued',attempts:1,done:0,total:0,appendix:false,pageCount:0};
+ }
+ state.jobs.other.retryAt=Date.now()+650;
+ await fs.writeFile(file,JSON.stringify(state));
+ let release!:()=>void,started=false;
+ const blocked=new Promise<void>(resolve=>{release=resolve;});
+ const app=Fastify();
+ const service=await registerReadingProcessingRoutes(app,f.root,f.workspace,registry,f.bilingual,{translate:async id=>{
+  if(id==='paper'){started=true;await blocked;}
+  return '译文';
+ }});
+ await app.ready();
+ try{
+  const deadline=Date.now()+3000;
+  while(f.parseRequests.length<2&&Date.now()<deadline)await new Promise(resolve=>setTimeout(resolve,25));
+  assert.equal(started,true);assert.equal(f.parseRequests.length,2);
+ }finally{release();await service.close();await app.close();}
 });

@@ -1,0 +1,40 @@
+.card-notebook.reader-card-pane {
+  --r-text: var(--ep-text, #162336);
+  --r-text-2: var(--ep-text-2, #4c5e77);
+  --r-surface: var(--ep-surface, #fff);
+  --r-surface-2: var(--ep-surface-2, #f4f7fb);
+  --r-border: var(--ep-border, #dbe3ee);
+  --r-accent: var(--ep-accent, #2b5a8c);
+  padding: 0;
+  overflow: visible;
+  color: var(--r-text);
+}
+.card-notebook .reader-card-meta { padding: 0; border: none; background: transparent }
+.card-notebook .reader-card-actions { gap: 8px; margin: 0; flex-wrap: wrap }
+.card-notebook .reader-card-btn { height: 30px; padding: 0 10px; font-size: 12px; border-radius: 6px }
+.card-notebook .reader-card-btn.primary:hover:not(:disabled) { color: white; filter: brightness(.92) }
+.card-notebook-sections { display: flex; flex-wrap: wrap; gap: 2px; background: var(--r-surface-2); border-radius: 8px; padding: 3px }
+.card-notebook-sections button, .card-notebook-recovery button {
+  padding: 5px 11px; font-size: 13px; color: var(--r-text-2); background: transparent;
+  border: 0; border-radius: 6px; cursor: pointer;
+}
+.card-notebook-sections button[aria-pressed=true] {
+  color: var(--r-accent); background: var(--r-surface); font-weight: 600;
+  box-shadow: 0 1px 3px #16233618;
+}
+.card-notebook-sections button:hover, .card-notebook-recovery button:hover { color: var(--r-accent) }
+.card-notebook-state { margin-left: auto; color: var(--r-text-2); font-size: 12px }
+.card-notebook-help, .card-notebook-recovery {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 6px; color: var(--r-text-2); line-height: 1.65; font-size: 12px;
+}
+.card-notebook-recovery { justify-content: flex-end }
+.card-notebook-recovery button { font-size: 12px; padding: 0 5px }
+.card-notebook-conflict { padding: 12px; border: 1px solid var(--r-border); background: var(--r-surface-2); border-radius: 8px; font-size: 13px }
+.card-notebook-conflict p, .card-notebook-conflict details { margin: 6px 0 }
+.card-notebook-conflict summary { cursor: pointer; color: var(--r-accent) }
+.card-notebook-conflict pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 240px; overflow: auto }
+.card-notebook .reader-card-body { min-width: 0; flex: 1 0 auto }
+.card-notebook .reader-card-preview { padding: 8px 14px }
+.card-notebook .research-text-editor { border: 1px solid var(--r-border); border-radius: 9px; background: var(--r-surface) }
+.card-notebook .research-text-editor:focus-within { border-color: var(--r-accent) }

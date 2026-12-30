@@ -1,3 +1,4 @@
+import { workspaceLocal as localStorage, workspaceSession as sessionStorage } from './workspaceScope';
 /** Per-tab navigation and reading state. Never stores manuscript content or secrets. */
 export type WorkspaceView='writing'|'reviews'|'submissions'|'history'|'settings'|'backups';
 export interface WorkspaceSession{version:1;screen:'library'|'project';projectId:string;view:WorkspaceView;path:string;targetId:string;aiOpen:boolean;editorPercent:number}

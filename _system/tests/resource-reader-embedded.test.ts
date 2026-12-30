@@ -1,4 +1,4 @@
-import test from 'node:test';
+import test,{type TestContext} from 'node:test';
 import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
 import {fileURLToPath} from 'node:url';
@@ -52,7 +52,7 @@ test('appended quotations carry a paper title, physical page and source link',()
 test('embedded keyboard handling ignores the right-hand note editor',context=>{
  const effects:Array<()=>void|(()=>void)>=[],refs:Array<React.MutableRefObject<any>>=[];
  const hooks={...React,useEffect(effect:()=>void|(()=>void)){effects.push(effect);},useRef(value:any){const ref=React.useRef(value);refs.push(ref);return ref;}} as typeof React;
- const isolated=load(hooks);let closed=0,prevented=0,handler:((event:any)=>void)|undefined;
+ const isolated=load(hooks);let closed=0,prevented=0,stopped=0,handler:((event:any)=>void)|undefined;
  renderToStaticMarkup(React.createElement(isolated.default,{resource,onClose(){closed++;},embedded:true}));
  const NodeType=class NodeStub{};const inside=new NodeType(),outside=new NodeType();
  const originalNode=Object.getOwnPropertyDescriptor(globalThis,'Node');
@@ -63,9 +63,9 @@ test('embedded keyboard handling ignores the right-hand note editor',context=>{
  context.after(()=>{if(originalDocument)Object.defineProperty(globalThis,'document',originalDocument);else delete (globalThis as any).document;});
  refs.find(ref=>ref.current===null)!.current={contains:(node:unknown)=>node===inside};
  const keyboard=effects.find(effect=>effect.toString().includes('keydown'));assert.ok(keyboard);keyboard();assert.ok(handler);
- const event=(target:unknown,key:string)=>({target,key,metaKey:key==='s',ctrlKey:false,preventDefault(){prevented++;}});
+ const event=(target:unknown,key:string)=>({target,key,metaKey:key==='s',ctrlKey:false,preventDefault(){prevented++;},stopPropagation(){stopped++;}});
  handler(event(outside,'s'));handler(event(outside,'Escape'));assert.equal(prevented,0);assert.equal(closed,0);
- handler(event(inside,'s'));handler(event(inside,'Escape'));assert.equal(prevented,1);assert.equal(closed,1);
+ handler({...event(inside,'s'),isComposing:true});handler(event(inside,'s'));handler(event(inside,'Escape'));assert.equal(stopped,1);assert.equal(prevented,1);assert.equal(closed,1);
 });
 
 
@@ -122,7 +122,8 @@ test('a failed PDF can be reopened and selected text can be saved with translati
  const runEffect=(pattern:RegExp)=>{const effect=effects.find(item=>pattern.test(item.toString()));assert.ok(effect);return effect();};
 
  assert.match(render(),/正在加载 PDF/);
- const unload=runEffect(/loadReading/);
+ const unload=runEffect(/savedPosition/);
+ const stopReading=runEffect(/loadReading/);
  const stopFirst=runEffect(/loadSource/);
  const stopSettings=runEffect(/MODEL_CONFIG_EVENT/);
  await settle();
@@ -146,7 +147,94 @@ test('a failed PDF can be reopened and selected text can be saved with translati
  assert.equal(draft.document.notes[0].quote,'Synthetic excerpt');assert.equal(draft.document.notes[0].page,3);
  assert.equal(draft.document.notes[0].locationKind,'pdf-page');assert.equal(draft.document.notes[0].sourceHash,'current');
  assert.match(render(),/p\.3/);
- stopSecond?.();stopSettings?.();unload?.();
+ stopSecond?.();stopSettings?.();stopReading?.();unload?.();
+});
+
+function noteReader(context:TestContext){
+ context.mock.timers.enable({apis:['setTimeout']});
+ const states:any[]=[],refs:Array<{current:any}>=[],effects:Array<()=>void|(()=>void)>=[],nodes:Array<{tag:unknown;props:any}>=[];
+ let si=0,ri=0,closed=0,visible=true;
+ const hooks={...React,
+  useState(initial:any){const index=si++;if(!(index in states))states[index]=typeof initial==='function'?initial():initial;return[states[index],(next:any)=>{states[index]=typeof next==='function'?next(states[index]):next;}];},
+  useRef(initial:any){return refs[ri++]??=({current:initial});},
+  useEffect(effect:()=>void|(()=>void)){effects.push(effect);},
+ } as typeof React;
+ const fixture={...resource,name:'note.md',path:'note.md'};
+ const key=`echopaper-reading:${resource.id}`;
+ const isolated=load(hooks,(tag,props)=>nodes.push({tag,props}));
+ const render=()=>{si=0;ri=0;effects.length=0;nodes.length=0;return renderToStaticMarkup(React.createElement(isolated.default,{resource:fixture,visible,onClose(){closed++;}}));};
+ const stub=(name:string,value:unknown)=>{const original=Object.getOwnPropertyDescriptor(globalThis,name);Object.defineProperty(globalThis,name,{configurable:true,value});context.after(()=>{if(original)Object.defineProperty(globalThis,name,original);else Reflect.deleteProperty(globalThis,name);});};
+ const session=new Map<string,string>();
+ const doc={version:1,resourceId:resource.id,notes:[],content:'completely saved'};
+ stub('sessionStorage',{getItem:(name:string)=>session.get(name)??null,setItem:(name:string,value:string)=>session.set(name,value),removeItem:(name:string)=>session.delete(name)});
+ stub('localStorage',{getItem:(name:string)=>name==='echopaper-reader:prefs'?'{"tab":"notes","auto":false}':null});
+ const dom={fullscreenElement:null as any,exitFullscreen:async()=>{}};
+ stub('document',dom);
+ const gets={hash:'h0',document:doc};
+ let wait:Promise<void>|undefined;
+ const writes:Array<{request:{expectedHash:string;document:typeof doc};finish:(value:Response)=>void}>=[];
+ context.mock.method(globalThis,'fetch',(_url:string,init?:RequestInit)=>{
+  if(init?.method==='PUT')return new Promise<Response>(finish=>writes.push({request:JSON.parse(String(init.body)),finish}));
+  const response=Response.json(gets);
+  return Promise.resolve(wait).then(()=>response);
+ });
+ function effect(pattern:RegExp){const run=effects.find(fn=>pattern.test(fn.toString()));assert.ok(run);return run();}
+ const flush=()=>new Promise<void>(resolve=>setImmediate(resolve));
+ function input(text:string){render();const field=nodes.find(({props})=>props['aria-label']==='文档笔记');assert.ok(field);field.props.onChange(text);}
+ function click(label:string){render();const node=nodes.find(({tag,props})=>tag==='button'&&(props['aria-label']===label||props.children===label));assert.ok(node,label);node.props.onClick();}
+ function acknowledge(index:number){const sent=writes[index];gets.hash=`h${index+1}`;gets.document=sent.request.document;sent.finish(Response.json(gets));}
+
+ function value(){render();return nodes.find(({props})=>props['aria-label']==='文档笔记')?.props.value;}
+ let stop:void|(()=>void);
+ async function show(next=true){
+  stop?.();visible=next;render();stop=effect(/loadReading/);await flush();
+ }
+ render();const unload=effect(/savedPosition/);
+ context.after(()=>{stop?.();unload?.();});
+ return {session,key,doc,gets,writes,show,click,input,value,flush,render,acknowledge,closed:()=>closed,
+  hold(){let resume!:()=>void;wait=new Promise<void>(resolve=>{resume=resolve;});return resume;},
+ };
+}
+
+test('reopening a clean dock fetches current notes without reviving an acknowledged draft',async context=>{
+ const {session,key,doc,gets,writes,show,click,input,value,flush,render,acknowledge,closed}=noteReader(context);
+ session.set(key,JSON.stringify({hash:'old',document:{content:doc.content,notes:[],resourceId:resource.id,version:1}}));
+ await show();assert.equal(session.has(key),false,'identical content is clean even after a change in field order or hash');
+ click('返回上一页');await show(false);assert.equal(closed(),1);assert.equal(writes.length,0);assert.equal(session.has(key),false);
+ gets.hash='other-window';gets.document={...doc,content:'edited in the other window'};
+ await show();assert.equal(value(),gets.document.content);assert.doesNotMatch(render(),/未保存草稿|与服务器版本冲突/);
+ input('saved immediately');click('保存');assert.equal(writes[0].request.expectedHash,gets.hash);
+ acknowledge(0);await flush();context.mock.timers.tick(1800);
+ assert.equal(session.has(key),false);assert.equal(writes.length,1);
+ click('返回上一页');await show(false);await show();
+ assert.equal(value(),'saved immediately');assert.doesNotMatch(render(),/未保存草稿|与服务器版本冲突/);
+});
+
+test('a delayed refresh cannot overwrite a new edit, and returning during a save keeps later edits',async context=>{
+ const {session,key,doc,show,click,input,value,flush,render,acknowledge,closed,hold}=noteReader(context);
+ await show();await show(false);const resume=hold();await show();
+ input('first revision');resume();await flush();assert.equal(value(),'first revision');
+ click('返回上一页');input('edit during Return');acknowledge(0);await flush();
+ assert.equal(closed(),0);assert.match(render(),/笔记尚未保存/);
+ assert.deepEqual(JSON.parse(session.get(key)!),{document:{...doc,content:'edit during Return'},hash:'h1'});
+ click('保存并关闭');input('edit during modal save');acknowledge(1);await flush();
+ assert.equal(closed(),0);assert.equal(JSON.parse(session.get(key)!).hash,'h2');
+ click('保存并关闭');acknowledge(2);await flush();
+ assert.equal(session.has(key),false);assert.equal(closed(),1);
+});
+
+test('real conflicting drafts keep both versions and clearing one document leaves other resources untouched',async context=>{
+ const {session,key,doc,gets,writes,show,click,input,value,render,closed}=noteReader(context);
+ const mine={hash:'previous',document:{...doc,content:'my unsaved notes'}};
+ const other={hash:'paper-b',document:{...doc,resourceId:'paper-b',content:'other notes'}};
+ const second='echopaper-reading:paper-b';
+ session.set(key,JSON.stringify(mine));session.set(second,JSON.stringify(other));
+ await show();assert.equal(value(),mine.document.content);
+ assert.match(render(),/与服务器版本冲突/);assert.match(render(),/completely saved/);
+ context.mock.timers.tick(2000);assert.equal(writes.length,0);assert.deepEqual(JSON.parse(session.get(key)!),mine);
+ input('changed during conflict');click('返回上一页');click('放弃修改');context.mock.timers.tick(2000);
+ assert.equal(closed(),1);assert.equal(value(),gets.document.content);assert.equal(session.has(key),false);
+ assert.equal(writes.length,0);assert.deepEqual(JSON.parse(session.get(second)!),other);
 });
 
 test('closing saves the latest notes and never restores a clean, acknowledged, or discarded draft',async context=>{

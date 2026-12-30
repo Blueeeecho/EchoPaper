@@ -33,8 +33,5 @@
 .note-assistant-preview>:first-child{margin-top:0}
 .note-assistant-preview>:last-child{margin-bottom:0}
 .note-assistant-preview :is(h1,h2,h3){font-size:15px;line-height:1.5}
-.reader-notes-area>.research-text-editor{flex:1;min-height:0;overflow-y:auto}
-.reader-notes-area>.research-text-editor>.note-assistant{padding:4px 12px}
-.topic-idea-composer>.research-text-editor{align-self:stretch}
 .day-field .research-text-editor>.note-assistant{order:2}
 .day-field .note-assistant-bar{min-height:24px}

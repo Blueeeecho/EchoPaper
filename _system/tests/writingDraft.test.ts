@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readWritingDraft, storeWritingDraft, clearWritingDraft, sameSelection, selectionScope } from '../src/writingDraft';
-import { applyAcceptedChanges, reviewChanges, replaceSelectedText } from '../src/editReview';
+import { applyAcceptedChanges, reviewChanges } from '../src/editReview';
+import { replaceSelectedText } from '../src/selectionContext';
 const selection = {projectId:'fixture',path:'manuscript/main.tex',from:7,to:10,text:'old',documentText:'before old after'};
 function storageFixture() {
   const data = new Map<string,string>();

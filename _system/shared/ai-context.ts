@@ -1,7 +1,6 @@
 export interface AiMessage {id?:string;role:'user'|'assistant';content:string;reasoning_content?:string}
 export interface ContextCheckpoint {id:string;summary:string;throughMessageId:string;sourceFingerprint:string;messageCount:number;createdAt:string;model:string;beforeTokens:number;afterTokens:number;round:number}
 export interface ContextUsage {throughMessageId:string;fingerprint:string;model:string;tokens:number;checkpointId:string}
-export const CONTEXT_WINDOW=1_000_000;
 export const AUTO_COMPACT_RATIO=.7;
 export function validContextUsage(value:unknown):value is ContextUsage{if(!value||typeof value!=='object')return false;const u=value as ContextUsage;return typeof u.throughMessageId==='string'&&u.throughMessageId.length<=100&&typeof u.fingerprint==='string'&&/^[a-f0-9]{16}$/.test(u.fingerprint)&&typeof u.model==='string'&&u.model.length<=100&&typeof u.checkpointId==='string'&&u.checkpointId.length<=100&&Number.isSafeInteger(u.tokens)&&u.tokens>=0&&u.tokens<=1e9;}
 /** A local estimate, not a provider tokenizer. Actual usage remains separately visible. */

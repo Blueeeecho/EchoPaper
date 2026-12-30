@@ -104,7 +104,7 @@ const FORCE_ANCHORS:Record<KnowledgeEntityKind,Point>={
  metric:{x:395,y:0},
 };
 
-export function nodeRadius(node:Pick<GraphEngineNode,'kind'|'degree'|'refs'>):number{
+function nodeRadius(node:Pick<GraphEngineNode,'kind'|'degree'|'refs'>):number{
  if(node.kind==='paper')return 13+Math.min(5,Math.sqrt(node.degree)*1.4);
  return 8+Math.min(8,Math.sqrt(Math.max(1,node.refs.length))*2.1);
 }

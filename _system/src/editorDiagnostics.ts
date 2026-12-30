@@ -117,7 +117,7 @@ function baselineLabel(state: EditorState): string {
 function diagnosticMessage(view: EditorView, diagnostic: Diagnostic): HTMLElement {
  const result = document.createElement('div'); result.className = 'ep-diagnostic-message';
  const baseline = document.createElement('small'); baseline.className = 'ep-diagnostic-baseline'; baseline.textContent = baselineLabel(view.state);
- const message = document.createElement('span'); message.textContent = `${categories[diagnostic.category]} · ${severities[submissionSeverity(diagnostic)]}：${diagnostic.message}`;
+ const message = document.createElement('span'); message.textContent = `${categories[diagnostic.category]} · ${diagnostic.category==='placeholder'?'投稿前补齐':severities[submissionSeverity(diagnostic)]}：${diagnostic.message}`;
  result.append(baseline, message); return result;
 }
 /** A repeated SSE snapshot must not reset positions already mapped through edits. */
@@ -178,7 +178,7 @@ class DiagnosticMarker extends GutterMarker {
   button.className = `ep-diagnostic-marker ep-diagnostic-marker-${severity}`;
   const line = view.state.doc.lineAt(this.from).number;
   button.setAttribute('aria-label', `第 ${line} 行，${this.diagnostics.length} 条${severities[severity]}。${this.baseline}。按回车查看问题`);
-  button.title = `${this.baseline}\n${this.diagnostics.map(d => `${d.source} · ${severities[d.severity]}：${d.message}`).join('\n')}`;
+  button.title = `${this.baseline}\n${this.diagnostics.map(d => `${d.source} · ${d.markClass==='ep-diagnostic-placeholder'?'投稿前补齐':severities[d.severity]}：${d.message}`).join('\n')}`;
   const cancelHide = () => { if (this.hideTimer) clearTimeout(this.hideTimer); };
   const hide = () => { cancelHide(); view.dispatch({ effects: diagnosticTooltipEffect.of(null) }); };
   const scheduleHide = () => { cancelHide(); this.hideTimer = setTimeout(hide, 160); };

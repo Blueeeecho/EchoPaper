@@ -29,11 +29,16 @@ function harness<P>(compiled:string,props:P) {
   useMemo(compute:()=>unknown,next:unknown[]){const index=cursor++,previous=dependencies[index];if(!previous||next.some((value,position)=>!Object.is(value,previous[position]))){slots[index]=compute();dependencies[index]=next;}return slots[index];},
   useCallback(callback:unknown,next:unknown[]){return hooks.useMemo(()=>callback,next);},
   useId(){return hooks.useMemo(()=>'note-assistant-test',[]);},
+  useLayoutEffect(effect:()=>void|(()=>void),next?:unknown[]){hooks.useEffect(effect,next);},
   useEffect(effect:()=>void|(()=>void),next?:unknown[]){const index=cursor++,previous=dependencies[index];if(!next||!previous||next.some((value,position)=>!Object.is(value,previous[position]))){dependencies[index]=next;effects.push(()=>{cleanups[index]?.();cleanups[index]=effect();});}},
  };
  const loaded={exports:{} as {default:(props:P)=>Element}},require=createRequire(import.meta.url);
  new Function('require','module','exports',compiled)((name:string)=>name==='react'?hooks:require(name),loaded,loaded.exports);
- return {render(){cursor=0;const tree=loaded.exports.default(props),pending=effects;effects=[];pending.forEach(effect=>effect());return tree;},dispose(){cleanups.forEach(cleanup=>cleanup?.());}};
+ return {render(){cursor=0;const tree=loaded.exports.default(props),pending=effects;effects=[];
+  // Attach a panel before layout effects, as React does when committing refs.
+  const panel=all(tree,node=>node.props.role==='dialog'&&node.type==='section')[0]?.props.ref;
+  if(panel&&typeof panel==='object')panel.current??={querySelectorAll:()=>[],querySelector:()=>null,contains:()=>false,focus(){}};
+  pending.forEach(effect=>effect());return tree;},dispose(){cleanups.forEach(cleanup=>cleanup?.());}};
 }
 function all(node:React.ReactNode,predicate:(element:Element)=>boolean):Element[] {
  if(Array.isArray(node))return node.flatMap(child=>all(child,predicate));
@@ -91,10 +96,17 @@ test('disabled and suspended dialogs do not close through Escape or the backdrop
  const props:Parameters<typeof HubDialog>[0]={title:'备份与恢复',children:null,onClose(){closed++;},closeDisabled:true};
  const view=harness(modules[2],props);context.after(()=>{view.dispose();environment.restore();});let tree=view.render();
  assert.equal(button(tree,'关闭').props.disabled,true);
- for(const key of listeners.get('keydown')||[])key({key:'Escape'});
+ assert.equal(listeners.get('keydown')?.size,1);
+ for(const key of listeners.get('keydown')||[])key({key:'Escape',preventDefault(){}});
  tree.props.onMouseDown({target:tree,currentTarget:tree});assert.equal(closed,0);
  props.suspended=true;tree=view.render();assert.equal(tree.props.style.display,'none');assert.equal(listeners.get('keydown')?.size,0);
- props.suspended=false;props.closeDisabled=false;view.render();for(const key of listeners.get('keydown')||[])key({key:'Escape'});assert.equal(closed,1);
+ props.suspended=false;props.closeDisabled=false;view.render();
+ for(const key of listeners.get('keydown')||[]){
+  key({key:'Escape',isComposing:true});key({key:'Escape',keyCode:229});key({key:'Escape',defaultPrevented:true});
+  assert.equal(closed,0);
+  key({key:'Escape',preventDefault(){}});
+ }
+ assert.equal(closed,1);
 });
 
 test('unattached presentation materials survive leave and restore as a local draft',async context=>{

@@ -1,5 +1,4 @@
 import { diff, Change } from '@codemirror/merge';
-export interface EditSelection { projectId: string; path: string; from: number; to: number; text: string; documentText: string }
 export interface ReviewChange extends Change { edits: readonly Change[] }
 interface TextRange { from: number; to: number }
 
@@ -56,9 +55,4 @@ export function applyAcceptedChanges(before: string, after: string, changes: rea
     right = c.fromA;
   }
   return result;
-}
-export function replaceSelectedText(current: string, selection: EditSelection, replacement: string): string {
-  if (!Number.isSafeInteger(selection.from) || !Number.isSafeInteger(selection.to) || selection.from < 0 || selection.to < selection.from || selection.to > current.length) throw new Error('选区范围无效，请重新选择。');
-  if (current !== selection.documentText || current.slice(selection.from, selection.to) !== selection.text) throw new Error('源码已发生变化，已保留建议。请重新选择片段，避免覆盖后续修改。');
-  return current.slice(0, selection.from) + replacement + current.slice(selection.to);
 }

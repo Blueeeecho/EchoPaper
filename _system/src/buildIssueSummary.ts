@@ -18,6 +18,8 @@ export function buildStatusLabel(build?:Build):string{
  if(!build)return'尚未编译';
  if(build.status!=='succeeded')return({queued:'等待编译',running:'正在编译',failed:'编译失败',cancelled:'编译已取消'})[build.status];
  const count=issueCounts(build.diagnostics);
- const serious=count.error+count.reference+count.placeholder;
- return serious?`已生成 PDF · ${serious} 项严重问题`:count.warning?'已生成 PDF · 有警告':'编译成功';
+ const serious=count.error+count.reference;
+ const details=[serious&&`${serious} 项严重问题`,count.placeholder&&`${count.placeholder} 项待补内容`,
+   count.warning&&`${count.warning} 条警告`].filter(Boolean);
+ return details.length?`已生成 PDF · ${details.join(' · ')}`:'编译成功';
 }

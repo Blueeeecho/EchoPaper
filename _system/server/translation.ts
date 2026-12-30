@@ -48,9 +48,16 @@ export function registerUnifiedTranslationRoutes(app: FastifyInstance, workspace
     } catch (error) {
       if (signal.aborted || controller.signal.aborted) throw new HttpError(499, '翻译已停止。', { code: 'translation_cancelled' }, true);
       if (timeoutController.signal.aborted) throw new HttpError(504, '翻译等待超过 90 秒，请重试。', { code: 'translation_timeout' }, true);
+      if (error instanceof HttpError && error.extra?.code === 'credential_locked') throw error;
       const message = error instanceof HttpError && (error.expose || error.extra?.error === error.message)
         ? error.message : '翻译服务失败，请重试或检查翻译来源。';
-      throw new HttpError(error instanceof HttpError ? error.statusCode : 502, message, { code: 'translation_upstream_error' }, true);
+      // Only the scheduler needs the numeric provider hints. Keep the HTTP diagnostic body unchanged.
+      const hints = error instanceof HttpError ? error.extra : undefined;
+      throw new HttpError(error instanceof HttpError ? error.statusCode : 502, message, {
+        code: 'translation_upstream_error',
+        ...(typeof hints?.upstreamStatus === 'number' ? { upstreamStatus: hints.upstreamStatus } : {}),
+        ...(typeof hints?.retryAfterMs === 'number' ? { retryAfterMs: hints.retryAfterMs } : {}),
+      }, true);
     } finally {
       clearTimeout(timer);
       controller.abort();

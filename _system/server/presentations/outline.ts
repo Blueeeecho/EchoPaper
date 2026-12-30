@@ -3,9 +3,8 @@ import { randomUUID } from 'node:crypto';
 import type { PresentationBlock, PresentationCheck, PresentationDocument, PresentationSlide } from '../../shared/presentation-types';
 import type { ProviderRegistry } from '../model-providers';
 import type { AiOptions } from '../ai';
-import { createAgentModelGateway, checkAbort } from '../agents/model-gateway';
+import { createAgentModelGateway, checkAbort, isContextWindowError } from '../agents/model-gateway';
 import { isTranslationService } from '../../shared/model-providers';
-import { estimateTokens } from '../../shared/ai-context';
 import { HttpError } from '../security';
 import { parseModelSlides } from './schema';
 import { ensureFonts, layoutSlide, LayoutOverflowError } from './layout';
@@ -105,16 +104,29 @@ function splitSlideBlocks(slide: PresentationSlide, fits: (slide: PresentationSl
  return pages;
 }
 
-export async function generateOutline(document:PresentationDocument,options:{registry:ProviderRegistry;ai?:AiOptions;signal:AbortSignal;instruction?:string;slideId?:string;onUsage:(tokens:number,estimated:boolean)=>void;onDiagnostic?:(value:{text:string;finishReason:string;stage:string})=>Promise<void>}):Promise<PreparedOutline>{
- if(!document.sources.length)throw new HttpError(400,'请先选择至少一份材料；也可以创建手动大纲。');const{data}=await options.registry.read(),settings=data.assistant,role=settings.roles.find(r=>r.id==='coordinator'&&r.enabled),modelId=role?.modelId??settings.defaultModelId,model=data.models.find(m=>m.id===modelId&&m.enabled&&settings.modelIds.includes(m.id)),provider=data.providers.find(p=>p.id===model?.providerId&&p.enabled);if(!role||!model||!provider||isTranslationService(provider))throw new HttpError(400,'请先在 AI 助手设置中选择已启用的默认模型。');
+export async function resolvePresentationModel(registry: ProviderRegistry, requested: unknown) {
+ const {data}=await registry.read();
+ const assistant=data.assistant;
+ const coordinator=assistant.roles.find(role=>role.id==='coordinator'&&role.enabled);
+ const modelId=requested===undefined ? coordinator?.modelId ?? assistant.defaultModelId : requested;
+ const model=data.models.find(entry=>entry.id===modelId&&entry.enabled&&assistant.modelIds.includes(entry.id));
+ const provider=data.providers.find(entry=>entry.id===model?.providerId&&entry.enabled);
+ if(!model||!provider||isTranslationService(provider))throw new HttpError(400,'请选择已启用的助手模型。模型列表可在助手设置中管理。');
+ return {model,provider};
+}
+
+export async function generateOutline(document:PresentationDocument,options:{registry:ProviderRegistry;selection:Awaited<ReturnType<typeof resolvePresentationModel>>;ai?:AiOptions;signal:AbortSignal;instruction?:string;slideId?:string;onUsage:(tokens:number,estimated:boolean)=>void;onDiagnostic?:(value:{text:string;finishReason:string;stage:string})=>Promise<void>}):Promise<PreparedOutline>{
+ if(!document.sources.length)throw new HttpError(400,'请先选择至少一份材料；也可以创建手动大纲。');
+ const {model,provider}=options.selection;
  if(document.sources.some(s=>s.kind==='paper'&&/\\(?:input|include)\s*\{/.test(s.text.replace(/(?<!\\)%[^\n]*/g,''))))throw new HttpError(400,'论文材料快照只含入口、章节尚未展开；请移除该材料并重新选择论文，或上传完整 PDF。未调用模型。');
- const user=JSON.stringify({title:document.title,language:document.language,notesLanguage:document.notesLanguage,preserveExamples:document.preserveExamples,targetSlides:options.slideId?1:document.targetSlides,durationMinutes:document.durationMinutes,sources:document.sources,...(options.slideId?{task:'Regenerate exactly this one slide; keep its id and section.',slide:document.slides.find(s=>s.id===options.slideId),instruction:options.instruction}:{})});const estimated=estimateTokens(instruction+user);if(estimated>model.contextWindow-8000)throw new HttpError(413,'所选材料超过助手模型上下文窗口，请减少材料或改用更大窗口的模型。');
+ const user=JSON.stringify({title:document.title,language:document.language,notesLanguage:document.notesLanguage,preserveExamples:document.preserveExamples,targetSlides:options.slideId?1:document.targetSlides,durationMinutes:document.durationMinutes,sources:document.sources,...(options.slideId?{task:'Regenerate exactly this one slide; keep its id and section.',slide:document.slides.find(s=>s.id===options.slideId),instruction:options.instruction}:{})});
  const gateway=createAgentModelGateway(options.registry,options.ai);let diagnostic={text:'',finishReason:'',stage:'transport'};
  try {
  const answer=await gateway({projectId:'presentation:'+document.id,provider,model,messages:[{role:'system',content:instruction},{role:'user',content:user}],tools:[],signal:options.signal,onDiagnostic:value=>{diagnostic={...diagnostic,...value};},onReserve:()=>{},onSettled:options.onUsage});checkAbort(options.signal);
  diagnostic.stage='json';const parsed=parseOutlineJson(answer.text);diagnostic.stage='schema';return prepareModelOutline(parsed,document,options.slideId);
  }catch(error){
   await options.onDiagnostic?.(diagnostic);
+  if(isContextWindowError(error))throw new HttpError(413,`材料超出 ${model.label} 的上下文容量。请选择更大窗口的模型或减少材料后重试。`);
   if(diagnostic.finishReason==='length')throw Error('模型输出达到长度上限。请减少目标页数或材料后重试，或创建手动大纲。');
   throw error;
  }

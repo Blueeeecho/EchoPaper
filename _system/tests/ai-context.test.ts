@@ -1,6 +1,6 @@
 import test from'node:test';
 import assert from'node:assert/strict';
-import{chatMessages,contextFingerprint,contextMeter,estimateTokens,messageTokens,resolveContext,type AiMessage,type ContextCheckpoint}from'../shared/ai-context';
+import{chatMessages,contextFingerprint,contextMeter,estimateTokens,messageTokens,resolveContext,type AiMessage}from'../shared/ai-context';
 import{compactContext}from'../server/ai-compact';
 import type{Completion}from'../server/ai-completion';
 const model='MiniMax-M3.1-Flash';

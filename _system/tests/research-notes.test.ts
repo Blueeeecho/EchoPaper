@@ -202,7 +202,7 @@ test('ideation notes are independent Markdown documents with heading names and t
 
 test('ideation uses its own section, retains stale drafts on conflict and rejects archived writes',async()=>{
  const f=await fixture();try{
-  const topic=await f.call('PATCH',`/api/workspace/topics/${f.topic.id}`,{expectedRevision:f.topic.revision,experimentPlan:'方案原文',resultSummary:'结果原文'});
+  await f.call('PATCH',`/api/workspace/topics/${f.topic.id}`,{expectedRevision:f.topic.revision,experimentPlan:'方案原文',resultSummary:'结果原文'});
   const note=await f.create('shared-request','ideation'),experiment=await f.create('shared-request','experiments');
   assert.notEqual(note.id,experiment.id);assert.equal(note.filename,experiment.filename);
   await f.call('GET',f.url('experiments',note.id),undefined,404);await f.call('GET',f.url('ideation',experiment.id),undefined,404);
@@ -319,4 +319,54 @@ test('simultaneous deletion retries create one recoverable operation and stale c
   assert.deepEqual((await f.call('GET',f.url('ideation'))).notes,[]);
   const next=await f.create('next-create','ideation');assert.notEqual(next.filename,note.filename);
  }finally{await f.close();}
+});
+
+test('custom titles and pins persist independently of content, reindexing, order and recovery',async()=>{
+ const f=await fixture();
+ try{
+  const a=await f.create(),b=await f.create(),c=await f.create();
+  const url=f.url('experiments',a.id);
+  const expected={expectedHash:a.hash,expectedMetadataRevision:a.metadataRevision};
+  const patch=await f.call('PATCH',url,{...expected,title:'  关键对照  ',pinned:true});
+  assert.equal(patch.name,'关键对照');assert.equal(patch.pinned,true);
+  for(const key of ['id','path','filename','updatedAt','content','hash'])assert.equal(patch[key],a[key]);
+  assert.equal((await f.call('GET','/api/workspace/resources/'+a.id)).title,patch.name);
+  const order=async()=> (await f.call('GET',f.url())).notes.map((n:any)=>n.id);
+  assert.deepEqual(await order(),[a.id,c.id,b.id]);
+  const stale=await f.call('PATCH',url,{...expected,pinned:false},409);
+  assert.equal(stale.current.name,patch.name);
+  const edited=await f.call('PUT',url,{expectedHash:a.hash,content:'# 内容标题\n\n==关键发现=='});
+  assert.equal(edited.name,patch.name);assert.equal(edited.pinned,true);
+  await f.call('PATCH',url,{expectedHash:a.hash,expectedMetadataRevision:1,pinned:false},409);
+  const deletion=await f.call('DELETE',url,{expectedHash:edited.hash,requestId:randomUUID()});
+  const restored=await f.call('POST',f.url()+'/trash/'+deletion.deletion.id+'/restore',{expectedHash:edited.hash});
+  assert.equal(restored.name,patch.name);assert.equal(restored.pinned,true);
+  const unpinned=await f.call('PATCH',url,{expectedHash:edited.hash,expectedMetadataRevision:restored.metadataRevision,pinned:false});
+  assert.equal(unpinned.name,patch.name);assert.deepEqual(await order(),[c.id,b.id,a.id]);
+ }finally{await f.close();}
+});
+
+test('note metadata supports automatic titles, section-local legacy notes, validation and restart',async()=>{
+ const f=await fixture();const reopened=Fastify();
+ try{
+  await f.call('PATCH','/api/workspace/topics/'+f.topic.id,{expectedRevision:f.topic.revision,experimentPlan:'计划',resultSummary:'结论'});
+  const note=await f.create(randomUUID(),'ideation'),url=f.url('ideation',note.id);
+  const initial={expectedHash:note.hash,expectedMetadataRevision:0};
+  for(const invalid of [{title:' '},{title:'a\nb'},{title:'a'.repeat(301)},{pinned:'true'},{}])await f.call('PATCH',url,{...initial,...invalid},400);
+  await f.call('PATCH',url,{...initial,title:'独立命名'});
+  const edited=await f.call('PUT',url,{expectedHash:note.hash,content:'# ==自动=={.green}==标题=='});
+  assert.equal(edited.name,'独立命名');
+  const reset=await f.call('PATCH',url,{expectedHash:edited.hash,expectedMetadataRevision:1,title:null});
+  assert.equal(reset.name,'自动标题');
+  const overview=f.url('experiments','overview');
+  await f.call('PATCH',overview,{expectedHash:hash('计划'),expectedMetadataRevision:0,title:'旧版计划',pinned:true});
+  assert.equal((await f.call('GET',f.url('results','overview'))).pinned,false);
+  await f.service.close();await f.app.close();
+  const service=await registerWorkspaceRoutes(reopened,f.root,{watch:false});
+  try{
+   const previous=(await reopened.inject(overview)).json();
+   assert.equal(previous.name,'旧版计划');assert.equal(previous.pinned,true);assert.equal(previous.content,'计划');
+   assert.equal((await reopened.inject(url)).json().name,'自动标题');
+  }finally{await service.close();}
+ }finally{await reopened.close();await fs.rm(f.directory,{recursive:true,force:true});}
 });

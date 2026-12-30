@@ -1,3 +1,4 @@
+import { workspaceLocal as localStorage } from '../workspaceScope';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Bold, Highlighter, Italic, MessageSquarePlus, MessageSquareText, X, Trash2, Check } from 'lucide-react';

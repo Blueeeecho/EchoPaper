@@ -1,31 +1,67 @@
+import { internalRoot,isPortable,paperContainer,paperIds,snapshotPaperDirectories,topicDirectories } from './layout.ts';
+import { withManuscriptTitle } from './manuscript-title.ts';
 import {RESEARCH_BASIS_TEMPLATE} from '../shared/research-basis.ts';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { CompileTarget, DeadlineSource, Project, Stage } from '../shared/types.ts';
 import { STAGES, LEGACY_STAGES, normalizeStage } from '../shared/types.ts';
 import { validateDeadlineConfiguration, validLegacyDeadline } from '../shared/deadline.ts';
 import { HttpError, assertNoSymlinks, projectId, relativePath, registeredRoot } from './security.ts';
-import { readJson, withLock, writeJson, withProjectMutation } from './storage.ts';
-import { checkpoint, history, initializeGit } from './history.ts';
+import { hash, readJson, withLock, writeJson, withProjectMutation } from './storage.ts';
+import { checkpoint, ensureInitialCheckpoint } from './history.ts';
 
-export async function getProject(workspaceRoot: string, id: string): Promise<Project> { const project=await readJson<Project>(path.join(await registeredRoot(workspaceRoot, id), 'project.json')); return {...project,stage:normalizeStage(project.stage)}; }
-async function latestSourceChange(root:string,baseline:string):Promise<string>{
- let latest=Date.parse(baseline)||0;
- async function walk(directory:string){for(const entry of await fs.readdir(directory,{withFileTypes:true}).catch(()=>[])){if(entry.name.startsWith('.')||['build','submissions','node_modules'].includes(entry.name))continue;const file=path.join(directory,entry.name);if(entry.isDirectory())await walk(file);else if(entry.isFile())latest=Math.max(latest,(await fs.stat(file)).mtimeMs);}}
- for(const directory of ['manuscript','notes','reviews'])await walk(path.join(root,directory));return new Date(latest).toISOString();
+async function readSettings(root: string): Promise<Project> {
+  const project = await readJson<Project>(path.join(root, 'project.json'));
+  return {...project, stage:normalizeStage(project.stage)};
 }
-export async function listProjects(workspaceRoot: string): Promise<Project[]> {
-  const papers = path.join(workspaceRoot, 'papers'); await fs.mkdir(papers, { recursive: true });
+export async function getProject(workspaceRoot: string, id: string): Promise<Project> {
+  const root = await registeredRoot(workspaceRoot, id);
+  return withManuscriptTitle(root, await readSettings(root));
+}
+async function latestSourceChange(root: string, baseline: string): Promise<string> {
+  let latest = Date.parse(baseline) || 0;
+  const directories = ['manuscript', 'notes', 'reviews'].map(name => path.join(root, name));
+  for (let i = 0; i < directories.length; i++) {
+    const directory = directories[i];
+    if (!(await fs.lstat(directory).catch(() => null))?.isDirectory()) continue;
+    const entries = await fs.readdir(directory, {withFileTypes: true}).catch(() => []);
+    const files: string[] = [];
+    for (const entry of entries) {
+      if (entry.name.startsWith('.') || ['build', 'submissions', 'node_modules'].includes(entry.name)) continue;
+      if (entry.isDirectory()) directories.push(path.join(directory, entry.name));
+      else if (entry.isFile()) files.push(path.join(directory, entry.name));
+    }
+    // A large figure directory must not enqueue an unbounded number of filesystem requests.
+    for (let start = 0; start < files.length; start += 16) {
+      const stats = await Promise.all(files.slice(start, start + 16).map(file => fs.lstat(file).catch(error => {
+        if (error.code !== 'ENOENT') throw error;
+        return null; // A concurrent rename or removal is normal while editing.
+      })));
+      for (const stat of stats) if (stat?.isFile()) latest = Math.max(latest, stat.mtimeMs);
+    }
+  }
+  return new Date(latest).toISOString();
+}
+export async function listProjects(workspaceRoot: string, paperId?: string): Promise<Project[]> {
   const projects: Project[] = [];
-  for (const entry of await fs.readdir(papers, { withFileTypes: true })) {
-    if (!entry.isDirectory() || entry.isSymbolicLink() || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(entry.name)) continue;
+  const {ids:registered,open}=await snapshotPaperDirectories(workspaceRoot);
+  // Validate a direct link against the same registry as the directory. Work on that paper only.
+  const ids=paperId===undefined?registered:registered.filter(id=>id===paperId);
+  const readProject = async (id: string) => {
     try {
-      const root = await registeredRoot(workspaceRoot, entry.name);
-      const project = await getProject(workspaceRoot, entry.name);
-      if (project.id !== entry.name) continue;
-      if (!(await history(root)).length) await checkpoint(root, '接入工作台：原始版本');
-      project.lastEditedAt=await latestSourceChange(root,project.updatedAt);projects.push(project);
-    } catch (error) { if ((error as HttpError).statusCode === 404 || error instanceof SyntaxError) continue; throw error; }
+      const root = await open(id);
+      const project = await withManuscriptTitle(root, await readSettings(root));
+      if (project.id !== id) return;
+      await ensureInitialCheckpoint(root);
+      project.lastEditedAt = await latestSourceChange(root, project.updatedAt);
+      return project;
+    } catch (error) { if ((error as HttpError).statusCode === 404 || error instanceof SyntaxError) return; throw error; }
+  };
+  // Limit concurrent Git processes and retain discovery order for equal timestamps.
+  for (let start = 0; start < ids.length; start += 4) {
+    const batch = await Promise.all(ids.slice(start, start + 4).map(readProject));
+    for (const project of batch) if (project) projects.push(project);
   }
   return projects.sort((a,b) => b.updatedAt.localeCompare(a.updatedAt));
 }
@@ -64,14 +100,18 @@ function validateDeadlineSource(value: unknown): DeadlineSource {
   return result;
 }
 export async function patchProject(workspaceRoot: string, id: string, patch: Partial<Project> & { expectedUpdatedAt?: string }): Promise<Project> {
-  return withProjectMutation(path.join(workspaceRoot,'papers',id), () => withLock(`project:${id}`, async () => {
-    const root = await registeredRoot(workspaceRoot, id); const current = await getProject(workspaceRoot, id);
+  return withProjectMutation(await registeredRoot(workspaceRoot,id), () => withLock(`project:${id}`, async () => {
+    const root = await registeredRoot(workspaceRoot, id); const current = await readSettings(root);
     if (patch.expectedUpdatedAt !== undefined) {
       if (typeof patch.expectedUpdatedAt !== 'string' || patch.expectedUpdatedAt.length > 80) throw new HttpError(400, '项目设置版本无效。');
-      if (patch.expectedUpdatedAt !== current.updatedAt) throw new HttpError(409, '项目设置已被其他窗口修改，当前表单已保留。请比较最新设置后重试。', {current});
+      if (patch.expectedUpdatedAt !== current.updatedAt) throw new HttpError(409, '项目设置已被其他窗口修改，当前表单已保留。请比较最新设置后重试。', {current:await withManuscriptTitle(root,current)});
     }
     const previousDeadlineAt = current.deadlineAt, previousTimezone = current.deadlineTimezone, previousVenue = current.venue;
     if (patch.title !== undefined) { current.title = stringValue(patch.title, '标题', 1000).trim(); if (!current.title) throw new HttpError(400, '标题不能为空。'); }
+    if (patch.titleMode !== undefined) {
+      if (patch.titleMode !== 'auto' && patch.titleMode !== 'custom') throw new HttpError(400, '项目名称来源无效。');
+      current.titleMode = patch.titleMode;
+    } else if (patch.title !== undefined) current.titleMode = 'custom';
     if (patch.venue !== undefined) current.venue = stringValue(patch.venue, '会议或期刊', 200);
     try {
       if (patch.deadlineAt !== undefined || patch.deadlineTimezone !== undefined) {
@@ -101,17 +141,39 @@ export async function patchProject(workspaceRoot: string, id: string, patch: Par
     for(const key of ['archived','trashed'] as const)if(patch[key]!==undefined){if(typeof patch[key]!=='boolean')throw new HttpError(400,'项目管理状态无效。');current[key]=patch[key];}
     if (patch.autoCompile !== undefined) { if (typeof patch.autoCompile !== 'boolean') throw new HttpError(400, '自动编译设置无效。'); current.autoCompile = patch.autoCompile; }
     if (patch.targets !== undefined) { current.targets = validateTargets(patch.targets); for (const target of current.targets) await assertNoSymlinks(root, target.main, true); }
-    current.updatedAt = new Date(Math.max(Date.now(), Number.isFinite(Date.parse(current.updatedAt)) ? Date.parse(current.updatedAt) + 1 : 0)).toISOString(); await writeJson(path.join(root, 'project.json'), current); return current;
+    current.updatedAt = new Date(Math.max(Date.now(), Number.isFinite(Date.parse(current.updatedAt)) ? Date.parse(current.updatedAt) + 1 : 0)).toISOString(); await writeJson(path.join(root, 'project.json'), current); return withManuscriptTitle(root, current);
   }));
 }
 export async function appendTarget(workspaceRoot: string, id: string, target: CompileTarget): Promise<void> {
   await withLock(`project:${id}`, async () => {
-    const root = await registeredRoot(workspaceRoot,id); const project = await getProject(workspaceRoot,id);
+    const root = await registeredRoot(workspaceRoot,id); const project = await readSettings(root);
     project.targets = validateTargets([...project.targets,target]);
     await assertNoSymlinks(root,target.main,true);
     project.updatedAt = new Date(Math.max(Date.now(), Number.isFinite(Date.parse(project.updatedAt)) ? Date.parse(project.updatedAt) + 1 : 0)).toISOString(); await writeJson(path.join(root,'project.json'),project);
   });
 }
+// Portable workspaces keep their own seed. Only replace a known, untouched single-file
+// starter when creating a new paper, without rewriting any workspace or imported files.
+const previousStarters = new Map([
+  ['english', 'c42e39b430551cda2ca8f51715ebbf7a9c769072de9598aa893f02a1cc63046b'],
+  ['chinese', '4fb592169b621820cea8d5345f81e5fe92a35027d1d5b9e1738977826e43a50f'],
+]);
+
+async function sourceTemplate(workspaceRoot: string, name: string): Promise<string> {
+  const relative = 'shared/templates/' + name;
+  const folder = await assertNoSymlinks(internalRoot(workspaceRoot), relative);
+  const fingerprint = previousStarters.get(name);
+  if (!fingerprint) return folder;
+  const entries = (await fs.readdir(folder)).filter(entry => entry !== '.DS_Store');
+  if (entries.length !== 1 || entries[0] !== 'main.tex') return folder;
+  const file = await assertNoSymlinks(folder, 'main.tex');
+  const stat = await fs.lstat(file);
+  if (!stat.isFile() || stat.size > 1024) return folder;
+  const text = (await fs.readFile(file, 'utf8')).replace(/\r\n/g, '\n');
+  if (hash(text) !== fingerprint) return folder;
+  return assertNoSymlinks(fileURLToPath(new URL('../../', import.meta.url)), relative);
+}
+
 async function safeCopy(source: string, destination: string): Promise<void> {
   await fs.mkdir(destination, { recursive: true });
   for (const entry of await fs.readdir(source, { withFileTypes: true })) {
@@ -127,32 +189,61 @@ async function findMain(root: string): Promise<string> {
   async function walk(dir: string, prefix = '') { for (const entry of await fs.readdir(dir, { withFileTypes: true })) { const rel = prefix ? `${prefix}/${entry.name}` : entry.name; if (entry.isDirectory()) await walk(path.join(dir, entry.name), rel); else if (entry.name === 'main.tex') found.push(rel); } }
   await walk(root); if (found.length !== 1) throw new HttpError(400, found.length ? '导入目录中有多个 main.tex，请选择更具体的源码目录。' : '导入目录中没有 main.tex。'); return found[0];
 }
-export async function createProject(workspaceRoot: string, body: { id?: string; title?: string; template?: string; importPath?: string }, imported?:{source:string;main:string;beforePublish?:(root:string)=>Promise<void>}): Promise<Project> {
+export interface PaperOwner {
+  topics():{id:string;title:string;paperIds:string[];archived?:boolean}[];
+  createTopic(input:{title:string}):Promise<{id:string}>;
+  linkCreatedPaper(paperId:string,topicId:string):Promise<unknown>;
+}
+export interface NewPaper {id?:string;title?:string;template?:string;importPath?:string;topicId?:string}
+export async function createProject(workspaceRoot:string, body:NewPaper,
+    imported?:{source:string;main:string;beforePublish?:(root:string)=>Promise<void>},owner?:PaperOwner,newTopicTitle?:string):Promise<Project> {
   const id = projectId(body.id); const title = stringValue(body.title, '标题').trim(); if (!title) throw new HttpError(400, '请输入文章标题。');
-  return withLock(`create:${id}`, async () => {
-    const papers = path.join(workspaceRoot, 'papers'); await fs.mkdir(papers, { recursive: true }); await assertNoSymlinks(workspaceRoot, 'papers');
-    const finalRoot = path.join(papers, id); if (await fs.lstat(finalRoot).then(() => true).catch(() => false)) throw new HttpError(409, '项目编号已存在。');
+  return withLock(`create:${workspaceRoot}:${id.toLowerCase()}`, async () => {
+    const portable = isPortable(workspaceRoot);
+    if ((await paperIds(workspaceRoot)).some(existing=>existing.toLowerCase()===id.toLowerCase())) throw new HttpError(409,'项目编号已存在。');
+    if (body.topicId && owner && !owner.topics().some(t=>t.id===body.topicId && !t.archived))
+      throw new HttpError(400,'当前科研项目不存在或已归档。');
     let source: string;
     if(imported){source=imported.source;await assertNoSymlinks(source);}else if (body.importPath) {
       source = path.resolve(workspaceRoot, stringValue(body.importPath, '导入目录', 2000));
       const rel = path.relative(workspaceRoot, source).split(path.sep).join('/');
-      if (!rel || rel.startsWith('../') || path.isAbsolute(rel) || ['papers','_system','archive','shared'].includes(rel.split('/')[0])) throw new HttpError(400, '请将待导入源码放在工作台根目录下的独立目录中，不能导入系统、归档或已有项目。');
+      if (!rel || rel.startsWith('../') || path.isAbsolute(rel) || ['papers','_system','archive','shared','workspace','materials','backups','.echopaper','共享文献'].includes(rel.split('/')[0]) || (portable && [...topicDirectories(workspaceRoot).values()].some(dir=>dir===source||source.startsWith(dir+path.sep)))) throw new HttpError(400, '请将待导入源码放在工作台根目录下的独立目录中，不能导入系统、归档或已有项目。');
       await assertNoSymlinks(workspaceRoot, rel); if (!(await fs.stat(source)).isDirectory()) throw new HttpError(400, '请选择源码目录。');
     } else {
       const template = body.template ?? 'english'; if (!['english','chinese','empty'].includes(template)) throw new HttpError(400, '模板无效。');
-      source = path.join(workspaceRoot, 'shared', 'templates', template);
+      source = await sourceTemplate(workspaceRoot, template);
     }
-    let created = false;const root=await fs.mkdtemp(path.join(papers,'.create-'));
+    const staging=portable ? internalRoot(workspaceRoot) : await paperContainer(workspaceRoot);
+    let created = false;const root=await fs.mkdtemp(path.join(staging,'.create-'));
     try {
       created = true;
       for (const folder of ['manuscript','notes','literature','reviews','submissions','build']) await fs.mkdir(path.join(root, folder), { recursive: true });
-      await safeCopy(source, path.join(root, 'manuscript')); const main = imported?relativePath(imported.main):await findMain(path.join(root, 'manuscript'));await assertNoSymlinks(root,`manuscript/${main}`);
+      await safeCopy(source, path.join(root, 'manuscript'));
+      // Git cannot keep an empty directory. Only prepare it for the built-in numbered templates.
+      if (!imported && !body.importPath && previousStarters.has(body.template ?? 'english')
+          && (await fs.lstat(path.join(root, 'manuscript', 'tex', '0_Abstract.tex')).catch(() => undefined))?.isFile()) {
+        await fs.mkdir(path.join(root, 'manuscript', 'tab_and_fig'), { recursive: true });
+      }
+      const main = imported?relativePath(imported.main):await findMain(path.join(root, 'manuscript'));await assertNoSymlinks(root,`manuscript/${main}`);
       const now = new Date().toISOString(); const result: Project = { schemaVersion: 1, id, title, stage: 'writing', venue: '', deadline: '', targets: [{ id: 'main', label: '主论文', main: `manuscript/${main}` }], autoCompile: false, createdAt: now, updatedAt: now };
       await writeJson(path.join(root, 'project.json'), result);
       await fs.writeFile(path.join(root, 'notes', 'writing.md'), '# 写作记录\n\n在这里记录目标、待办、证据和本轮修改。\n');
       await fs.writeFile(path.join(root, 'notes', 'research-basis.md'), RESEARCH_BASIS_TEMPLATE, {flag:'wx'});
       await imported?.beforePublish?.(root);
-      await checkpoint(root, imported?'导入 ZIP 源码（原始包已备份）':body.importPath ? '导入本地源码（原目录保留）' : '从模板创建论文');if(await fs.lstat(finalRoot).then(()=>true).catch(()=>false))throw new HttpError(409,'项目编号已存在。');await fs.rename(root,finalRoot);created=false;return result;
+      await checkpoint(root, imported?'导入 ZIP 源码（原始包已备份）':body.importPath ? '导入本地源码（原目录保留）' : '从模板创建论文');
+      // Stage and validate the template before creating any requested topic.
+      // Legacy workspaces use the same catalog link but retain papers/<id>.
+      const topicId=body.topicId || (portable || newTopicTitle ? (await owner?.createTopic({title:newTopicTitle || title}))?.id : undefined);
+      const papers=await paperContainer(workspaceRoot,topicId);
+      const finalRoot=path.join(papers,id);
+      if(await fs.lstat(finalRoot).then(()=>true).catch(()=>false)) throw new HttpError(409,'项目编号已存在。');
+      await fs.rename(root,finalRoot);
+      created=false;
+      if (topicId && owner) {
+        try { await owner.linkCreatedPaper(id,topicId); }
+        catch { throw new HttpError(409,'论文已保存，但科研项目关联未完成。刷新后请在项目中关联已有论文，避免重复创建。'); }
+      }
+      return withManuscriptTitle(finalRoot, result);
     } catch (error) { if (created) await fs.rm(root, { recursive: true, force: true }); throw error; }
   });
 }

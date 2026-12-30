@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
-import path from 'node:path';
 import { SqliteSaver } from '@langchain/langgraph-checkpoint-sqlite';
+import { PENDING_RUN_STATUSES } from '../../shared/agent-types';
 import type { AgentConversationMessage, AgentRun, AgentRunDetail, RunEvent, ToolCall } from '../../shared/agent-types';
 import type {ModelMessage} from './model-gateway';
 import { assertNoSymlinks, HttpError } from '../security';
@@ -10,7 +10,6 @@ export type ConversationSeedSource = 'empty' | 'chat' | 'runs';
 export interface ConversationProjection {throughRunId:string;messages:ModelMessage[]}
 export interface StoredConversation {id:string;seedHistory:AgentConversationMessage[];lastRunId:string|null;source:ConversationSeedSource;createdAt:string;contextProjection?:ConversationProjection}
 export interface ConversationReservation {conversationId:string;expectedLastRunId:string|null;seedHistory:AgentConversationMessage[];source:ConversationSeedSource}
-const activeConversationStatuses=new Set(['queued','running','cancelling','waiting_confirmation']);
 function stableJson(value:unknown):string {
  return JSON.stringify(value,(_key,item)=>item&&typeof item==='object'&&!Array.isArray(item)?Object.fromEntries(Object.keys(item).sort().map(key=>[key,item[key]])):item);
 }
@@ -75,7 +74,7 @@ export async function openTaskStore(projectRoot:string,assertAvailable:()=>void=
     if(!run.conversationId||reservation.conversationId!==run.conversationId)throw new HttpError(409,'会话预约与本轮归属不一致。');
     const current=conversation(run.conversationId),runs=conversationRuns(run.conversationId),head=current?.lastRunId??runs.at(-1)?.id??null;
     if(head!==reservation.expectedLastRunId)throw new HttpError(409,'会话已经收到新的请求，请重新读取并比较后发送。',{lastRunId:head});
-    if(runs.some(value=>activeConversationStatuses.has(value.status)))throw new HttpError(409,'此会话尚有运行或等待决定的请求，请先完成或停止它。',{lastRunId:head});
+    if(runs.some(value=>PENDING_RUN_STATUSES.includes(value.status)))throw new HttpError(409,'此会话尚有运行或等待决定的请求，请先完成或停止它。',{lastRunId:head});
     if(current)db.prepare('UPDATE agent_conversations SET last_run_id = ? WHERE id = ?').run(run.id,run.conversationId);
     else db.prepare('INSERT INTO agent_conversations(id,seed_history,last_run_id,source,created_at) VALUES(?,?,?,?,?)').run(run.conversationId,JSON.stringify(reservation.seedHistory),run.id,reservation.source,run.createdAt);
    }

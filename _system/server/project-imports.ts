@@ -1,3 +1,5 @@
+import { internalRoot } from './layout.ts';
+import type { PaperOwner } from './projects.ts';
 import { pythonExecutable } from './platform';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -13,10 +15,10 @@ import {withLock,writeJson}from'./storage';
 const run=promisify(execFile),TTL=30*60*1000;
 interface Manifest{root:string;files:{path:string;size:number;sha256:string}[];ignored:number}
 interface Upload{directory:string;source:string;filename:string;zipSha256:string;createdAt:number;manifest:Manifest;project?:Project;committing?:boolean}
-export async function registerProjectImportRoutes(app:FastifyInstance,workspaceRoot:string,emit:EmitEvent){
+export async function registerProjectImportRoutes(app:FastifyInstance,workspaceRoot:string,emit:EmitEvent,owner?:PaperOwner){
  const imports=new Map<string,Upload>();let uploads=0;
- const parent=path.join(workspaceRoot,'_system/runtime/project-imports');
- await assertNoSymlinks(workspaceRoot,'_system/runtime',true);await fs.mkdir(parent,{recursive:true,mode:0o700});await assertNoSymlinks(workspaceRoot,'_system/runtime/project-imports');
+ const parent=path.join(internalRoot(workspaceRoot),'_system/runtime/project-imports');
+ await assertNoSymlinks(internalRoot(workspaceRoot),'_system/runtime',true);await fs.mkdir(parent,{recursive:true,mode:0o700});await assertNoSymlinks(internalRoot(workspaceRoot),'_system/runtime/project-imports');
  for(const name of await fs.readdir(parent))if(/^i-[a-f0-9-]{36}$/.test(name)){const file=path.join(parent,name);if((await fs.lstat(file)).isDirectory())await fs.rm(file,{recursive:true,force:true});}
  async function cleanup(){for(const[token,item]of imports)if(!item.committing&&Date.now()-item.createdAt>TTL){imports.delete(token);await fs.rm(item.directory,{recursive:true,force:true});}}
  const timer=setInterval(()=>void cleanup().catch(error=>app.log.error(error)),60_000);timer.unref();app.addHook('onClose',async()=>{clearInterval(timer);});
@@ -40,20 +42,20 @@ export async function registerProjectImportRoutes(app:FastifyInstance,workspaceR
    return reply.code(201).send({token,filename:part.filename,candidates,suggestedMain,fileCount:manifest.files.length,totalBytes:manifest.files.reduce((sum,file)=>sum+file.size,0),ignored:manifest.ignored});
   }catch(error){if(directory)await fs.rm(directory,{recursive:true,force:true});throw error;}finally{uploads--;}
  });
- app.post<{Params:{token:string};Body:{id:string;title:string;main:string}}>('/api/project-imports/:token/create',async(request,reply)=>withLock(`zip-import:${request.params.token}`,async()=>{
+ app.post<{Params:{token:string};Body:{id:string;title:string;main:string;topicId?:string}}>('/api/project-imports/:token/create',async(request,reply)=>withLock(`zip-import:${request.params.token}`,async()=>{
   const item=get(request.params.token);if(item.project){if(item.project.id!==request.body?.id)throw new HttpError(409,'此 ZIP 已导入其他项目，请重新上传。');return item.project;}
   const main=relativePath(request.body?.main);if(!main.toLowerCase().endsWith('.tex')||!item.manifest.files.some(file=>file.path===main))throw new HttpError(400,'请选择 ZIP 内实际存在的 TeX 主文件。');
   item.createdAt=Date.now();item.committing=true;
-  try{const project=await createProject(workspaceRoot,{id:request.body?.id,title:request.body?.title},{source:item.source,main,beforePublish:async(root)=>{
+  try{const project=await createProject(workspaceRoot,{id:request.body?.id,title:request.body?.title,topicId:request.body?.topicId},{source:item.source,main,beforePublish:async(root)=>{
    const expected=new Set(item.manifest.files.map(file=>file.path));
    async function verifyEntries(directory:string,prefix=''){for(const entry of await fs.readdir(directory,{withFileTypes:true})){const relative=prefix+entry.name;if(entry.isDirectory())await verifyEntries(path.join(directory,entry.name),relative+'/');else if(!entry.isFile()||!expected.has(relative))throw new HttpError(409,'ZIP 暂存内容已变化，请重新上传。');}}
    await verifyEntries(path.join(root,'manuscript'));
    for(const file of item.manifest.files){const content=await fs.readFile(path.join(root,'manuscript',file.path)).catch(()=>{throw new HttpError(409,'ZIP 暂存内容已变化，请重新上传。');});if(content.length!==file.size||createHash('sha256').update(content).digest('hex')!==file.sha256)throw new HttpError(409,'ZIP 暂存内容已变化，请重新上传。');}
    const bytes=await fs.readFile(path.join(item.directory,'project.zip'));if(createHash('sha256').update(bytes).digest('hex')!==item.zipSha256)throw new HttpError(409,'ZIP 原始文件已变化，请重新上传。');
-   await assertNoSymlinks(workspaceRoot,'archive',true);await fs.mkdir(path.join(workspaceRoot,'archive'),{recursive:true});const backup=await fs.mkdtemp(path.join(workspaceRoot,'archive',`zip-${request.body.id}-`));
+   await assertNoSymlinks(internalRoot(workspaceRoot),'archive',true);await fs.mkdir(path.join(internalRoot(workspaceRoot),'archive'),{recursive:true});const backup=await fs.mkdtemp(path.join(internalRoot(workspaceRoot),'archive',`zip-${request.body.id}-`));
    await fs.writeFile(path.join(backup,'original.zip'),bytes,{flag:'wx',mode:0o600});
    await writeJson(path.join(backup,'SHA256SUMS.json'),{filename:item.filename,zipSha256:item.zipSha256,strippedWrapper:item.manifest.root,main,files:item.manifest.files});
-  }});
+  }},owner);
   item.project=project;await fs.rm(item.directory,{recursive:true,force:true});emit({type:'project.changed',projectId:project.id});return reply.code(201).send(project);
   }finally{item.committing=false;}
  }));

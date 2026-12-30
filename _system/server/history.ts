@@ -73,6 +73,19 @@ async function checkpointUnlocked(root: string, message: string, files?: string[
   return { hash: row[0], date: row[1], message: row.slice(2).join('\x1f'), committed };
 }
 export async function checkpoint(root: string, message: string, files?: string[]): Promise<HistoryEntry & { committed: boolean }> { return withLock(`git:${root}`, () => checkpointUnlocked(root, message, files)); }
+/** The directory only needs to know if an initial version exists, not the full history. */
+export async function ensureInitialCheckpoint(root: string): Promise<void> {
+  return withLock(`git:${root}`, async () => {
+    await initializeGit(root);
+    try {
+      await git(root, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}']);
+    } catch (error) {
+      // An unborn branch exits with 1. Never turn an unrelated Git error into a commit.
+      if ((error as {code?: number}).code !== 1) throw error;
+      await checkpointUnlocked(root, '接入工作台：原始版本');
+    }
+  });
+}
 export async function history(root: string): Promise<HistoryEntry[]> {
   await initializeGit(root);
   try { return (await git(root, ['log', '-100', '--format=%H%x1f%aI%x1f%s'])).trim().split('\n').filter(Boolean).map(line => { const [hash, date, ...message] = line.split('\x1f'); return { hash, date, message: message.join('\x1f') }; }); }

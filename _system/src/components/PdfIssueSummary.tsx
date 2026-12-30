@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ChevronDown, Code2, ExternalLink, FileWarning, X } from 'lucide-react';
+import { Code2, ExternalLink, FileWarning, X } from 'lucide-react';
 import type { Build } from '../../shared/types';
 import { diagnosticSourceLocation, type PdfIssueBucket } from '../pdfIssues';
 import {submissionSeverity} from '../../shared/diagnostic-policy';
@@ -28,14 +28,20 @@ export default function PdfIssueSummary({ build, displayedBuildId, onNavigateSou
   const time = build.finishedAt || build.createdAt;
   return <div className="pdf-issue-summary" ref={root}>
     <div className="pdf-issue-counts" aria-label="编译问题统计">
-      {buckets.map(bucket => <button key={bucket} type="button" className={`pdf-issue-count ${bucket}`} aria-expanded={filter === bucket} title={`${issueLabels[bucket]} ${summary[bucket]} 项 · ${versionLabel}`} onClick={() => setFilter(value => value === bucket ? undefined : bucket)}><span>{issueLabels[bucket]}</span><b>{summary[bucket]}</b>{filter === bucket && <ChevronDown size={11}/>}</button>)}
+      {buckets.map(bucket => <button key={bucket} type="button" className={`pdf-issue-count ${bucket}`}
+        aria-expanded={filter === bucket} aria-label={`${issueLabels[bucket]} ${summary[bucket]}`}
+        title={`${issueLabels[bucket]} ${summary[bucket]} 项 · ${versionLabel}`}
+        onClick={() => setFilter(value => value === bucket ? undefined : bucket)}>
+        <span>{issueLabels[bucket]}</span><span className="pdf-issue-short">{{error:'错误',reference:'引用',warning:'警告',placeholder:'待补'}[bucket]}</span>
+        <b>{summary[bucket]}</b>
+      </button>)}
     </div>
     {filter && <div className="pdf-issue-popover" role="region" aria-label={`${issueLabels[filter]}详情`}>
       <header><span><FileWarning size={14}/>{issueLabels[filter]} <b>{summary[filter]}</b></span><button type="button" className="icon-button" aria-label="关闭编译问题详情" onClick={() => setFilter(undefined)}><X size={14}/></button></header>
       <div className="pdf-issue-version"><strong>{versionLabel}</strong><span title={time}>{time.replace('T', ' ').slice(0, 19)} · {build.id.slice(0, 8)}</span>{!sameVersion && <small>点击问题打开对应源码，旧 PDF 仅供对照。</small>}</div>
       <div className="pdf-issue-list">{groups[filter].map((item, index) => {
         const source = diagnosticSourceLocation(item);
-        return <div className={`pdf-issue-item ${filter} ${submissionSeverity(item)==='error'?'serious':''}`} key={`${index}-${item.message}`}>
+        return <div className={`pdf-issue-item ${filter} ${filter!=='placeholder'&&submissionSeverity(item)==='error'?'serious':''}`} key={`${index}-${item.message}`}>
           <button type="button" className="pdf-issue-message" disabled={!source||!onNavigateSource} title={source?`打开源码 ${source.path}${source.line?`:${source.line}`:''}`:'日志未提供可靠的源码位置'} onClick={() => { if(source&&onNavigateSource){onNavigateSource(source.path,source.line);setFilter(undefined);} }}><span>{item.message}</span><small><Code2 size={12}/>{source?`${source.path}${source.line?`:${source.line}`:'（未提供行号）'} ↗`:'日志未提供可靠的源码位置'}</small></button>
         </div>;
       })}</div>

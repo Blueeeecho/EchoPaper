@@ -1,0 +1,56 @@
+{
+  "darwin-arm64": {
+    "tectonic": {
+      "url": "https://github.com/tectonic-typesetting/tectonic/releases/download/tectonic%400.16.9/tectonic-0.16.9-aarch64-apple-darwin.tar.gz",
+      "sha256": "edb67c61aba768289f6da441c9e6f523cfaff4f8b2a5708523ef29c543f8e88e",
+      "filename": "tectonic-0.16.9-aarch64-apple-darwin.tar.gz"
+    },
+    "git": {
+      "url": "https://github.com/desktop/dugite-native/releases/download/v2.56.1/dugite-native-v2.56.1-238326e-macOS-arm64.tar.gz",
+      "sha256": "a882ec6882416b57d212a22bac845ae27944f96cf73453a864f6a12c17863a79",
+      "filename": "dugite-native-v2.56.1-238326e-macOS-arm64.tar.gz"
+    },
+    "python": {
+      "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261110/cpython-3.12.16%2B20261110-aarch64-apple-darwin-install_only_stripped.tar.gz",
+      "sha256": "2f11b8aa3726bdbd87dd9eb76568412faddf4f47e26913fa45d6a2e424972acd",
+      "filename": "cpython-3.12.16+20261110-aarch64-apple-darwin-install_only_stripped.tar.gz"
+    },
+    "node": {
+      "url": "https://nodejs.org/dist/v22.22.1/node-v22.22.1-darwin-arm64.tar.gz",
+      "filename": "node-v22.22.1-darwin-arm64.tar.gz",
+      "sha256": "679ad4966339e4ef4900f57996714864e4211b898825bb840c3086c419fbcef2"
+    },
+    "sqlite": {
+      "url": "https://github.com/WiseLibs/better-sqlite3/releases/download/v12.11.1/better-sqlite3-v12.11.1-node-v127-darwin-arm64.tar.gz",
+      "filename": "better-sqlite3-v12.11.1-node-v127-darwin-arm64.tar.gz",
+      "sha256": "8855551fa9a93d7141c5ff2156dd418bde42f63c23255b309a5b29c7c77925e2"
+    }
+  },
+  "win32-x64": {
+    "tectonic": {
+      "url": "https://github.com/tectonic-typesetting/tectonic/releases/download/tectonic%400.16.9/tectonic-0.16.9-x86_64-pc-windows-msvc.zip",
+      "sha256": "131a24604785a9600989a3d91225f597df52ac06f00aeffe86fd529f99ee5cdd",
+      "filename": "tectonic-0.16.9-x86_64-pc-windows-msvc.zip"
+    },
+    "git": {
+      "url": "https://github.com/desktop/dugite-native/releases/download/v2.56.1/dugite-native-v2.56.1-238326e-windows-x64.tar.gz",
+      "sha256": "e9fa2c78952aa2c2154c26dbd4999f93269896e9fc902fa9fe840412d4ffdb04",
+      "filename": "dugite-native-v2.56.1-238326e-windows-x64.tar.gz"
+    },
+    "python": {
+      "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261110/cpython-3.12.16%2B20261110-x86_64-pc-windows-msvc-install_only_stripped.tar.gz",
+      "sha256": "355ee61b8207b91574491b1c6dc9b0ebb4408fc56bfafe498f3ef439314b52dc",
+      "filename": "cpython-3.12.16+20261110-x86_64-pc-windows-msvc-install_only_stripped.tar.gz"
+    },
+    "node": {
+      "url": "https://nodejs.org/dist/v22.22.1/node-v22.22.1-win-x64.zip",
+      "filename": "node-v22.22.1-win-x64.zip",
+      "sha256": "877cb93829e14fffbbc7903e7d8037336c9a79f3ea43c5d0b8c2379b79da56de"
+    },
+    "sqlite": {
+      "url": "https://github.com/WiseLibs/better-sqlite3/releases/download/v12.11.1/better-sqlite3-v12.11.1-node-v127-win32-x64.tar.gz",
+      "filename": "better-sqlite3-v12.11.1-node-v127-win32-x64.tar.gz",
+      "sha256": "927b34496e946dc7c9a45636a03a039df72f10191ccc4960b8616d1a9319e45b"
+    }
+  }
+}

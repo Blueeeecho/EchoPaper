@@ -222,6 +222,28 @@ test('an explicit final reply, including an empty one, is authoritative over str
   }
 });
 
+test('a long refresh keeps untouched messages stable and normalizes new task links after the first run',()=>{
+ const runs=Array.from({length:80},(_,i)=>run({
+  id:'task-'+i,requestId:'question-'+i,reply:'结果 '+i,version:2,
+  createdAt:new Date(Date.UTC(2026,9,23,0,i)).toISOString(),
+ }));
+ const full=reconcileAgentConversation(conversation([]),runs);
+ assert.equal(full.messages.length,160);
+ assert.equal(reconcileAgentConversation(full,[...runs].reverse()),full);
+ const i=62;
+ const late=message(runs[i].requestId!,'user',runs[i].input);
+ late.createdAt=runs[i].createdAt;
+ const incoming={...full,messages:[...full.messages,late]};
+ const recovered=reconcileAgentConversation(incoming,runs);
+ assert.equal(incoming.messages.length,161);
+ assert.equal(recovered.messages.length,160);
+ assert.equal(recovered.messages[2*i].id,late.id);
+ assert.equal(recovered.messages[2*i].taskId,runs[i].id);
+ assert.equal(recovered.messages[2*i+1].content,runs[i].reply);
+ assert.equal(reconcileAgentConversation(recovered,runs),recovered);
+ assert.equal(recovered.input,full.input);
+});
+
 test('remote stale task placeholders and local authoritative reply reach a stable merge/reconcile fixed point',()=>{
  const completed=run({reply:'已完成的最终回答。'});const local=reconcileAgentConversation(conversation([{...message('optimistic-user','user',completed.input),taskId:completed.id},{...message('optimistic-reply','assistant',completed.reply!),taskId:completed.id}]),[completed]);
  const stale=conversation([{...message('agent-user-'+completed.id,'user',completed.input),taskId:completed.id},{...message('agent-assistant-'+completed.id,'assistant',''),taskId:completed.id,status:'streaming'}]);

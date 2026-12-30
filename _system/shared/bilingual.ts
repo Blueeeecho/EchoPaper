@@ -6,8 +6,6 @@
  * 页眉、页脚、页码、arXiv 侧栏编号不进入阅读视图。
  */
 
-/** 版面元素类型，取值与文档解析接口 layouts[].type 一致。 */
-export type LayoutType='title'|'text'|'table'|'image'|'image_caption'|'image_footnote'|'equation'|'header'|'footer'|'page_number'|'aside_text'|'seal'|'chart'|'algorithm'|'page_footnote'|'ref_text'|'table_caption';
 export interface LayoutElement{layout_id?:string;type?:string;sub_type?:string;text?:string;position?:number[];polygon?:number[][];merge_text?:string;merge_column?:string}
 export interface LayoutTable{layout_id?:string;markdown?:string;table_html?:string}
 export interface LayoutImage{layout_id?:string;data_url?:string}

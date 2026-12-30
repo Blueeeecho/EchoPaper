@@ -29,7 +29,8 @@ export function validateReadingDraft(value:unknown,resourceId:string): asserts v
  }
 }
 
-// JSON property order has no meaning, including in old drafts written by an earlier version.
+// A draft may have been written before the save response arrived. Compare all
+// fields, including the order of excerpts, without relying on object key order.
 export function sameReadingDocument(left:ReadingDocument,right:ReadingDocument):boolean{
  const equal=(a:unknown,b:unknown):boolean=>{
   if(a===b)return true;

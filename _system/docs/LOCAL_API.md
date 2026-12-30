@@ -1,5 +1,7 @@
 # EchoPaper 本地 API 与 Codex 调用约定
 
+[独立 CLI 和 MCP 插件](PLUGIN.md) 支持无网页进程的只读检查、受控提案与显式编译。下面的 HTTP 接口供完整工作台使用。
+
 EchoPaper 网页、Codex 与命令行使用同一份 `papers/<项目ID>/` 稿件。此接口用于读取项目、带版本保存文本、查询会议来源、设置截止时间以及发起编译。它不另建主稿，不直接编辑 `build/` 或 `submissions/`。
 
 课题、目录连接、资料检索与整理、PPT 工程、生成任务及风格包新增接口见 [ACADEMIC_API.md](ACADEMIC_API.md)。命令入口保持 `node _system/scripts/echopaper.mjs help`，原有论文接口与显式编译约定继续有效。
@@ -16,7 +18,12 @@ EchoPaper 网页、Codex 与命令行使用同一份 `papers/<项目ID>/` 稿件
 
 `GET /api/translation-services` 返回公开预设、接入链接与历史额度快照日期 `reviewedAt`。它不会创建账户、写入配置或查询真实剩余额度。
 
-`GET /api/ai/providers` 返回助手与翻译连接、引擎与有序翻译来源。翻译连接 kind：`zhipu-translate`、`minimax-translate`、`siliconflow-translate`、`niutrans`、`baidu-translate`、`deepl`、`microsoft-translator`、`qwen-mt`。通过 `POST /api/ai/providers/:id` 携带 `{expectedRevision,provider,models,key?}` 单独保存；百度需 `appId`，Microsoft 可填 `region`。翻译引擎用 `contextWindow:0,reasoning:'none'` 标记「仅翻译」，并非上游窗口为零，不进入聊天模型列表。传统机器翻译 model 为 `text-translation`，Qwen-MT 用 `qwen-mt-*`，GLM / MiniMax / 硅基流动使用其模型 ID。`auth:'bearer'` 表示需保存凭据，真实出站认证方式由适配器决定。
+`GET /api/ai/providers` 返回助手与翻译连接、引擎与有序翻译来源。翻译连接 kind：`zhipu-translate`、`minimax-translate`、`siliconflow-translate`、`bilibili-translate`、`niutrans`、`volcengine-translate`、`baidu-translate`、`deepl`、`microsoft-translator`、`qwen-mt`。通过 `POST /api/ai/providers/:id` 携带 `{expectedRevision,provider,models,key?}` 单独保存；百度需 `appId`，Microsoft 可填 `region`。翻译引擎用 `contextWindow:0,reasoning:'none'` 标记「仅翻译」，并非上游窗口为零，不进入聊天模型列表。传统机器翻译 model 为 `text-translation`，Qwen-MT 用 `qwen-mt-*`，GLM / MiniMax / 硅基流动使用其模型 ID。`auth:'bearer'` 表示需保存凭据，真实出站认证方式由适配器决定。
+
+两个固定地址的服务各自使用以下参数。
+
+- `bilibili-translate` 使用 `auth:'none'`、`https://index-translate.bilibili.com/v1` 和 `Index-Translate-35B-A3B`，省略 `key`。它是公网服务，待译文本会发送给 bilibili。
+- `volcengine-translate` 使用 `auth:'bearer'`、`https://translate.volcengineapi.com` 和 `text-translation`。仅新增或更换凭据时传入 `key` 字符串，格式为 `AccessKeyID:SecretAccessKey`。两项都存在系统凭据库。服务端按[官方规范](https://www.volcengine.com/docs/6369/67269)签名，出站请求不发送 Secret Access Key。
 
 沿用 `PUT /api/ai/translations {expectedRevision,sources,layout}` 保存来源、启用状态和顺序。配置冲突 409 时读取比较，不覆盖。密钥只在需要新增/更新时提供；读取和翻译无需取出密钥。注册表与备份只保留公开字段。
 
@@ -110,6 +117,20 @@ ZIP 压缩文件最大 50 MB、单文件最大 50 MB、解压总量最大 250 MB
 
 `GET /api/projects` 返回派生字段 `lastEditedAt`（项目配置、manuscript/notes/reviews 文件的最近修改时间），供管理页排序；并返回可选布尔字段 `archived`、`trashed`。`PATCH /api/projects/:id` 使用 `{archived:true|false, trashed:true|false, expectedUpdatedAt}` 归档/回收/恢复；沿用配置版本冲突保护，`409` 时重新读取、比较后再操作。两项状态均不删除或移动文件；Codex 仍可通过显式项目 ID 访问。界面默认全部列表排除归档和回收站项目，回收站按 `trashed` 筛选。
 
+## 工作台列表与阅读索引
+
+下列参数均为可选的读取范围。省略参数保留原返回格式，写入仍按对应文档的版本校验。
+
+| 请求 | 适用场景与返回范围 |
+|---|---|
+| `GET /api/workspace/overview?resources=0` | 总览、日历等无须列举文件的页面。返回的 `resources` 为空数组，不能据此判断资料库是否为空。 |
+| `GET /api/workspace/resources?ids=a,b&limit=2` | 按编号查询资料，最多 200 个编号，仍应用目录、检索、排序和分页条件。调用方按编号关联，按自己的选择顺序展示。无效编号列表返回 400。 |
+| `GET /api/workspace/bilingual/processing?summary=1&ids=a,b` | 阅读进度、设置与队列统计。最多 1000 项，不访问服务凭据。省略 `summary=1` 可同时读取服务和选项。 |
+| `GET /api/workspace/reading?recent=1&include=a,b` | 返回最近 4 份非空记录及指定打开项的摘要。`include` 取前 8 个编号。每项只有 `resourceId`、`updatedAt`、`noteCount` 和 `hasContent`。 |
+| `GET /api/workspace/reading?sources=1&ids=a,b` | 摘录和笔记列表。返回 `documents` 和对应的 `sources`，来源含编号、名称、标题、哈希和失联状态。可用 `ids` 限定范围，最多 2000 个。部分记录无法读取时标注 `incomplete`。 |
+
+阅读索引最多检查 2000 份记录。`recent=1` 优先于 `sources=1`，摘要不包含可直接回写的正文或版本。编辑前先用 `GET /api/workspace/resources/:id/reading` 获取文档与当前哈希，再用 `PUT` 提交 `document` 和 `expectedHash`。发生 409 时重新读取并比较两边的内容。
+
 ## 文章与配置版本
 
 ```sh
@@ -122,9 +143,11 @@ node _system/scripts/echopaper.mjs deadline get WWW
 | HTTP 接口 | 返回与用途 |
 |---|---|
 | `GET /api/health` | `ok, workspaceRoot, pid`，用于确认实例身份 |
-| `GET /api/projects` | `{projects: Project[]}` |
+| `GET /api/projects` | `{projects: Project[]}`。可选 `paperId` 只返回该编号的已注册论文，未命中时返回空数组。`withTopics=1` 额外返回 `paperTopics`，含未归档课题的 `id`、`title`、`paperIds`、`archived`，省去读取完整概览。 |
 | `GET /api/projects/:id` | 单篇 `Project`，包含配置版本 `updatedAt` |
 | `PATCH /api/projects/:id` | 配置变更；传 `expectedUpdatedAt`，版本不符返回 409 |
+
+写作项目默认跟随已保存的主稿题目。`manuscriptTitle` 是接口从主稿入口提取的只读字段，无法识别时沿用配置中的 `title`。手动改名时提交 `title` 和 `titleMode: "custom"`，恢复跟随时只需提交 `titleMode: "auto"`。两种操作都要携带 `expectedUpdatedAt`，均不会修改 LaTeX 正文、项目编号或目录。
 
 CLI 设置和清除截止时间时，先读取当前项目，再携带该项目 `updatedAt` 提交。若之前已经审阅了某一版本，使用 `--expected-updated-at` 指定自己的基线。409 不会自动覆盖或重试，应重新读取并比较配置。
 
@@ -289,6 +312,8 @@ CLI 成功输出 JSON；帮助输出文本。错误输出到 stderr，退出非�
 
 统一翻译入口为 `POST /api/ai/translate`，输入 `{projectId,sourceId,text,target,source,sourceLanguage?,context?}`，仅解析已启用的专用翻译来源。成功时返回 NDJSON：先用 `delta` 返回完整译文，再用 `done` 标记结束；失败在响应正文中返回 JSON 错误，不发送部分译文。没有完整 `done` 的结果不可入缓存；关闭翻译窗口只取消自己的请求。只有 DeepL 支持 `context`。旧 `/api/translation-services/translate` JSON 接口保留兼容。助手用途修改不改变翻译指纹或中断在途翻译。
 
+macOS 上，普通读取禁止授权弹窗。遇到需要授权的钥匙串条目时返回 HTTP 403 和 `code=credential_locked`，自动任务保留进度并暂停。进度接口的 `lockedService` 指示 `ocr` 或 `translations`。设置中的凭据测试和连接测试允许系统询问，测试成功后可手动恢复自动处理。禁止通过轮询调用测试端点。
+
 OCR 凭据端点：`GET /api/workspace/bilingual/credential` 返回 `configured` 和引擎状态；`PUT /api/workspace/bilingual/credential {engine,key}` 保存；`POST /api/workspace/bilingual/credential/test {engine}` 返回 `{engine,ok,message}`。引擎为 `unlimited-ocr` 或 `aistudio-vl`。保存、测试都不提交 PDF；解析走独立请求。
 
 请求须使用 `Content-Type: application/json`。选区长度由前后端共用的 `shared/translation-limits.ts` 按 Unicode 码点计算；单次选区上限仍为本地策略的 6000 字符，不代表所有模型或供应商的能力限制。只有实际超限才返回长度错误，并含 `actualCharacters/maxCharacters`。请求格式、空原文、选区来源及目标/原文语种分别返回对应错误；格式错误不会显示成“6000 字符以内”。原生 fetch 调用必须显式传 JSON 请求头，不能仅依赖供 `api()` 包装使用的 `json()` 方法和正文。
@@ -368,6 +393,12 @@ node _system/scripts/echopaper.mjs task undo WWW <任务ID>
 
 `GET /api/workspace/topics/:id/work-targets` 提供当前课题可用对象。`GET /api/workspace/topics/:id/entries/:entryId/edit-context` 在同一目录锁下读取最新条目、课题版本和来源选项。编辑中的表单不随后台刷新替换。
 
+从记录提取证据时，新增证据请求可携带 `expectedSource: {target, hash}`，目标必须在来源列表内。服务端校验捕获的来源指纹，不符返回 409。应保留草稿，核对原记录后重新选取。
+
+`GET /api/workspace/topics/:id/evidence-review?revision=n&offset=0` 按当前课题版本分批核对未归档证据。响应含 `revision`、`total`、最多 8 个 `items`，每项只含证据的 `id`、`revision`、`state`。下一次偏移加上本批长度。课题版本变化返回 409，请丢弃本次不完整汇总并刷新。状态分别为 `current`、`changed`、`unavailable`、`unlinked`。操作只读，不更新已记录的版本。结果按批次读取，并非同一时刻的磁盘快照。
+
+在写作区新增或刷新使用位置时，PATCH 请求携带 `expectedUsage: {paperId, path, hash, sourceState}`。指纹取当前已保存的论文版本，来源状态取关联前的核对结果。文件版本或来源状态变化返回 409，不写关联。已有使用位置保持原指纹，解除关联无需传此字段。
+
 `sources` 输入为工作对象引用数组，最多20项。新增来源由服务端记录 SHA256、标签、时间和条目版本；普通文字编辑保留已有来源指纹，只有显式 `refreshSources:true` 才记录当前来源版本。指纹不等于来源原件的备份。`GET .../entries/:entryId/source-status?revision=n` 比较该版本直接引用的对象，返回 current/changed/unavailable；`GET .../entries/:entryId/sources/:index/open?revision=n` 校验并打开当前来源。跨级来源变化的传播由后续证据链检查完成，不把直接内容一致当作科研有效性。
 
 研究对象引用新增 `research-entry {entryId,entryKind:experiment|evidence}`；待办可打开相应条目。URL为 `#/experiments?topic=...&entry=...` 或 `#/results?topic=...&entry=...`，附 `revision=n` 查看历史只读版本。
@@ -376,7 +407,7 @@ node _system/scripts/echopaper.mjs task undo WWW <任务ID>
 
 证据条目增加 `usages`，区别于 `sources`。每项为 `{paperId,path,purpose:claim|figure|table,location}`；服务端保存文件 SHA256、标签与时间，修改纳入条目历史及课题/条目双CAS。只允许当前课题已关联论文中的安全、存在文件。既有使用位置保留原指纹，使用 `refreshUsageKeys:[usageKey(...)]` 显式重新记录文件版本。`usages:[]` 可解除关联，历史保留；未知文件/课题关系不自动重定向或重写稿件。
 
-`GET /api/projects/:id/research-evidence?path=...` 返回该文件在关联课题中的证据、使用位置、来源链核对摘要、研究依据/审稿/汇报入口。写作区“研究 → 当前文件证据”管理关联；保存关联前沿用编辑器的文件CAS保存与冲突/同步保护，不触发模型调用。证据页列出使用位置，`GET /api/workspace/topics/:id/entries/:entryId/usages/:index/open?revision=n` 校验并打开文件。
+`GET /api/projects/:id/research-evidence?path=...` 返回 `fileHash` 和该文件在关联课题中的证据、使用位置、来源链核对摘要、研究依据/审稿/汇报入口。写作区“研究 → 当前文件证据”管理关联；保存关联前沿用编辑器的文件CAS保存与冲突/同步保护，不触发模型调用。证据页列出使用位置，`GET /api/workspace/topics/:id/entries/:entryId/usages/:index/open?revision=n` 校验并打开文件。
 
 `source-status` 现在递归检查原来引用的条目版本及其上游原始来源；新条目版本不能掩盖旧引用中的原始文件变化。返回 `children` 供展开来源链；循环、历史版本缺失、不可用节点及超出核对范围均明确标识。单次最多1000个来源节点、24级，超过范围不返回“全部一致”。这仍是内容版本核对，不是科研有效性审定。
 

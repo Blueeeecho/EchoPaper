@@ -1,12 +1,11 @@
 import {fingerprintFile} from './source-fingerprint';
 import {createHash} from 'node:crypto';
-import {constants} from 'node:fs';
 import type {ResearchEntrySource} from '../../shared/research-entries';
 import fs from 'node:fs/promises';
-import path from 'node:path';
 import {workTargetPath,normalizeWorkTarget,safeWorkFile,safeWorkId,type ResearchWorkTarget,type WorkTargetOption} from '../../shared/research-targets.ts';
 import type {ResearchTopic,Resource,SourceRoot} from '../../shared/workspace-types.ts';
 import {getProject} from '../projects.ts';
+import {projectDisplayTitle} from '../../shared/types.ts';
 import {listFiles} from '../files.ts';
 import {assertNoSymlinks,HttpError,registeredRoot} from '../security.ts';
 import {rootFile} from './paths.ts';
@@ -31,11 +30,11 @@ export async function resolveWorkTarget(context:TargetContext,raw:unknown):Promi
  const paperRoot=await registeredRoot(root,t.paperId);
  if(t.kind==='paper-file'){
   const filename=await assertNoSymlinks(paperRoot,t.path);if(!(await fs.stat(filename)).isFile())throw new HttpError(404,'关联文件已不存在。');
-  return{target:t,label:`${project.title} · ${t.path}`,group:'论文文件'};
+  return{target:t,label:`${projectDisplayTitle(project)} · ${t.path}`,group:'论文文件'};
  }
  const filename=await assertNoSymlinks(paperRoot,`reviews/${t.reviewId}/round.json`),round=JSON.parse(await fs.readFile(filename,'utf8'));
  if(round.id!==t.reviewId)throw new HttpError(409,'审稿轮次信息不一致。');
- return{target:t,label:`${project.title} · ${round.label||t.reviewId}`,group:'审稿轮次'};
+ return{target:t,label:`${projectDisplayTitle(project)} · ${round.label||t.reviewId}`,group:'审稿轮次'};
 }
 export async function workTargetOptions(context:TargetContext):Promise<WorkTargetOption[]>{
  const candidates:ResearchWorkTarget[]=[...(context.topic.workEntries||[]).filter(e=>!e.archived).map(e=>({kind:'research-entry' as const,entryId:e.id,entryKind:e.kind})),{kind:'topic-note',field:'experimentPlan'},{kind:'topic-note',field:'resultSummary'},...context.topic.resourceIds.map(resourceId=>({kind:'resource' as const,resourceId}))];

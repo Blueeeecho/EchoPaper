@@ -33,7 +33,7 @@ export async function document(root: string, value: string): Promise<FileDocumen
   catch { throw new HttpError(415, '此文件不是有效的 UTF-8 文本，请下载原文件。'); }
   return { path: file, content, hash: hash(bytes) };
 }
-export async function saveDocument(root: string, value: string, content: unknown, expectedHash: unknown): Promise<FileDocument> {
+export async function saveDocument(root: string, value: string, content: unknown, expectedHash: unknown, beforeReplace?: () => void): Promise<FileDocument> {
   const file = editablePath(value);
   if (typeof content !== 'string' || content.includes('\0') || Buffer.byteLength(content) > 3 * 1024 * 1024) throw new HttpError(400, '文件内容无效或超过 3 MB。');
   const bytes = Buffer.from(content, 'utf8');
@@ -56,6 +56,7 @@ export async function saveDocument(root: string, value: string, content: unknown
       try { latest = await document(root, file); } catch (error) { if ((error as HttpError).statusCode !== 404) throw error; }
       if ((latest?.hash ?? null) !== expectedHash) throw new HttpError(409, '磁盘文件在保存期间发生变化，浏览器草稿已保留。', { current: latest });
       await assertNoSymlinks(root, file, true);
+      beforeReplace?.();
       await fs.rename(temporary, filename);
     } finally { await fs.rm(temporary, {force:true}); }
     return { path: file, content, hash: hash(content) };

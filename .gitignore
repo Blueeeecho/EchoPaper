@@ -31,6 +31,10 @@
 !/_system/scripts/
 !/_system/docs/
 !/_system/native/
+!/_system/plugin/
+!/_system/desktop/
+/_system/desktop/*
+!/_system/desktop/runtime-lock.json
 /_system/src/qa/
 /_system/tests/fixtures/
 

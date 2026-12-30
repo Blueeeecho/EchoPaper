@@ -4,7 +4,7 @@ import {AGENT_TOOL_IDS,defaultAgentDefinitions,type AgentDefinition,type AgentLi
 import {isTranslationService,type PublicRegistry} from '../../shared/model-providers';
 import '../assistant-settings.css';
 
-const toolLabels:Record<AgentToolId,string>={accept_review:'验收审阅',list_files:'列出文件',read_file:'读取文件',search_files:'搜索正文',read_diagnostics:'读取诊断',reference_index:'引用索引',verify_reference:'核验文献',inspect_pdf:'检查 PDF',propose_changes:'提出修改',apply_changes:'应用修改',compile:'编译验证',delegate:'委派角色'};
+const toolLabels:Record<AgentToolId,string>={accept_review:'验收审阅',list_files:'列出文件',read_file:'读取文件',search_files:'搜索正文',read_diagnostics:'读取诊断',reference_index:'引用索引',verify_reference:'核验文献',query_topic_library:'检索课题文献',read_paper_evidence:'核对文献证据',fetch_verified_bib:'核验 BibTeX',inspect_pdf:'检查 PDF',propose_changes:'提出修改',apply_changes:'应用修改',compile:'编译验证',delegate:'委派角色'};
 const limitFields:{key:keyof Pick<AgentLimits,'minutes'|'parallelAgents'>;label:string;min:number;max:number}[]=[{key:'minutes',label:'最长运行 · 分钟',min:1,max:1440},{key:'parallelAgents',label:'同时运行角色',min:1,max:8}];
 export default function AssistantSettingsEditor({config,value,onChange,onError}:{config:PublicRegistry;value:AssistantSettings;onChange:(value:AssistantSettings)=>void;onError:(message:string)=>void}){
  const[templateId,setTemplateId]=useState('');
