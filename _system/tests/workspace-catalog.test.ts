@@ -44,6 +44,12 @@ test('resource index searches file names, text and tags, lists parents and valid
     await fs.mkdir(path.join(f.source,'folder'));await fs.writeFile(path.join(f.source,'folder','evidence.md'),'A falsifiable probability tree');await fs.writeFile(path.join(f.source,'top.txt'),'root document');
     const root=await f.connect();const all=await f.call('GET',`/api/workspace/resources?rootId=${root.id}`);assert.equal(all.total,3);
     const nested=all.resources.find((r:any)=>r.name==='evidence.md');assert.ok(nested.hash);
+    const selection=await f.call('GET',`/api/workspace/resources?ids=${nested.id},unknown,${nested.id}`);
+    assert.deepEqual(selection.resources.map((item:{id:string})=>item.id),[nested.id]);
+    assert.equal((await f.call('GET','/api/workspace/resources?ids=unknown')).total,0);
+    for(const ids of ['', 'id,,id',Array(201).fill('id').join(',')]){
+      await f.call('GET','/api/workspace/resources?ids='+ids,undefined,400);
+    }
     assert.equal((await f.call('GET',`/api/workspace/resources?rootId=${root.id}&path=`)).total,2);
     assert.equal((await f.call('GET',`/api/workspace/resources?rootId=${root.id}&path=folder`)).resources[0].id,nested.id);
     assert.equal((await f.call('GET','/api/workspace/resources?q=probability')).resources[0].id,nested.id);
@@ -395,6 +401,18 @@ test('library priorities are applied before pagination and keep original file na
   const topic=await f.call('POST','/api/workspace/topics',{title:'Priority list',resourceIds:papers.map((item:any)=>item.id)},201);
   await fs.mkdir(path.join(f.root,'workspace/topic-notebooks'),{recursive:true});
   await fs.writeFile(path.join(f.root,'workspace/topic-notebooks',topic.id+'.json'),JSON.stringify({version:1,topicId:topic.id,ideas:[],keyRefs:[{resourceId:last.id,note:'',addedAt:'2026-11-13T00:00:00Z'}]}));
+  const base=`/api/workspace/resources?topicId=${topic.id}&group=paper`;
+  const marked=await f.call('GET',base+'&favorites=show&limit=1');
+  assert.equal(marked.resources[0].id,last.id);
+  assert.deepEqual(marked.readingList[last.id],{number:3,starred:true});
+  const next=await f.call('GET',base+'&favorites=show&limit=1&offset=1');
+  assert.equal(next.resources[0].name,'1_Paper 1.pdf');
+  assert.deepEqual(next.readingList[next.resources[0].id],{number:1,starred:false});
+  const only=await f.call('GET',base+'&favorites=only&limit=1');
+  assert.equal(only.total,1);
+  assert.deepEqual(only.readingList,marked.readingList);
+  const library=await f.call('GET','/api/workspace/resources?group=paper&favorites=only&q=Paper');
+  assert.deepEqual(library.readingList,marked.readingList);
   const first=await f.call('GET',`/api/workspace/resources?topicId=${topic.id}&group=paper&starredFirst=true&limit=1`);
   assert.equal(first.total,3);assert.equal(first.resources[0].name,'10_Paper 10.pdf');
   const second=await f.call('GET',`/api/workspace/resources?topicId=${topic.id}&group=paper&starredFirst=true&limit=1&offset=1`);
@@ -510,4 +528,54 @@ test('overview enriches topics with cached notebook summary counts and latestIde
     assert.equal(enriched.keyRefCount,1);
     assert.equal(enriched.latestIdea?.text,'Latest open question');
   }finally{await f.close();}
+});
+
+
+test('library favorites work without a topic, pin before pagination, and survive reopening',async()=>{
+ const f=await fixture();try{
+  for(const name of ['Alpha.pdf','Beta.pdf','copy.pdf','note.md'])await fs.writeFile(path.join(f.source,name),name==='copy.pdf'?'Beta.pdf':name);
+  await f.connect();
+  const url='/api/workspace/resources?group=paper&deduplicate=true&favorites=show';
+  const before=await f.call('GET',url);
+  const beta=before.resources[1];
+  const patch='/api/workspace/resources/'+beta.id+'/library-star';
+  const input={starred:true,expectedStar:null,expectedRevision:beta.revision};
+  await f.call('PATCH',patch,input);
+  const after=await f.call('GET',url+'&limit=1');
+  assert.equal(after.resources[0].id,beta.id);
+  assert.deepEqual(after.readingList[beta.id],{number:2,starred:true,libraryStar:true});
+  const copies=await f.call('GET','/api/workspace/resources?favorites=only&group=paper');
+  assert.equal(copies.total,2);
+  await f.call('PATCH',patch,{...input,starred:false},409);
+  await f.call('PATCH',patch,{...input,expectedStar:true,expectedRevision:beta.revision+1},409);
+  const note=(await f.call('GET','/api/workspace/resources?group=note')).resources[0];
+  await f.call('PATCH','/api/workspace/resources/'+note.id+'/library-star',{...input,expectedRevision:note.revision},400);
+  await f.service.checkpoint();
+  const app=Fastify();const reopened=await registerWorkspaceRoutes(app,f.root,{watch:false});
+  try{
+   const page=(await app.inject(url)).json();
+   assert.equal(page.readingList[beta.id].libraryStar,true);
+  }finally{await reopened.close();await app.close();}
+  await f.call('PATCH',patch,{...input,expectedStar:true,starred:false});
+  const restored=await f.call('GET',url);
+  assert.deepEqual(restored.resources.map((r:{id:string})=>r.id),before.resources.map((r:{id:string})=>r.id));
+  assert.equal(restored.readingList[beta.id].starred,false);
+ }finally{await f.close();}
+});
+
+test('removing an inherited library favorite preserves the topic notebook',async()=>{
+ const f=await fixture();try{
+  await fs.writeFile(path.join(f.source,'paper.pdf'),'paper');await f.connect();
+  const r=(await f.call('GET','/api/workspace/resources')).resources[0];
+  const topic=await f.call('POST','/api/workspace/topics',{title:'Topic',resourceIds:[r.id]},201);
+  const file=path.join(f.root,'workspace/topic-notebooks',topic.id+'.json');
+  const text=JSON.stringify({version:1,topicId:topic.id,ideas:[],keyRefs:[{resourceId:r.id,note:'keep this',addedAt:'2026-11-13T00:00:00Z'}]});
+  await fs.mkdir(path.dirname(file),{recursive:true});await fs.writeFile(file,text);
+  const url='/api/workspace/resources?favorites=only&group=paper';
+  assert.equal((await f.call('GET',url)).total,1);
+  await f.call('PATCH','/api/workspace/resources/'+r.id+'/library-star',{expectedRevision:r.revision,expectedStar:null,starred:false});
+  assert.equal((await f.call('GET',url)).total,0);
+  assert.equal((await f.call('GET',url+'&topicId='+topic.id)).total,1);
+  assert.equal(await fs.readFile(file,'utf8'),text);
+ }finally{await f.close();}
 });

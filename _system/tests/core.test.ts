@@ -5,6 +5,7 @@ import path from 'node:path';
 import os from 'node:os';
 import type {LightMyRequestResponse} from 'fastify';
 import { createApp } from '../server/index.ts';
+import { createFixtureApp } from './fixture-app.ts';
 import type { BuildService } from '../shared/types.ts';
 
 const fakeBuilds: BuildService = {
@@ -29,7 +30,7 @@ test('the current app entry is uncached and missing browser bundles return 404',
     await fs.mkdir(path.join(dist,'assets'),{recursive:true});
     await fs.writeFile(path.join(dist,'index.html'),'<title>EchoPaper</title>');
     await fs.writeFile(path.join(dist,'assets','current.js'),'export {};');
-    app=await createApp({workspaceRoot:root,buildService:fakeBuilds,watch:false});
+    app=await createFixtureApp(dist,{workspaceRoot:root,buildService:fakeBuilds,watch:false});
     for(const url of ['/','/index.html','/workbench']) {
       const entry:LightMyRequestResponse=await app.inject(url);
       assert.equal(entry.statusCode,200,entry.body);

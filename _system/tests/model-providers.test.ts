@@ -7,7 +7,7 @@ import{execFile}from'node:child_process';
 import{promisify}from'node:util';
 import{createApp}from'../server/index';
 import type{BuildService}from'../shared/types';
-import{DEFAULT_PROVIDER,type ModelProvider,type ProviderModel,type TranslationSource}from'../shared/model-providers';
+import type{ModelProvider,ProviderModel,TranslationSource}from'../shared/model-providers';
 import{normalizeBaseUrl}from'../server/model-providers';
 import{configuredTranslationAdapters}from'../src/translationAdapters';
 import{moveTranslationSource}from'../src/modelSettings';

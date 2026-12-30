@@ -80,6 +80,72 @@ test('source changes and deleted caches exclude outdated OCR and translation res
  }finally{await f.close();}
 });
 
+test('a scan larger than the LRU reuses cached indexes without skipping the overflow or changing order',async t=>{
+ const f=await fixture();try{
+  const papers=Array.from({length:228},(_,i)=>({...resource,id:'scan-'+i}));
+  for(const paper of papers)await f.store.writeLayout({...layout,resourceId:paper.id});
+  const reads=t.mock.method(fs,'readFile');
+  const directory=path.join(f.root,'workspace','reading-search')+path.sep;
+  const count=()=>reads.mock.calls.filter(call=>String(call.arguments[0]).startsWith(directory)).length;
+  const ids=papers.map(paper=>paper.id);
+  assert.deepEqual([...(await f.search.find(papers,'coordinate')).keys()],ids);
+  assert.equal(count(),228);
+  for(const query of ['coordinate','decentralized']){
+   reads.mock.resetCalls();
+   assert.deepEqual([...(await f.search.find(papers,query)).keys()],ids);
+   assert.equal(count(),28);
+  }
+  const changed=papers[100];
+  await f.store.mergeTranslations(changed.id,{[key]:translation},changed.hash);
+  assert.deepEqual([...(await f.search.find(papers,'共享记忆')).keys()],[changed.id]);
+  assert.equal((await f.search.find([{...changed,hash:hash('replacement')}],'共享记忆')).size,0);
+ }finally{await f.close();}
+});
+
+test('library matches combine fields and choose the earliest passage with the most hits',async()=>{
+ const f=await fixture();try{
+  await f.store.writeLayout(layout);
+  await f.store.mergeTranslations(resource.id,{[key]:translation},resource.hash);
+  const paper={...resource,tags:['lab'],text:'Native text'};
+  const lookup=async(query:string)=>(await f.search.find([paper],query)).get(paper.id);
+  assert.equal((await lookup('lab native study 共享记忆'))?.page,1);
+  assert.equal((await lookup('lab native study shared memory'))?.page,2);
+  assert.equal((await lookup('lab native study 共享记忆 协作'))?.source,'translation');
+  assert.equal((await lookup('lab native'))?.source,'text');
+  assert.equal(await lookup('lab native study 共享记忆 absent'),undefined);
+ }finally{await f.close();}
+});
+
+test('an index removed during a read is rebuilt on the next lookup',async t=>{
+ const f=await fixture();try{
+  await f.store.writeLayout(layout);
+  const indexFile=path.join(f.root,'workspace','reading-search',resource.id+'.json');
+  const read=fs.readFile;
+  t.mock.method(fs,'readFile',async(filename:string,encoding:'utf8')=>{
+   const contents=await read(filename,encoding);
+   if(filename===indexFile)await fs.unlink(indexFile);
+   return contents;
+  },{times:1});
+  await f.search.find([resource],'coordinate');
+  assert.equal((await f.search.find([resource],'coordinate')).size,1);
+  await fs.access(indexFile);
+ }finally{await f.close();}
+});
+
+test('closing a search stops queued batches and pending metadata does not trigger further index reads',async t=>{
+ const f=await fixture();try{
+  await f.store.writeLayout(layout);
+  const reads=t.mock.method(fs,'readFile');
+  let started=0;
+  const search=createReadingSearch(f.root,{getMeta:async()=>{started++;return undefined;}});
+  const pending=search.find(Array(228).fill(resource),'coordinate');
+  await search.close();
+  await pending;
+  assert.equal(started,4);
+  assert.equal(reads.mock.callCount(),0);
+ }finally{await f.close();}
+});
+
 test('library search returns cached Chinese and English matches within topic and category scope',async()=>{
  const directory=await fs.mkdtemp(path.join(await fs.realpath(os.tmpdir()),'reading-search-api-'));
  const root=path.join(directory,'app'),source=path.join(directory,'source');await fs.mkdir(path.join(root,'papers'),{recursive:true});await fs.mkdir(source);
@@ -101,6 +167,17 @@ test('library search returns cached Chinese and English matches within topic and
   assert.equal((await call('GET',`/api/workspace/resources?q=coordinate&topicId=${emptyTopic.id}`)).total,0);
   assert.ok(!(await call('GET','/api/workspace/resources')).resources.some((item:any)=>item.searchMatch));
  }finally{await workspace.close();await app.close();await fs.rm(directory,{recursive:true,force:true});}
+});
+
+test('local lookup matches author, DOI and citation key without requiring an OCR layout',async()=>{
+ const f=await fixture();
+ try{
+  const paper={...resource,bib:{authors:['Mei Chen','王小文'],doi:'10.1234/Read.42',citekey:'Chen2026'}};
+  for(const query of ['mei chen','王小文','10.1234/read.42','Chen2026','王小文 Chen2026']){
+   assert.equal((await f.search.find([paper],query)).get(resource.id)?.source,'metadata');
+  }
+  assert.equal((await f.search.find([paper],'Chen2026 missing-term')).size,0);
+ }finally{await f.close();}
 });
 
 test('warm no-match OCR search checks each cache leaf without repeat file stats',async t=>{
@@ -146,8 +223,8 @@ test('disconnected searches stop after the active batch and warm scans preserve 
  try{
   const catalog=await openCatalog(f.root);
   try{
-   for(let i=0;i<42;i++){
-    const id=`cached-paper-${i}`,name=`Paper ${String(i).padStart(2,'0')}.pdf`;
+   for(let i=0;i<202;i++){
+    const id=`cached-paper-${i}`,name=`Paper ${String(i).padStart(3,'0')}.pdf`;
     const row={...resource,id,name,path:name,hash:hash(id)};
     catalog.state.resources.push(row);
     await f.store.writeLayout({...layout,resourceId:id,sourceHash:row.hash});
@@ -186,12 +263,12 @@ test('disconnected searches stop after the active batch and warm scans preserve 
   reads=0;
   const secondPage=await getPage();
   assert.deepEqual(secondPage,firstPage);
-  assert.equal(secondPage.total,42);
-  assert.equal(secondPage.groupCounts.paper,42);
-  assert.deepEqual(secondPage.resources.map((item:{name:string})=>item.name),['Paper 00.pdf','Paper 01.pdf','Paper 02.pdf']);
+  assert.equal(secondPage.total,202);
+  assert.equal(secondPage.groupCounts.paper,202);
+  assert.deepEqual(secondPage.resources.map((item:{name:string})=>item.name),['Paper 000.pdf','Paper 001.pdf','Paper 002.pdf']);
   assert.equal(secondPage.resources[0].searchMatch.source,'ocr');
   assert.equal(secondPage.resources[0].searchMatch.page,2);
-  assert.equal(reads,2,'only index documents outside the 40-entry cache should be reread');
+  assert.equal(reads,2,'only index documents outside the 200-entry cache should be reread');
  }finally{
   request?.destroy();
   markDisconnected();

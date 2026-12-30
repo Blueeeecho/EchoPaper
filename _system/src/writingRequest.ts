@@ -1,5 +1,5 @@
 import type { AgentEditContext, AgentScope, WritingTask } from '../shared/agent-types';
-import type { EditSelection } from './editReview';
+import type { EditSelection } from './selectionContext';
 import {writingObjective} from '../shared/writing-objective';
 
 /** Keep locating material structured. The model declares its edit target in the proposal. */

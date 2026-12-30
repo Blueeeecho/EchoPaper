@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { PENDING_RUN_STATUSES } from '../../shared/agent-types';
 import type { AgentConversationMessage, AgentCreateInput, AgentRun } from '../../shared/agent-types';
 import type {ModelMessage} from './model-gateway';
 import {chatMessages} from '../../shared/ai-context';
@@ -10,7 +11,6 @@ import {attachmentMetadata,validAgentAttachment} from '../../shared/attachment-t
 
 export type ConversationInput=Pick<AgentCreateInput,'conversationId'|'requestId'|'history'> & {expectedLastRunId?:string|null};
 export interface PreparedConversation {history:AgentConversationMessage[];contextMessages?:ModelMessage[];lastRunId:string|null;source:ConversationSeedSource|'stored'|'legacy';reservation?:ConversationReservation;existingRun?:AgentRun}
-const activeStatuses=new Set(['queued','running','cancelling','waiting_confirmation']);
 const plainHistory=(value:unknown,label:string):AgentConversationMessage[]=>{
  if(value===undefined)return[];
  if(!Array.isArray(value)||value.some(message=>!message||typeof message!=='object'||Object.keys(message).some(key=>!['role','content','attachments'].includes(key))||!['user','assistant'].includes(message.role)||typeof message.content!=='string'||message.attachments!==undefined&&(!Array.isArray(message.attachments)||message.attachments.length>20||message.attachments.some((item:unknown)=>!validAgentAttachment(item)))))throw new HttpError(400,`${label}须为有效的 user/assistant 文字及附件记录。`);
@@ -54,6 +54,6 @@ export async function prepareConversation(root:string,store:TaskStore,input:Conv
  let contextMessages:ModelMessage[]|undefined;if(projection&&covered>=0){const tail:AgentConversationMessage[]=[];for(const run of precedingRuns.slice(covered+1))appendRun(tail,run,true);contextMessages=[...structuredClone(projection.messages),...tail];}
  if(!contextMessages&&precedingRuns.some(run=>run.status!=='completed')){const annotated=structuredClone(seed);for(const run of precedingRuns)appendRun(annotated,run,true);contextMessages=annotated;}
  if(supplied.length&&!sameHistory(supplied,history))throw new HttpError(409,'此会话的历史由服务端保存；请求历史与本会话不一致，未接收外部历史。');
- if(!previous){if(input.expectedLastRunId!==undefined&&input.expectedLastRunId!==lastRunId)throw new HttpError(409,'会话已经收到新的请求，请重新读取并比较后发送。',{lastRunId});if(runs.some(run=>activeStatuses.has(run.status)&&run.id!==options.allowActiveRunId))throw new HttpError(409,'此会话尚有运行或等待决定的请求，请先完成或停止它。',{lastRunId});}
+ if(!previous){if(input.expectedLastRunId!==undefined&&input.expectedLastRunId!==lastRunId)throw new HttpError(409,'会话已经收到新的请求，请重新读取并比较后发送。',{lastRunId});if(runs.some(run=>PENDING_RUN_STATUSES.includes(run.status)&&run.id!==options.allowActiveRunId))throw new HttpError(409,'此会话尚有运行或等待决定的请求，请先完成或停止它。',{lastRunId});}
  return{history,...(contextMessages?{contextMessages}:{}),lastRunId,source,reservation:{conversationId:input.conversationId,expectedLastRunId:lastRunId,seedHistory:structuredClone(seed),source:seedSource},...(previous?{existingRun:previous}:{})};
 }

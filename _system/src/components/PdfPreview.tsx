@@ -1,8 +1,6 @@
-import { createPortal } from 'react-dom';
 import type { WritingQuote } from '../selectionContext';
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { TextLayer, type PDFDocumentProxy, type PDFPageProxy } from 'pdfjs-dist';
-import { openPdfDocument } from '../pdfDocument';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import type { TextLayer, PDFDocumentProxy, PDFPageProxy, RenderTask } from 'pdfjs-dist';
 import type { PageViewport } from 'pdfjs-dist/types/src/display/display_utils';
 import PdfLinks from './PdfLinks';
 import PdfLiveSelection from './PdfLiveSelection';
@@ -17,15 +15,16 @@ import { clipPdfMarker, pdfDestinationMarker, type PdfMarkerRect } from '../pdfD
 import { findPdfWord,pdfWordAtPoint } from '../pdfWordTarget';
 import { contextWordCandidates,scoreWordContext,type SyncWordHint } from '../syncWords';
 import { pdfTextForMatching } from '../pdfTextMatch';
-import { ArrowLeft, Download, FileText, Minus, Plus, ScanLine, MessageSquareText, Crosshair } from 'lucide-react';
+import { ArrowLeft, Download, FileText, Minus, Plus, MessageSquareText, Crosshair } from 'lucide-react';
 import { pdfRasterSize } from '../pdfRaster';
+import { observePdfVisibility } from '../academic/pdfRendering';
 import type { PdfSyncLocation } from '../../shared/sync-types';
 import type { Build, Diagnostic, PdfAnnotation } from '../../shared/types';
 import { applyPdfEmphasis } from '../pdfEmphasis';
 import { PdfAnnotationMarks, usePdfAnnotations } from './PdfAnnotations';
 type PdfFocus = PdfSyncLocation & { destination?: boolean;word?:boolean;approximate?:boolean;rects?:PdfMarkerRect[] };
 
-function PdfPage({ pdf, pageNumber, width, zoom, pixelRatio, annotations, diagnostics, activeId, onOpen, focus, onNavigateDestination,forceRender=false }: { pdf: PDFDocumentProxy; pageNumber: number; width: number; zoom: number; pixelRatio: number; annotations: PdfAnnotation[]; diagnostics: Diagnostic[]; activeId?: string; onOpen: (annotation: PdfAnnotation) => void; focus?: PdfFocus;onNavigateDestination:(location:PdfDestinationLocation)=>void|Promise<void>;forceRender?:boolean }) {
+const PdfPage=memo(function PdfPage({ pdf, TextLayerClass, pageNumber, width, zoom, pixelRatio, annotations, diagnostics, activeId, onOpen, focus, onNavigateDestination,forceRender=false }: { pdf: PDFDocumentProxy; TextLayerClass:typeof TextLayer; pageNumber: number; width: number; zoom: number; pixelRatio: number; annotations: PdfAnnotation[]; diagnostics: Diagnostic[]; activeId?: string; onOpen: (annotation: PdfAnnotation) => void; focus?: PdfFocus;onNavigateDestination:(location:PdfDestinationLocation)=>void|Promise<void>;forceRender?:boolean }) {
   const pageAnnotations = useMemo(() => annotations.filter(a => a.page === pageNumber), [annotations, pageNumber]);
   const canvas = useRef<HTMLCanvasElement>(null);
   const text = useRef<HTMLDivElement>(null);
@@ -33,67 +32,95 @@ function PdfPage({ pdf, pageNumber, width, zoom, pixelRatio, annotations, diagno
   // The first page must render even before a freshly opened WebKit window
   // delivers its first IntersectionObserver notification.
   const [visible, setVisible] = useState(pageNumber === 1);
-  const [renderError, setRenderError] = useState('');
-  const [renderState, setRenderState] = useState('waiting');
-  const [layout,setLayout]=useState<{page:PDFPageProxy;viewport:PageViewport}>();
+  const enabled = visible || forceRender;
+  const [pageProxy,setPageProxy]=useState<{page:PDFPageProxy;original:PageViewport}>();
+  const [pageError,setPageError]=useState(''),[paintError,setPaintError]=useState(''),[textError,setTextError]=useState('');
+  const [paintReady,setPaintReady]=useState(false),[textReady,setTextReady]=useState(false);
+  const textLayout=useRef<TextLayer|undefined>(undefined);
+  const layout=useMemo(()=>pageProxy&&{
+    page:pageProxy.page,
+    viewport:pageProxy.page.getViewport({scale:width/pageProxy.original.width*zoom}),
+  },[pageProxy,width,zoom]);
+  const viewportRef=useRef<PageViewport|undefined>(undefined);
   const [destinationMarker,setDestinationMarker]=useState<{focus:PdfFocus;rect:PdfMarkerRect}>();
   const [issueRects, setIssueRects] = useState<PdfIssueRect[]>([]);
   const height=layout?.viewport.height??width*zoom*1.42;
-  useEffect(()=>{let active=true;void pdf.getPage(pageNumber).then(page=>{const base=page.getViewport({scale:1});if(active)setLayout({page,viewport:page.getViewport({scale:width/base.width*zoom})});}).catch(error=>{if(active){setRenderState('error');setRenderError(error.message||'页面几何信息读取失败');}});return()=>{active=false;};},[pdf,pageNumber,width,zoom]);
-  useEffect(() => {
-    if (typeof IntersectionObserver === 'undefined') { setVisible(true); return; }
-    const root = wrapper.current?.closest('.pdf-scroll') || null;
-    const observer = new IntersectionObserver(entries => { if (entries[0]) setVisible(entries[0].isIntersecting); }, { root, rootMargin: '900px' });
-    if (wrapper.current) observer.observe(wrapper.current);
-    return () => observer.disconnect();
-  }, []);
-  useEffect(() => {
-    if ((!visible&&!forceRender) || width < 40 || !layout) {
-      if (!visible && !forceRender) {
-        if (canvas.current) { canvas.current.width = 0; canvas.current.height = 0; }
-        text.current?.replaceChildren();
-        setIssueRects([]);
-        setRenderState(old => old === 'waiting' ? old : 'waiting');
-      }
-      return;
-    }
-    setRenderError('');
-    setRenderState('rendering');
-    let cancelled = false;
-    let task: ReturnType<Awaited<ReturnType<PDFDocumentProxy['getPage']>>['render']> | undefined;
-    let layer: TextLayer | undefined;
-    (async () => {
-      const {page,viewport}=layout;
-      if (cancelled || !canvas.current || !text.current) return;
+  const renderError=pageError||paintError||textError;
+  const renderState=renderError?'error':!enabled||!layout?'waiting':paintReady?(textReady?'ready':'canvas-ready'):'rendering';
 
-      const raster = pdfRasterSize(viewport.width, viewport.height, pixelRatio);
-      const surface = canvas.current;
-      surface.width = raster.pixelWidth; surface.height = raster.pixelHeight;
-      surface.style.width = `${viewport.width}px`; surface.style.height = `${viewport.height}px`;
-      text.current.style.width = `${viewport.width}px`; text.current.style.height = `${viewport.height}px`;
-      text.current.style.setProperty('--scale-factor', String(viewport.scale));
-      task = page.render({ canvasContext: surface.getContext('2d')!, canvas: surface, viewport, transform: [raster.scaleX, 0, 0, raster.scaleY, 0, 0] });
-      await task.promise;
-      if (cancelled || !text.current) return;
-      setRenderState('canvas-ready');
-      const textContent = await page.getTextContent();
-      if (cancelled || !text.current) return;
-      text.current.replaceChildren();
-      layer = new TextLayer({ textContentSource: textContent, container: text.current, viewport });
-      await layer.render();
-      if (!cancelled) setRenderState('ready');
-    })().catch(error => {
-      if (error?.name !== 'RenderingCancelledException' && !cancelled) {
-        console.warn('PDF 页面渲染失败', error);
-        setRenderState('error');
-        setRenderError(`${error?.name || 'Error'}: ${error?.message || String(error)}`);
-      }
-    });
-    return () => { cancelled = true; task?.cancel(); layer?.cancel(); };
-  }, [pdf, layout, visible, forceRender, pixelRatio]);
+  useEffect(()=>{
+    let active=true;
+    void pdf.getPage(pageNumber).then(page=>{if(active)setPageProxy({page,original:page.getViewport({scale:1})});})
+      .catch(error=>{if(active)setPageError(error.message||'页面几何信息读取失败');});
+    return()=>{active=false;};
+  },[pdf,pageNumber]);
   useEffect(() => {
-    if (renderState === 'ready' && text.current) applyPdfEmphasis(text.current, pageAnnotations);
-  }, [pageAnnotations, renderState]);
+    const element=wrapper.current;
+    if(!element)return;
+    if(typeof IntersectionObserver==='undefined'){setVisible(true);return;}
+    return observePdfVisibility(element,element.closest('.pdf-scroll'),900,setVisible);
+  }, []);
+  useLayoutEffect(()=>{
+    const viewport=layout?.viewport;
+    viewportRef.current=viewport;
+    if(viewport)textLayout.current?.update({viewport});
+  },[layout,pixelRatio]);
+
+  useEffect(()=>{
+    const surface=canvas.current;
+    if(!enabled||!surface){setPaintReady(false);setPaintError('');return;}
+    return()=>{surface.width=0;surface.height=0;};
+  },[enabled]);
+  useEffect(()=>{
+    const surface=canvas.current;
+    if(!enabled||!layout||!surface)return;
+    let cancelled=false,task:RenderTask|undefined;
+    const {page,viewport}=layout;
+    const draw=async()=>{
+      const buffer=document.createElement('canvas');
+      const raster=pdfRasterSize(viewport.width,viewport.height,pixelRatio);
+      buffer.width=raster.pixelWidth;buffer.height=raster.pixelHeight;
+      try{
+        const context=buffer.getContext('2d');
+        if(!context)throw Error('无法创建 PDF 画布');
+        task=page.render({canvas:buffer,canvasContext:context,viewport,transform:[raster.scaleX,0,0,raster.scaleY,0,0]});
+        await task.promise;
+        if(cancelled||canvas.current!==surface)return;
+        surface.width=buffer.width;surface.height=buffer.height;
+        surface.getContext('2d')?.drawImage(buffer,0,0);
+        surface.dataset.ready='true';setPaintReady(true);setPaintError('');
+      }finally{buffer.width=0;buffer.height=0;}
+    };
+    const start=()=>void draw().catch(error=>{
+      if(!cancelled&&error?.name!=='RenderingCancelledException')setPaintError(error?.message||String(error));
+    });
+    // Keep the current frame while multiple width or zoom updates settle.
+    const timer=surface.dataset.ready?setTimeout(start,90):undefined;
+    if(timer===undefined)start();
+    return()=>{cancelled=true;clearTimeout(timer);task?.cancel();};
+  },[enabled,layout,pixelRatio]);
+
+  const page=pageProxy?.page;
+  useEffect(()=>{
+    const container=text.current;
+    if(!enabled||!page||!container){setTextReady(false);setTextError('');return;}
+    let cancelled=false,layer:TextLayer|undefined;
+    void(async()=>{
+      const content=await page.getTextContent(),viewport=viewportRef.current;
+      if(cancelled||text.current!==container||!viewport)return;
+      const lang=content.lang||'und';
+      container.lang=lang;
+      layer=new TextLayerClass({textContentSource:{...content,lang},container,viewport});
+      await layer.render();
+      if(cancelled||text.current!==container)return;
+      layer.update({viewport:viewportRef.current??viewport});textLayout.current=layer;
+      setTextReady(true);setTextError('');
+    })().catch(error=>{if(!cancelled)setTextError(error?.message||String(error));});
+    return()=>{cancelled=true;layer?.cancel();textLayout.current=undefined;container.replaceChildren();};
+  },[enabled,page,TextLayerClass]);
+  useEffect(() => {
+    if (textReady && text.current) applyPdfEmphasis(text.current, pageAnnotations);
+  }, [pageAnnotations, textReady]);
   useEffect(() => {
     setIssueRects([]);
     if (renderState !== 'ready' || !text.current) return;
@@ -114,16 +141,57 @@ function PdfPage({ pdf, pageNumber, width, zoom, pixelRatio, annotations, diagno
   const marker=focus?.destination?(destinationMarker?.focus===focus?destinationMarker.rect:undefined):focus&&clipPdfMarker(focus);
   const markers=focus?.rects?.length?focus.rects.map(clipPdfMarker).filter((r):r is PdfMarkerRect=>!!r):marker?[marker]:[];
   return <section className="pdf-sheet-wrap" ref={wrapper} data-page={pageNumber} data-render-state={renderState} data-layout-ready={!!layout} data-layout-width={layout?.viewport.width} aria-label={`PDF 第 ${pageNumber} 页`}>
-    <div className="pdf-sheet" style={{ width: width * zoom, minHeight: height }}><canvas ref={canvas}/><div ref={text} className="textLayer"/><PdfLiveSelection layer={text.current} ready={renderState==='ready'} layoutKey={layout}/>{renderState==='ready'&&issueRects.length>0&&<div className="pdf-unresolved-marks" aria-hidden="true">{issueRects.map((rect,index)=><span key={index} className="pdf-unresolved-mark" style={rect}/>)}</div>}{visible&&layout&&renderState==='ready'&&<PdfLinks pdf={pdf} page={layout.page} viewport={layout.viewport} onNavigateDestination={onNavigateDestination}/>}{markers.map((marker,index)=><div key={index} className={`source-sync-flash ${focus?.word?'word':''}`} aria-label="跳转目标" title={focus?.approximate?'附近排版位置，未能可靠匹配词语':''} style={{left:`${marker.x*100}%`,top:`${marker.y*100}%`,width:`${marker.width*100}%`,height:`${marker.height*100}%`}}/>)}<PdfAnnotationMarks pageHeight={height} annotations={pageAnnotations} activeId={activeId} onOpen={onOpen}/>{renderError && <div role="alert" style={{ position: 'absolute', inset: '20px', lineHeight: 1.8, fontSize: 12, color: '#a44641', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', zIndex: 2 }}>第 {pageNumber} 页渲染失败：{renderError}</div>}</div>
+    <div className="pdf-sheet" style={{width:width*zoom,minHeight:height,'--scale-factor':layout?.viewport.scale??1,'--total-scale-factor':(layout?.viewport.scale??1)*(layout?.viewport.userUnit??1),'--scale-round-x':'1px','--scale-round-y':'1px'} as CSSProperties}>
+      {enabled&&<><canvas ref={canvas} style={{width:width*zoom,height}}/><div ref={text} className="textLayer"/></>}
+      {renderState==='ready'&&<PdfLiveSelection layer={text.current} ready layoutKey={layout}/>}{renderState==='ready'&&issueRects.length>0&&<div className="pdf-unresolved-marks" aria-hidden="true">{issueRects.map((rect,index)=><span key={index} className="pdf-unresolved-mark" style={rect}/>)}</div>}{visible&&layout&&renderState==='ready'&&<PdfLinks pdf={pdf} page={layout.page} viewport={layout.viewport} onNavigateDestination={onNavigateDestination}/>}{markers.map((marker,index)=><div key={index} className={`source-sync-flash ${focus?.word?'word':''}`} aria-label="跳转目标" title={focus?.approximate?'附近排版位置，未能可靠匹配词语':''} style={{left:`${marker.x*100}%`,top:`${marker.y*100}%`,width:`${marker.width*100}%`,height:`${marker.height*100}%`}}/>)}<PdfAnnotationMarks pageHeight={height} annotations={pageAnnotations} activeId={activeId} onOpen={onOpen}/>{renderError && <div role="alert" style={{ position: 'absolute', inset: '20px', lineHeight: 1.8, fontSize: 12, color: '#a44641', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', zIndex: 2 }}>第 {pageNumber} 页渲染失败：{renderError}</div>}</div>
     <span className="page-label">{String(pageNumber).padStart(2, '0')}</span>
   </section>;
+});
+
+function visiblePreviewPage(scroll:HTMLElement){
+  const bounds=scroll.getBoundingClientRect(),pages=scroll.children;
+  const visible=[];
+  let start=0,end=pages.length;
+  while(start<end){
+    const middle=(start+end)>>1;
+    if(pages[middle].getBoundingClientRect().bottom<=bounds.top)start=middle+1;
+    else end=middle;
+  }
+  for(let i=start;i<pages.length;i++){
+    const element=pages[i] as HTMLElement,{top,bottom}=element.getBoundingClientRect();
+    if(top>=bounds.bottom)break;
+    const page=Number(element.dataset.page);
+    if(page>0)visible.push({page,top,bottom});
+  }
+  return mostVisiblePdfPage(visible,bounds.top,bounds.bottom);
 }
 
-export default memo(function PdfPreview({ headerContainer, url, stale, status, buildDate, projectId, targetId, buildId, issuesBuild, pdfDiagnostics, onShowIssues, hideAnnotationTools = false, historical = false, onReturnLatest, onNavigateSource, onViewBuild, onSourceLocate, syncJump, syncNotice, onAddToChat }: { headerContainer?: HTMLElement | null; url?: string; stale: boolean; status?: string; buildDate?: string; projectId: string; targetId: string; buildId?: string; issuesBuild?: Build; pdfDiagnostics?: Diagnostic[]; onShowIssues?: () => void; onAddToChat?: (quote: WritingQuote) => void; hideAnnotationTools?: boolean; historical?: boolean; onReturnLatest?: () => void; onNavigateSource?: (path:string,line?:number)=>void; onViewBuild?: (buildId:string)=>void; onSourceLocate?: (page:number,x:number,y:number,hint?:SyncWordHint)=>Promise<void>; syncJump?: {id:number;buildId:string;locations:PdfSyncLocation[];hint?:SyncWordHint};syncNotice?:string }) {
-  const [pdf, setPdf] = useState<PDFDocumentProxy>();
-  const [loadedUrl, setLoadedUrl] = useState<string>();
-  const displayedPdf = loadedUrl === url ? pdf : undefined;
-  const [error, setError] = useState('');
+function PageNumber({page,count,onJump}:{page:number;count:number;onJump:(value:number)=>void}){
+  const [draft,setDraft]=useState<string>();
+  return <input aria-label="跳转 PDF 页码" type="number" inputMode="numeric" min={1} max={count}
+    value={draft??page} onFocus={event=>event.currentTarget.select()} onChange={event=>setDraft(event.target.value)}
+    onKeyDown={event=>{
+      if(event.nativeEvent.isComposing)return;
+      if(event.key==='Escape'){
+        event.stopPropagation();
+        event.currentTarget.value=String(page);
+        event.currentTarget.blur();
+      }else if(event.key==='Enter')event.currentTarget.blur();
+    }}
+    onBlur={event=>{
+      const n=event.currentTarget.valueAsNumber;
+      setDraft(undefined);
+      if(Number.isInteger(n)&&n!==page)onJump(n);
+    }}/>;
+}
+
+export default memo(function PdfPreview({ headingStart, compileLabel='保存并编译', url, stale, status, buildDate, projectId, targetId, buildId, issuesBuild, pdfDiagnostics, onShowIssues, hideAnnotationTools = false, historical = false, onReturnLatest, onNavigateSource, onViewBuild, onSourceLocate, syncJump, syncNotice, onAddToChat }: { headingStart?: ReactNode; compileLabel?: '保存并编译'|'编译'; url?: string; stale: boolean; status?: string; buildDate?: string; projectId: string; targetId: string; buildId?: string; issuesBuild?: Build; pdfDiagnostics?: Diagnostic[]; onShowIssues?: () => void; onAddToChat?: (quote: WritingQuote) => void; hideAnnotationTools?: boolean; historical?: boolean; onReturnLatest?: () => void; onNavigateSource?: (path:string,line?:number)=>void; onViewBuild?: (buildId:string)=>void; onSourceLocate?: (page:number,x:number,y:number,hint?:SyncWordHint)=>Promise<void>; syncJump?: {id:number;buildId:string;locations:PdfSyncLocation[];hint?:SyncWordHint};syncNotice?:string }) {
+  const [loaded, setLoaded] = useState<{url:string;pdf:PDFDocumentProxy;TextLayerClass:typeof TextLayer}>();
+  const displayed = loaded?.url === url ? loaded : undefined;
+  const displayedPdf = displayed?.pdf;
+  const [attempt,setAttempt]=useState(0);
+  const [loadError,setLoadError]=useState<{url:string;message:string}>();
+  const error=loadError?.url===url?loadError?.message:undefined;
   const [wordNotice,setWordNotice]=useState('');
   const [wordRenderPages,setWordRenderPages]=useState<number[]>([]);
   const matchingText=useRef(new Map<number,Promise<string>>());
@@ -157,39 +225,48 @@ export default memo(function PdfPreview({ headerContainer, url, stale, status, b
   }, []);
   useEffect(() => {
     if (!area.current) return;
-    let timer: ReturnType<typeof setTimeout> | undefined, initialized = false;
+    let timer:ReturnType<typeof setTimeout>|undefined,initialized=false;
+    const apply=(next:number)=>{if(next!==measuredWidth.current){resized.current();measuredWidth.current=next;setWidth(next);}};
     const observer = new ResizeObserver(entries => {
       const gutter = parseFloat(getComputedStyle(entries[0].target).getPropertyValue('--pdf-page-gutter')) || 6;
       const next = Math.max(200, Math.round(entries[0].contentRect.width - gutter * 2));
-      if (!initialized) { initialized = true; setWidth(next); return; }
+      if(!initialized){initialized=true;apply(next);return;}
       clearTimeout(timer);
-      timer = setTimeout(() => setWidth(old => old === next ? old : next), 120);
+      timer=setTimeout(()=>apply(next),120);
     });
     observer.observe(area.current); return () => { clearTimeout(timer); observer.disconnect(); };
   }, []);
   useEffect(() => {
     resumePending.current=true;
-    setPdf(undefined); setLoadedUrl(undefined); setError(''); setLocating(true); setSyncFocus(undefined);setReadingHistory([]);setWordRenderPages([]);matchingText.current=new Map();navigation.current++;
+    setLoaded(undefined);setLoadError(undefined);setLocating(true);setSyncFocus(undefined);setReadingHistory([]);setWordRenderPages([]);matchingText.current=new Map();navigation.current++;
     if (!url) return;
     let active = true;
-    const loading = openPdfDocument(url);
-    loading.promise.then(doc => {
-      if (active) { setPdf(doc); setLoadedUrl(url); setPage(value => Math.min(value, doc.numPages)); }
-    }).catch(e => { if (active) setError(e.message || 'PDF 加载失败'); });
-    return () => { active = false; void loading.destroy(); };
-  }, [url]);
+    let loading:ReturnType<typeof import('../pdfDocument')['openPdfDocument']>|undefined;
+    void(async()=>{
+      const [{openPdfDocument},{TextLayer:TextLayerClass}]=await Promise.all([import('../pdfDocument'),import('pdfjs-dist')]);
+      if(!active)return;
+      loading=openPdfDocument(url);
+      const pdf=await loading.promise;
+      if(active){setLoaded({url,pdf,TextLayerClass});setPage(value=>Math.min(value,pdf.numPages));}
+    })().catch(error=>{if(active)setLoadError({url,message:error.message||'PDF 加载失败'});});
+    return()=>{active=false;void loading?.destroy();};
+  }, [url,attempt]);
   const persistPosition=()=>{
     clearTimeout(persistTimer.current);persistTimer.current=undefined;
     const scroll=area.current;if(!scroll||!displayedPdf||resumePending.current)return;
-    const viewport=scroll.getBoundingClientRect(),elements=Array.from(scroll.querySelectorAll<HTMLElement>('[data-page]'));
-    const n=mostVisiblePdfPage(elements.map(el=>{const r=el.getBoundingClientRect();return{page:Number(el.dataset.page),top:r.top,bottom:r.bottom};}),viewport.top,viewport.bottom)||page;
+    const viewport=scroll.getBoundingClientRect(),n=visiblePreviewPage(scroll)||page;
     const wrapper=scroll.querySelector<HTMLElement>(`[data-page="${n}"]`),bounds=wrapper?.getBoundingClientRect();
     const position={page:n,offset:bounds?.height?(viewport.top-bounds.top)/bounds.height:0,top:scroll.scrollTop,zoom};
     resumeAnchor.current=position;writeSession(positionKey,position);
   };
   const persistReading=useRef(persistPosition);persistReading.current=persistPosition;
   useEffect(()=>{const persist=()=>persistReading.current();window.addEventListener('pagehide',persist);return()=>{cancelAnimationFrame(scrollFrame.current);clearTimeout(persistTimer.current);persist();window.removeEventListener('pagehide',persist);};},[positionKey]);
-  useEffect(()=>{persistReading.current();},[zoom]);
+  const saveResizeAnchor=()=>{
+    if(!resumePending.current&&identity.current){persistReading.current();resumePending.current=true;}
+  };
+  const resized=useRef(saveResizeAnchor);resized.current=saveResizeAnchor;
+  const changeZoom=(next:number)=>{if(next!==zoom){resized.current();setZoom(next);}};
+  const measuredWidth=useRef(width);measuredWidth.current=width;
   useLayoutEffect(()=>{
     if(!displayedPdf||!resumePending.current)return;
     let frame=0,attempts=0;
@@ -202,11 +279,14 @@ export default memo(function PdfPreview({ headerContainer, url, stale, status, b
       const wrapper=scroll.querySelector<HTMLElement>(`[data-page="${n}"]`);
       scroll.scrollTop=saved&&wrapper?Math.max(0,scroll.scrollTop+wrapper.getBoundingClientRect().top-scroll.getBoundingClientRect().top+saved.offset*wrapper.getBoundingClientRect().height):savedScroll.current;
       savedScroll.current=scroll.scrollTop;resumePending.current=false;
+      persistReading.current();
     };
-    frame=requestAnimationFrame(restore);return()=>cancelAnimationFrame(frame);
+    restore();return()=>cancelAnimationFrame(frame);
   },[displayedPdf,width,zoom]);
   function scrollToPage(value: number, y?: number, behavior:ScrollBehavior='smooth', x?:number) {
-    const n = Math.max(1, Math.min(value, displayedPdf?.numPages || 1)); setPage(n);
+    const n = Math.max(1, Math.min(value, displayedPdf?.numPages || 1));
+    if (behavior === 'smooth' && (Math.abs(n-page)>2 || window.matchMedia('(prefers-reduced-motion: reduce)').matches)) behavior='instant';
+    setPage(n);
     const sheet = area.current?.querySelector<HTMLElement>(`[data-page="${n}"] .pdf-sheet`);
     if (typeof y === 'number' && area.current && sheet) {
       const top = area.current.scrollTop + sheet.getBoundingClientRect().top - area.current.getBoundingClientRect().top + y * sheet.clientHeight - area.current.clientHeight * .28;
@@ -302,16 +382,36 @@ export default memo(function PdfPreview({ headerContainer, url, stale, status, b
     if(word)setSyncFocus({page:n,...word.rect,rects:word.rects,sourceLine:0,word:true});
     void onSourceLocate(n,x,y,word?.hint);
   }
-  const previewHeading = <>
-    <div className="panel-title pdf-preview-heading"><div><FileText size={15}/><span>PDF 预览</span><span className="quiet" title="按显示器像素密度高清渲染；可用加号放大，PDF 原文件保持矢量文字">高清</span>{displayedPdf && <span className="quiet">{displayedPdf.numPages} 页</span>}<PdfVersionStatus hasPdf={!!url} stale={stale} status={status} historical={historical} notice={[syncNotice,wordNotice].filter(Boolean).join('\n')}/></div><div>{!headerContainer && <PdfIssueSummary build={issuesBuild} displayedBuildId={displayedPdf ? buildId : undefined} onNavigateSource={onNavigateSource} onShowIssues={onShowIssues}/>}{url && !hideAnnotationTools && <button type="button" className={`icon-button ${notes.open ? 'active' : ''}`} aria-label="切换 PDF 批注" aria-expanded={notes.open} title="批注：选择文字后右键，或右键空白处添加备注" onClick={notes.toggle}><MessageSquareText size={15}/><span className="pdf-notes-count">{notes.count || ''}</span></button>}{url && <a className="icon-button" href={url} download title="下载 PDF" aria-label="下载 PDF"><Download size={15}/></a>}</div></div>
-    {historical && <div className="pdf-notice">正在查看历史编译版本 · 当前主稿未改变 <button onClick={onReturnLatest}>返回最新 PDF</button></div>}
-  </>;
+  const navigateRef=useRef(navigateDestination);navigateRef.current=navigateDestination;
+  const annotationRef=useRef(notes.show);annotationRef.current=notes.show;
+  const navigateToDestination=useCallback((location:PdfDestinationLocation)=>navigateRef.current(location),[]);
+  const showAnnotation=useCallback((annotation:PdfAnnotation)=>annotationRef.current(annotation),[]);
   return <div className="preview-panel">
-    {headerContainer ? createPortal(previewHeading, headerContainer) : previewHeading}
-    
-    <div className="pdf-toolbar"><div className="page-input"><button className="icon-button" aria-label="返回上一阅读位置" disabled={!readingHistory.length} title="返回引用跳转前的位置" onClick={backToReading}><ArrowLeft size={14}/></button><input aria-label="跳转 PDF 页码" type="number" min="1" max={pdf?.numPages || 1} value={page} onChange={e => setPage(Number(e.target.value))} onKeyDown={e => { if (e.key === 'Enter') scrollToPage(page); }} onBlur={() => scrollToPage(page)}/><span>/ {pdf?.numPages || '—'}</span></div><div><button className="icon-button" onClick={() => setZoom(z => Math.max(.5, z - .1))} aria-label="缩小 PDF"><Minus size={14}/></button><span className="zoom-label" title="以适应栏宽为基准；点击右侧按钮恢复适宽">{Math.abs(zoom - 1) < .01 ? '适宽' : `适宽 ×${zoom.toFixed(1)}`}</span><button className="icon-button" onClick={() => setZoom(z => Math.min(3, z + .1))} aria-label="放大 PDF"><Plus size={14}/></button>{onSourceLocate && <button className={`icon-button ${locating ? 'active' : ''}`} aria-label="从 PDF 定位源码" aria-pressed={locating} title="双击 PDF 正文定位到源码对应词；单击或拖动只选择文字。点击此按钮开关双击定位" onClick={() => setLocating(!locating)}><Crosshair size={15}/></button>}<button className="icon-button" onClick={() => setZoom(1)} aria-label="适应宽度" title="适应宽度"><ScanLine size={15}/></button></div></div>
-    <div className="pdf-scroll" data-ai-selection-menu={onAddToChat && displayedPdf && buildId && !hideAnnotationTools ? "true" : undefined} ref={area} onPointerDown={e=>{gesture.current={x:e.clientX,y:e.clientY,id:e.pointerId,dragged:false};}} onPointerMove={e=>{const start=gesture.current;if(start&&e.buttons&&e.pointerId===start.id&&Math.hypot(e.clientX-start.x,e.clientY-start.y)>4)start.dragged=true;}} onPointerCancel={()=>{gesture.current=undefined;}} onDoubleClick={locateFromPdf} onContextMenu={hideAnnotationTools ? undefined : notes.onContextMenu} onScroll={e => { if(resumePending.current)return; savedScroll.current = e.currentTarget.scrollTop; if(!scrollFrame.current)scrollFrame.current=requestAnimationFrame(()=>{scrollFrame.current=0;const scroll=area.current;if(!scroll||resumePending.current)return;const elements=Array.from(scroll.querySelectorAll<HTMLElement>('[data-page]')),viewport=scroll.getBoundingClientRect();const nearest=mostVisiblePdfPage(elements.map(el=>{const box=el.getBoundingClientRect();return{page:Number(el.dataset.page),top:box.top,bottom:box.bottom};}),viewport.top,viewport.bottom);if(nearest)setPage(old=>old===nearest?old:nearest);}); clearTimeout(persistTimer.current); persistTimer.current=setTimeout(()=>persistReading.current(),250); }}>
-      {error ? <div className="empty-state compact"><FileText size={32}/><h3>PDF 加载失败</h3><p>{error}</p></div> : displayedPdf ? Array.from({ length: displayedPdf.numPages }, (_, i) => <PdfPage key={`${url}-${i}`} pdf={displayedPdf} pageNumber={i + 1} width={width} zoom={zoom} pixelRatio={pixelRatio} focus={syncFocus?.page === i+1 ? syncFocus : undefined} annotations={hideAnnotationTools ? noMarks : notes.current} diagnostics={pdfDiagnostics || noDiagnostics} activeId={notes.activeId} onOpen={notes.show} onNavigateDestination={navigateDestination} forceRender={wordRenderPages.includes(i+1)||(syncJump?.buildId===buildId&&!!syncJump?.locations.some(location=>location.page===i+1))}/>) : <div className="empty-state" role="status"><FileText size={29} strokeWidth={1.5}/><h3>{url ? '正在载入 PDF…' : '尚无 PDF 预览'}</h3>{!url&&<p>选择目标后点击「编译」，生成的 PDF 会显示在这里。</p>}</div>}
+    <div className="panel-title pdf-preview-heading">
+      <div>
+        {headingStart??<><FileText size={15}/><span className="pdf-heading-label">PDF<span> 预览</span></span></>}
+        {displayedPdf&&<div className="pdf-inline-pager">
+          {readingHistory.length>0&&<button type="button" className="icon-button" aria-label="返回上一阅读位置" title="返回引用跳转前的位置" onClick={backToReading}><ArrowLeft size={13}/></button>}
+          <PageNumber page={page} count={displayedPdf.numPages} onJump={scrollToPage}/>
+          <span>/ {displayedPdf.numPages}</span>
+        </div>}
+        <PdfVersionStatus hasPdf={!!url} stale={stale} status={status} historical={historical} notice={[syncNotice,wordNotice].filter(Boolean).join('\n')}/>
+      </div>
+      <div>
+        {displayedPdf&&<div className="pdf-inline-zoom">
+          <button type="button" className="icon-button" onClick={()=>changeZoom(Math.max(.5,zoom-.1))} disabled={zoom<=.5} aria-label="缩小 PDF"><Minus size={13}/></button>
+          <button type="button" className="pdf-zoom-reset" onClick={()=>changeZoom(1)} title="恢复适宽">{Math.abs(zoom-1)<.01?'适宽':`×${zoom.toFixed(1)}`}</button>
+          <button type="button" className="icon-button" onClick={()=>changeZoom(Math.min(3,zoom+.1))} disabled={zoom>=3} aria-label="放大 PDF"><Plus size={13}/></button>
+        </div>}
+        {displayedPdf&&onSourceLocate&&<button type="button" className={`icon-button ${locating?'active':''}`} aria-label="从 PDF 定位源码" aria-pressed={locating} title="双击 PDF 正文定位到源码对应词，点击此按钮开关双击定位" onClick={()=>setLocating(!locating)}><Crosshair size={14}/></button>}
+        <PdfIssueSummary build={issuesBuild} displayedBuildId={displayedPdf?buildId:undefined} onNavigateSource={onNavigateSource} onShowIssues={onShowIssues}/>
+        {displayedPdf&&!hideAnnotationTools&&<button type="button" className={`icon-button ${notes.open?'active':''}`} aria-label="切换 PDF 批注" aria-expanded={notes.open} title="选择文字或空白处，右键添加批注" onClick={notes.toggle}><MessageSquareText size={14}/><span className="pdf-notes-count">{notes.count||''}</span></button>}
+        {url&&<a className="icon-button" href={url} download title="下载 PDF" aria-label="下载 PDF"><Download size={14}/></a>}
+      </div>
+    </div>
+    {historical && <div className="pdf-notice">正在查看历史编译版本 · 当前主稿未改变 <button onClick={onReturnLatest}>返回最新 PDF</button></div>}
+    <div className="pdf-scroll" data-ai-selection-menu={onAddToChat && displayedPdf && buildId && !hideAnnotationTools ? "true" : undefined} ref={area} onPointerDown={e=>{gesture.current={x:e.clientX,y:e.clientY,id:e.pointerId,dragged:false};}} onPointerMove={e=>{const start=gesture.current;if(start&&e.buttons&&e.pointerId===start.id&&Math.hypot(e.clientX-start.x,e.clientY-start.y)>4)start.dragged=true;}} onPointerCancel={()=>{gesture.current=undefined;}} onDoubleClick={locateFromPdf} onContextMenu={hideAnnotationTools ? undefined : notes.onContextMenu} onScroll={e => { if(resumePending.current)return; savedScroll.current = e.currentTarget.scrollTop; if(!scrollFrame.current)scrollFrame.current=requestAnimationFrame(()=>{scrollFrame.current=0;const scroll=area.current;if(!scroll||resumePending.current)return;const nearest=visiblePreviewPage(scroll);if(nearest)setPage(old=>old===nearest?old:nearest);}); clearTimeout(persistTimer.current); persistTimer.current=setTimeout(()=>persistReading.current(),250); }}>
+      {error ? <div className="empty-state compact" role="alert"><FileText size={32}/><h3>PDF 加载失败</h3><p>{error}</p><button className="button" onClick={()=>setAttempt(n=>n+1)}>重新加载 PDF</button></div> : displayed ? Array.from({length:displayed.pdf.numPages},(_,i)=><PdfPage key={`${displayed.url}-${i}`} pdf={displayed.pdf} TextLayerClass={displayed.TextLayerClass} pageNumber={i + 1} width={width} zoom={zoom} pixelRatio={pixelRatio} focus={syncFocus?.page === i+1 ? syncFocus : undefined} annotations={hideAnnotationTools ? noMarks : notes.current} diagnostics={pdfDiagnostics || noDiagnostics} activeId={notes.activeId} onOpen={showAnnotation} onNavigateDestination={navigateToDestination} forceRender={wordRenderPages.includes(i+1)||(syncJump?.buildId===buildId&&!!syncJump?.locations.some(location=>location.page===i+1))}/>) : <div className="empty-state" role="status"><FileText size={29} strokeWidth={1.5}/><h3>{url ? '正在载入 PDF…' : '尚无 PDF 预览'}</h3>{!url&&<p>点击「{compileLabel}」，生成的 PDF 会显示在这里。</p>}</div>}
     </div>
     {!hideAnnotationTools && <>{notes.panel}{notes.contextMenu}</>}
     <div className="preview-footer"><span className={url && !stale ? 'success-text' : 'quiet'}>{url ? stale ? '历史成功版本' : '最新编译版本' : '等待首次编译'}</span><span>{buildDate || '本地预览'}</span></div>

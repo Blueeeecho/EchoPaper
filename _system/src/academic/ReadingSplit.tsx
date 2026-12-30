@@ -1,3 +1,4 @@
+import { workspaceLocal as localStorage } from '../workspaceScope';
 import {useEffect,useLayoutEffect,useRef,useState,type CSSProperties,type ReactNode,type PointerEvent,type KeyboardEvent} from 'react';
 import {beginPaneResize} from '../paneResize';
 import './reading-split.css';
@@ -22,7 +23,9 @@ export default function ReadingSplit({children,className,storageKey,enabled,labe
  const [bounds,setBounds]=useState({width:0,height:0});
  const [sizes,setSizes]=useState(()=>{try{return readSplitSizes(localStorage.getItem(storageKey),{width:defaultWidth,height:defaultHeight});}catch{return {width:defaultWidth,height:defaultHeight};}});
  const latest=useRef(sizes);latest.current=sizes;
- const stacked=alwaysStacked||bounds.width>0&&bounds.width<=stackBelow;
+ // Stacking the panes leaves no room for note input in a short, wide window.
+ const landscape=bounds.width>=600&&bounds.height>0&&bounds.height<440;
+ const stacked=alwaysStacked||(!landscape&&bounds.width>0&&bounds.width<=stackBelow);
  const axis=stacked?'y':'x',dimension=stacked?'height':'width';
  const limits=readingSplitLimits(bounds[dimension],stacked?180:320,stacked?140:260);
  const percent=Math.max(limits.minimum,Math.min(limits.maximum,sizes[dimension]));

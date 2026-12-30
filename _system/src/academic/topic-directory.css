@@ -1,0 +1,89 @@
+#root .academic-app .topic-workspace-page .topic-directory-heading {
+  align-items: center;
+  flex-flow: row wrap;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+#root .academic-app .topic-directory-tools {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 18px;
+  margin-bottom: 12px;
+}
+#root .academic-app .topic-directory-tools .topic-archive-tabs { margin: 0; }
+#root .academic-app .topic-directory-tools .topic-archive-tabs small {
+  font-variant-numeric: tabular-nums;
+  color: var(--ep-text-3);
+  font-size: 12px;
+}
+#root .academic-app .topic-directory-search {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  flex: 1 1 240px;
+  max-width: 360px;
+  gap: 8px;
+  padding-inline: 10px;
+  border: 1px solid var(--ep-border-strong);
+  border-radius: var(--ep-radius);
+  background: var(--ep-surface);
+  color: var(--ep-text-3);
+}
+#root .academic-app .topic-directory-search:focus-within { border-color: var(--ep-accent); box-shadow: var(--ep-ring); }
+#root .academic-app .topic-directory-search input[type=search] {
+  min-width: 0;
+  flex: 1;
+  height: 34px;
+  padding: 0;
+  background: transparent;
+  color: var(--ep-text);
+  font-size: 13px;
+  border: 0;
+  box-shadow: none;
+  outline: none;
+}
+#root .academic-app .topic-filter-result {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  font-size: 13px;
+  color: var(--ep-text-2);
+  margin: 0 0 12px;
+}
+#root .academic-app .topic-workspace-page :is(.topic-return-list, .topic-description-toggle, .topic-filter-result button) {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ep-accent-text);
+  min-height: 28px;
+  font-size: 13px;
+}
+#root .academic-app .topic-workspace-page :is(.topic-return-list, .topic-description-toggle, .topic-filter-result button):hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+#root .academic-app .topic-detail-toolbar {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px 16px;
+  flex-wrap: wrap; margin-bottom: 12px;
+}
+#root .academic-app .topic-detail-toolbar .topic-hero-actions {
+  align-items: center; flex-wrap: wrap; max-width: 100%; margin-left: auto;
+}
+#root .academic-app .topic-detail-toolbar .topic-writing-picker {
+  width: 156px; height: 34px; padding: 0 8px; border: 0; border-radius: var(--radius-md);
+  background: var(--accent); color: white; font-size: 13px; cursor: pointer;
+}
+#root .academic-app .topic-writing-picker option { color: var(--text-primary); background: var(--bg-surface); }
+#root .academic-app .topic-workspace-page .topic-hero .topic-question-preview {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}
+#root .academic-app .topic-workspace-page .topic-hero .topic-question { overflow-wrap: anywhere; }
+#root .academic-app .topic-workspace-page .topic-hero h1:focus { outline: none; }
+@media (max-width: 680px) {
+  #root .academic-app .topic-directory-search { max-width: none; flex-basis: 100%; }
+}

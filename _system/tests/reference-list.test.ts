@@ -28,22 +28,37 @@ function render(files:Resource[],starred=new Set<string>(),variant:'papers'|'not
 const filename=(row:string)=>row.match(/title="阅读：([^"]+)"/)?.[1];
 const number=(row:string)=>row.match(/<span class="reference-number[^\"]*"[^>]*>(\d+)<\/span>/)?.[1];
 
-test('starred papers keep priority order and receive consecutive list numbers',()=>{
+test('compact paper rows keep keywords and publication details without the author or citation key',()=>{
+ const [row]=render([{...file(1),keywords:['协作诊断','层次记忆'],bib:{citekey:'shi2026tma',authors:['Zitong Shi','Coauthor'],venue:'arXiv',year:'2026'}}]);
+ assert.match(row,/class="ep-publication is-preprint" title="arXiv 2026"/);
+ assert.match(row,/协作诊断 · 层次记忆/);
+ assert.doesNotMatch(row,/shi2026tma|Zitong Shi|et al\./);
+});
+
+test('publication badges preserve the year once and keep the original conference on hover',()=>{
+ const [one,two]=render([{...file(1),venue:'ICML 2024',year:'2024'},{...file(2),venue:'International Conference on Learning Representations',year:'2026'}]);
+ assert.match(one,/title="ICML 2024"/);assert.doesNotMatch(one,/2024 2024/);
+ assert.match(two,/title="International Conference on Learning Representations 2026"/);
+ assert.match(two,/>ICLR<\/span> 2026/);
+});
+
+test('starred papers move to the top while every paper retains its original number',()=>{
  const files=[file(10),file(2),file(1),file(3)];
  const rows=render(files,new Set(['paper-10','paper-3']));
  assert.deepEqual(rows.map(filename),['3_Paper 3.pdf','10_Paper 10.pdf','1_Paper 1.pdf','2_Paper 2.pdf']);
- assert.deepEqual(rows.map(number),['1','2','3','4']);
+ assert.deepEqual(rows.map(number),['3','4','1','2']);
  assert.deepEqual(files.map(file=>file.id),['paper-10','paper-2','paper-1','paper-3']);
  assert.match(rows[0],/aria-pressed="true"/);assert.match(rows[1],/aria-pressed="true"/);
  assert.match(rows[2],/aria-pressed="false"/);
  assert.match(rows[0],/aria-label="移出重点文献 Paper 3"/);
 });
 
-test('removing a star restores numeric placement with the same compact row structure',()=>{
+test('removing a star preserves numeric placement with the same compact row structure',()=>{
  const files=[file(3),file(1),file(2)];
  const plain=render(files),starred=render(files,new Set(['paper-3']));
  assert.deepEqual(plain.map(number),['1','2','3']);
- assert.equal(plain.length,starred.length);
+ assert.deepEqual(starred.map(number),['3','1','2']);
+ for(const row of starred)assert.equal(number(row),number(plain.find(other=>filename(other)===filename(row))!));
  for(const rows of [plain,starred])for(const row of rows){
   assert.equal((row.match(/<button\b/g)||[]).length,2);
   assert.equal((row.match(/class="reference-star"/g)||[]).length,1);
@@ -105,7 +120,8 @@ test('topic search debounces, intersects files, and numbers the filtered list',a
  const match={source:'translation' as const,snippet:'智能体 Agent 协作',terms:['智能体','Agent'],page:2};
  requests[0].resolve(new Response(JSON.stringify({resources:[{...file(1),searchMatch:match},{...file(3),searchMatch:match},file(99)]})));
  await settle();const html=harness.render(),rows=[...html.matchAll(/<li\b[^>]*>([\s\S]*?)<\/li>/g)].map(match=>match[0]);
- assert.deepEqual(rows.map(number),['1','2']);assert.doesNotMatch(html,/Paper 99/);
+ assert.deepEqual(rows.map(number),['2','1']);assert.doesNotMatch(html,/Paper 99/);
+ assert.equal(params.has('starredFirst'),false);assert.deepEqual(rows.map(filename),['3_Paper 3.pdf','1_Paper 1.pdf']);
  assert.match(html,/中文译文 · 第 2 页/);assert.match(html,/<mark>智能体<\/mark>/);
  harness.setQuery('');const cleared=harness.render();
  assert.doesNotMatch(cleared,/resource-search-excerpt/);assert.equal(requests.length,1);
@@ -144,7 +160,7 @@ test('active searches refresh only when reading cache completes',async context=>
  context.mock.method(globalThis,'fetch',async()=>{requests++;return new Response(JSON.stringify({resources:[]}));});
  const status={resourceId:'paper-1',stage:'ocr' as const,done:0,total:10,pageCount:0,appendix:false};
  const processing:ReadingProcessing={
-  snapshot:{revision:1,settings:{enabled:true,translateAppendix:false,engineId:'ocr',translationSourceId:null},sources:{engine:'ocr',translation:'translation'},choices:{engines:[],translations:[]},statuses:{'paper-1':status},queue:{pending:0,active:1,failed:0}},
+  snapshot:{revision:1,settings:{enabled:true,translateAppendix:false,engineId:'ocr',translationSourceId:null},statuses:{'paper-1':status},queue:{pending:0,active:1,failed:0}},
   error:'',busy:false,settings:async()=>{},enqueue:async()=>{},
  };
  const harness=searchHarness({files:[file(1)],topicId:'topic-1',processing});
@@ -195,4 +211,21 @@ test('a duplicate supplied through a stale list is collapsed and its priority ma
  const rows=render([first,alias],new Set(['alias']));
  assert.equal(rows.length,1);assert.deepEqual(rows.map(number),['1']);
  assert.match(rows[0],/aria-pressed="true"/);
+});
+
+test('PPT selection distinguishes same-name files using only their catalog locations',()=>{
+ const first={...file(1),name:'study.pdf',path:'2026/study.pdf'};
+ const second={...first,id:'paper-2',rootId:'results'};
+ const roots=[{id:'references',label:'论文资料'},{id:'results',label:'实验报告'}].map(root=>({
+  ...root,path:'/private/absolute/root',permission:'read' as const,status:'ready' as const,
+  scannedFiles:1,revision:1,createdAt:'2026-11-13T00:00:00Z',
+ }));
+ const html=renderToStaticMarkup(createElement(module.exports.default,{
+  files:[first,second],roots,presentationSelection:new Set([second.id]),
+ }));
+ assert.match(html,/论文资料 \/ 2026\/study.pdf/);
+ assert.match(html,/实验报告 \/ 2026\/study.pdf/);
+ assert.doesNotMatch(html,/private\/absolute/);
+ assert.equal((html.match(/type="checkbox"/g)||[]).length,2);
+ assert.equal((html.match(/checked=""/g)||[]).length,1);
 });

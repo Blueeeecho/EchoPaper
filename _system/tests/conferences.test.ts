@@ -155,3 +155,52 @@ test('invalid YAML/alias expansion and invalid date do not become fabricated dea
   for(const value of ['garbage','null','- title: [broken','- &x {title: X, confs: [*x]}'])assert.throws(()=>parseConferenceData(value));
   const broken=parseConferenceData(fixtureYaml.replace('2026-10-25 23:59:59','2026-02-30 23:59:59'));assert.equal(broken[0].rounds[0].deadlineAt,undefined);
 });
+
+test('large conference files match the small parser and parallel queries share the initial cache read',async t=>{
+  const root=await fs.mkdtemp(path.join(os.tmpdir(),'echopaper-conference-worker-'));
+  t.after(()=>fs.rm(root,{recursive:true,force:true}));
+  const now=()=>Date.parse('2026-10-22T00:00:00Z');
+  await fs.mkdir(path.join(root,'small'));
+  const small=createConferenceService(path.join(root,'small'),{fetcher:fake(),now});
+  const expected=await small.query('');
+  const padding='#'+'.'.repeat(40*1024)+'\n';
+  let calls=0;
+  const fetcher:typeof fetch=async()=>{
+    calls++;
+    return new Response(padding+(calls===1?fixtureYaml:'- title: [broken'));
+  };
+  const large=createConferenceService(root,{fetcher,now});
+  const results=await Promise.all([large.query(''),large.query('')]);
+  assert.deepEqual(results,[expected,expected]);
+  assert.equal(calls,1);
+
+  const reopened=createConferenceService(root,{fetcher,now});
+  const [list,exact,other]=await Promise.all([
+    reopened.query(''),reopened.selection('www27','www27:round-1'),reopened.query('PTCONF'),
+  ]);
+  assert.equal(calls,1,'fresh disk cache should prevent all network requests');
+  assert.deepEqual(list,expected);
+  assert.deepEqual(exact,await small.selection('www27','www27:round-1'));
+  assert.deepEqual(other,await small.query('PTCONF'));
+
+  const stale=await reopened.query('',true);
+  assert.equal(calls,2);
+  assert.ok(stale.stale);
+  assert.match(stale.warning!,/上次成功缓存/);
+  assert.deepEqual(stale.conferences,expected.conferences);
+  assert.deepEqual(await createConferenceService(root,{fetcher,now}).query(''),expected);
+  assert.equal(calls,2,'a failed worker parse cannot replace the previous cache');
+});
+
+test('a synchronous fetch failure releases the pending refresh for retry',async t=>{
+  const root=await fs.mkdtemp(path.join(os.tmpdir(),'echopaper-conference-retry-'));
+  t.after(()=>fs.rm(root,{recursive:true,force:true}));
+  let calls=0;
+  const service=createConferenceService(root,{fetcher:()=>{
+    if(++calls===1)throw new Error('offline');
+    return Promise.resolve(new Response(fixtureYaml));
+  }});
+  await assert.rejects(service.query('WWW'),(error:Error&{statusCode?:number})=>error.statusCode===503);
+  assert.equal((await service.query('WWW')).total,2);
+  assert.equal(calls,2);
+});

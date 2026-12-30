@@ -175,6 +175,15 @@ test('source symlinks cannot import files outside the source tree', async () => 
 test('submission ZIP is independently extracted and compiled and excludes private project materials', async () => {
   const f = await fixture();
   try {
+    const manuscript = path.join(f.directory, 'manuscript');
+    await fs.mkdir(path.join(manuscript, 'tex'));
+    const core = path.join(manuscript, 'tex', '00_core.tex');
+    await fs.writeFile(core, 'An ordinary imported chapter.');
+    assert.ok((await sourceFiles(manuscript)).some(file => file.path === 'tex/00_core.tex'));
+    await fs.writeFile(core, '% EchoPaper: private outline\r\n论文主线');
+    const source = await currentBuildSource(f.root, 'test', 'main');
+    await fs.appendFile(core, '\n新增作者推演');
+    assert.deepEqual(await currentBuildSource(f.root, 'test', 'main'), source);
     await fs.mkdir(path.join(f.directory, 'notes'));
     await fs.writeFile(path.join(f.directory, 'notes', 'private.md'), 'Private notes');
     await fs.mkdir(path.join(f.directory, 'manuscript', '.git'));
@@ -187,7 +196,8 @@ test('submission ZIP is independently extracted and compiled and excludes privat
     assert.match(listing, /paper\.pdf/);
     assert.match(listing, /compile\.json/);
     assert.match(listing, /SHA256SUMS\.json/);
-    assert.doesNotMatch(listing, /private|\.git|notes|compile\.log/);
+    assert.doesNotMatch(listing, /private|\.git|notes|compile\.log|00_core\.tex/);
+    assert.match(await fs.readFile(core, 'utf8'), /新增作者推演/);
     const checks = JSON.parse((await execute('/usr/bin/unzip', ['-p', archive, 'checks.json'])).stdout);
     assert.equal(checks.independentCompilationSucceeded, true);
     assert.equal((await f.service.listSubmissions('test')).length, 1);

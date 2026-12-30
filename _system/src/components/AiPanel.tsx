@@ -1,22 +1,21 @@
+import { workspaceLocal as localStorage, workspaceSession as sessionStorage } from '../workspaceScope';
 import {visibleChat,shouldFollowChat,type VisibleChat} from '../chat-follow';
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertCircle, Archive, ArchiveRestore, Check, ChevronDown, Copy, FileText, History, Info, ListChecks, LoaderCircle, Settings2, Plus, Paperclip, RefreshCw, RotateCcw, SendHorizontal, SlidersHorizontal, Sparkles, Square, Trash2, X } from 'lucide-react';
+import { AlertCircle, Archive, ArchiveRestore, Check, ChevronDown, Copy, FileText, History, Info, ListChecks, LoaderCircle, Settings2, Plus, Paperclip, RefreshCw, RotateCcw, SendHorizontal, SlidersHorizontal, Square, Trash2, X } from 'lucide-react';
 import { api, downloadText, json } from '../api';
 import { useProjectChats } from '../useProjectChats';
 import {submitFrozenTurn, activeConversationRun,restoreQueuedTurns,type QueuedTurn} from '../queuedTurns';
 import { chatsEqual, conversationState, ensureActiveChat, mergeTaskMessages, type ChatLifecycle, type ConversationState, type PersistedChat } from '../../shared/chat-merge';
 import { chatMessages, contextMeter, resolveContext, type ContextCheckpoint, type ContextUsage } from '../../shared/ai-context';
 import { conversationHead, createAgentConversation, reconcileAgentConversation, runHasOperations, runIsActive } from '../agentConversation';
-import AiMarkdown from './AiMarkdown';
-import 'katex/dist/katex.min.css';
+import AiMarkdown from './StyledMarkdown';
 import '../ai-chat.css';
 import '../writing-tools.css';
 import type { WritingContract } from '../writingDraft';
 import { writingRequest } from '../writingRequest';
 import { fileChatContext } from '../fileChatContext';
 import { isTaskProgressQuestion, taskProgressReply } from '../taskProgress';
-import { quoteReference, type WritingQuote } from '../selectionContext';
-import type { EditSelection } from '../editReview';
+import { quoteReference, type EditSelection, type WritingQuote } from '../selectionContext';
 import { MODEL_CONFIG_EVENT, openModelSettings } from '../modelSettings';
 import type { AgentCreateInput, AgentRun, AgentRunDetail, AssistantSettings } from '../../shared/agent-types';
 import { agentResultDisplay } from '../../shared/agent-display';
@@ -56,6 +55,14 @@ function restore(projectId: string): StoredChat {
 async function copyText(text: string) {
   try { await navigator.clipboard.writeText(text); }
   catch { const element = document.createElement('textarea'); element.value = text; element.style.position = 'fixed'; element.style.opacity = '0'; document.body.appendChild(element); element.select(); const copied = document.execCommand('copy'); element.remove(); if (!copied) throw new Error('无法复制，请选中文字后手动复制。'); }
+}
+
+function latestConversationRun(runs:AgentRun[],conversationId:string){
+  let latest:AgentRun|undefined;
+  for(const run of runs){
+    if(run.conversationId===conversationId&&(!latest||run.createdAt.localeCompare(latest.createdAt)>0))latest=run;
+  }
+  return latest;
 }
 
 export default memo(function AiPanel({ incomingQuote, onReadSelection, projectId, targetId, currentPath, currentContent = '', getCurrentContent, tasks, builds, onStartTask, onOpenFile, onViewBuild, onClose, onFlushReady, onSendReady }: Props) {
@@ -109,7 +116,7 @@ export default memo(function AiPanel({ incomingQuote, onReadSelection, projectId
   const [uploads,setUploads]=useState<Record<string,PendingAttachmentUpload[]>>({}),uploadsRef=useRef<Record<string,PendingAttachmentUpload[]>>({}),uploadControllers=useRef(new Map<string,AbortController>()),fileInput=useRef<HTMLInputElement>(null),dragDepth=useRef(0);
   const [dragging,setDragging]=useState(false),[preview,setPreview]=useState<AttachmentPreview>();
   const conversation = stored.conversations.find(item => item.id === stored.selectedId) || stored.conversations[0];
-  const { includeContext, starting, taskScope, selection, reference, fileTarget, contextLoading, phase, error } = conversationUi[conversation.id] || freshUi();
+  const { includeContext, starting, taskScope, selection, reference, contextLoading, phase, error } = conversationUi[conversation.id] || freshUi();
   function updateUi(id: string, patch: Partial<ConversationUi>) { const next = { ...uiRef.current, [id]: { ...(uiRef.current[id] || freshUi()), ...patch } }; uiRef.current = next; if (mounted.current) setConversationUi(next); }
   const setError = (error: string, id = storedRef.current.selectedId) => updateUi(id, { error });
   const setStarting = (starting: boolean, id: string) => updateUi(id, { starting });
@@ -148,21 +155,35 @@ export default memo(function AiPanel({ incomingQuote, onReadSelection, projectId
   const allowedEfforts = selectedModel?.efforts || [], supportsEffort = allowedEfforts.length > 0;
   const isConfigured = !!selectedModel && (selectedModel.configured ?? config?.configured ?? false);
   const taskModelAllowed = !config?.assistant || config.assistant.modelIds.includes(conversation.model);
-  const invalidModel = !!config && (!conversation.model || !selectedModel);
+  const modelReady = isConfigured && taskModelAllowed;
+  const modelNotice = configError || (config && !modelReady ? (
+    !selectedModel ? (conversation.model
+      ? '此对话原来的模型已不可用。选择其他模型后可继续，已有记录会保留。'
+      : '请在设置中接入服务并选择默认模型。你可以先在下方写草稿。')
+    : !isConfigured ? '请先为所选模型配置服务凭据。'
+    : '请在助手设置中允许使用此模型，或切换到已启用的模型。'
+  ) : '');
   const providerLabel = selectedModel?.providerLabel || config?.provider || 'AI';
   const currentRun = activeConversationRun(conversation,tasks.runs,acceptedRuns.current.get(conversation.id));
   const busy = starting || !!currentRun;
   const willQueue=busy||queuedTurns.some(turn=>turn.conversationId===conversation.id);
   const pendingAttachments=conversation.pendingAttachments||[],currentUploads=uploads[conversation.id]||[],attachmentsBlocked=currentUploads.length>0;
   const taskError = conversation.messages.some(message => message.taskId && message.taskId === tasks.selectedId) ? tasks.error : '';
-  const legacyMeter = useMemo(() => contextMeter(chatMessages(conversation.messages), conversation.contextState, conversation.contextUsage, conversation.model, conversation.input + (includeContext ? readContent() : '')), [conversation, includeContext, currentContent]);
-  const contextRun = tasks.runs.filter(run=>run.conversationId===conversation.id).sort((a,b)=>b.createdAt.localeCompare(a.createdAt))[0];
+  const contextRun = useMemo(()=>latestConversationRun(tasks.runs,conversation.id),[tasks.runs,conversation.id]);
   const requestContext = contextRun?.context?.modelId===conversation.model ? contextRun.context : undefined;
-  const meter = requestContext ? {tokens:requestContext.tokens,estimated:requestContext.estimated} : legacyMeter;
+  const meter = useMemo(() => requestContext ?? contextMeter(
+    chatMessages(conversation.messages),conversation.contextState,conversation.contextUsage,conversation.model,
+    conversation.input+(includeContext?readContent():''),
+  ),[requestContext,conversation.messages,conversation.contextState,conversation.contextUsage,conversation.model,conversation.input,includeContext,currentContent,getCurrentContent]);
   const contextWindow = requestContext?.contextWindow || selectedModel?.contextWindow || 1_000_000, contextPercent = Math.min(100, Math.max(0, meter.tokens / contextWindow * 100));
-  const activeCheckpoint = resolveContext(chatMessages(conversation.messages), conversation.contextState).checkpoint;
-  const hiddenConversationIds = new Set(stored.conversations.filter(item => conversationState(item) !== 'active').map(item => item.id));
-  const recordRuns = tasks.runs.filter(run => !hiddenConversationIds.has(run.conversationId || '') && runHasOperations(run, tasks.details[run.id]));
+  const activeCheckpoint = useMemo(()=>contextOpen&&conversation.contextState
+    ? resolveContext(chatMessages(conversation.messages),conversation.contextState).checkpoint
+    : undefined,[contextOpen,conversation.messages,conversation.contextState]);
+  const recordRuns = useMemo(()=>{
+    if(!recordsOpen)return [];
+    const hidden=new Set(stored.conversations.filter(item=>conversationState(item)!=='active').map(item=>item.id));
+    return tasks.runs.filter(run=>!hidden.has(run.conversationId||'')&&runHasOperations(run,tasks.details[run.id]));
+  },[recordsOpen,stored.conversations,tasks.runs,tasks.details]);
   const remoteChats = useProjectChats(projectId, () => baseRef.current as PersistedChat, data => {
     const base = data as StoredChat;
     if(chatsEqual(base,baseRef.current))return;
@@ -324,7 +345,7 @@ export default memo(function AiPanel({ incomingQuote, onReadSelection, projectId
       const latestConversation = storedRef.current.conversations.find(item => item.id === active.id);
       if (!latestConversation || conversationState(latestConversation) !== 'active') throw new Error('此对话已在其他窗口归档或删除，请恢复后再继续。');
       const msgHead = conversationHead(latestConversation.messages);
-      const runHead = tasks.runs.filter(run => run.conversationId === active.id).sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0]?.id ?? null;
+      const runHead = latestConversationRun(tasks.runs,active.id)?.id ?? null;
       const expectedLastRunId = runHead || msgHead;
       editConversation(active.id, item => ({ ...item, input: quick||item.input!==active.input ? item.input : '', ...(!quick?{pendingAttachments:(item.pendingAttachments||[]).filter(attachment=>!attachedFiles.some(sent=>sent.id===attachment.id))}:{}), title: item.messages.length ? item.title : prompt.slice(0, 28), messages: [...item.messages.filter(message=>message.id!==user.id&&message.id!==assistant.id), user, assistant] }));
       submitted = true; setPhase(ongoing?'正在按新要求调整…':'', active.id);
@@ -428,13 +449,19 @@ export default memo(function AiPanel({ incomingQuote, onReadSelection, projectId
     <div className="ai-panel-heading"><button className="ai-conversation-switch" aria-label="AI 对话历史" title={'当前对话：' + conversation.title + '；点击切换历史'} aria-expanded={historyOpen} onClick={() => { setHistoryOpen(!historyOpen); setHistoryFilter('active'); setHistoryError(''); setHistoryNotice(''); setContextOpen(false); setRecordsOpen(false); }}><History size={13}/><span className="ai-current-conversation" aria-label="当前对话标题">{conversation.title}</span><small>历史</small><ChevronDown size={11}/></button><div className="ai-panel-actions"><button className="ai-new-conversation" aria-label="新建 AI 对话" title={remoteChats.ready && !configLoading ? '新建独立上下文，当前对话仍会保留' : '正在载入对话与模型，请稍后新建'} disabled={!remoteChats.ready || configLoading || !!remoteChats.changingId} onClick={startConversation}><Plus size={13}/><span>新对话</span></button><button className="icon-button" aria-label="关闭 AI 助手" onClick={onClose}><X size={15}/></button></div>{historyPopover}</div>
     <div className="ai-controls"><select className="ai-model-select" aria-label="AI 模型" title={`${conversation.model} · ${providerLabel} ${selectedModel?.plan || ''}`} value={conversation.model} disabled={!config || configLoading || modelSaving || busy} onChange={e => void changeModel(e.target.value)}>{(!conversation.model || config && !selectedModel) && <option value={conversation.model}>{conversation.model ? conversation.model + ' · 已不可用' : '请选择模型'}</option>}{(config?.models || []).map(model => <option key={model.id} value={model.id}>{model.providerLabel ? `${model.providerLabel} · ${model.label.replace('MiniMax-', '')}` : model.label}</option>)}</select><select className="ai-effort-select" aria-label="AI 推理强度" title={supportsEffort ? '推理强度' : '模型默认深度'} value={conversation.effort} disabled={busy || !supportsEffort} onChange={e => editConversation(conversation.id, item => ({ ...item, effort: e.target.value as Effort }))}>{supportsEffort ? EFFORTS.filter(item => allowedEfforts.includes(item.id)).map(item => <option key={item.id} value={item.id}>{item.label}</option>) : <option value={conversation.effort}>默认深度</option>}</select><button className={`ai-context-ring ${contextPercent >= 95 ? 'at-limit' : contextPercent >= 75 ? 'near-limit' : ''} ${phase ? 'compacting' : ''}`} aria-label={`上下文用量${meter.estimated ? '估算' : ''} ${contextPercent.toFixed(1)}%`} aria-expanded={contextOpen} title={`上下文${meter.estimated ? '约 ' : ''}${meter.tokens.toLocaleString()} / ${contextWindow.toLocaleString()} tokens`} onClick={() => { setContextOpen(!contextOpen); setHistoryOpen(false); }}><svg width="27" height="27" viewBox="0 0 27 27" aria-hidden="true"><circle className="ring-track" cx="13.5" cy="13.5" r="11"/><circle className="ring-value" cx="13.5" cy="13.5" r="11" strokeDasharray={Math.PI * 22} strokeDashoffset={Math.PI * 22 * (1 - contextPercent / 100)}/></svg><span>{contextPercent < 1 ? '<1' : Math.round(contextPercent)}%</span></button>{contextOpen && <section className="ai-context-popover" aria-label="上下文用量详情"><header><strong>上下文窗口</strong><button className="icon-button" aria-label="关闭上下文详情" onClick={() => setContextOpen(false)}><X size={13}/></button></header><p>{meter.estimated ? '约 ' : ''}{meter.tokens.toLocaleString()} / {contextWindow.toLocaleString()} tokens · {contextPercent.toFixed(1)}%</p><small>{requestContext ? '最近一次主助手请求（不含尚未发送的草稿）；包含系统、工具及已读材料。' : '仅聊天文字估算；尚无助手请求读数，未计系统及工具材料。'} 自动压缩阈值为模型窗口的70%，累计消耗不作为上下文读数。</small>{requestContext?.lastCompaction && <small>本任务已压缩 {requestContext.compactions} 次：约 {requestContext.lastCompaction.beforeTokens.toLocaleString()} → {requestContext.lastCompaction.afterTokens.toLocaleString()} tokens；保留最近 {requestContext.lastCompaction.retainedMessages} 条请求消息，系统指令及原始记录保留。</small>}{requestContext?.compactionError && <small>压缩失败：{requestContext.compactionError}</small>}{activeCheckpoint && <><small>旧记录已压缩 {activeCheckpoint.round} 次 · 早期 {activeCheckpoint.messageCount} 条消息</small><details><summary>查看旧记录连续性摘要</summary><pre>{activeCheckpoint.summary}</pre></details></>}</section>}</div>
     {remoteChats.warning && <p className="ai-error" role="alert">{remoteChats.warning}</p>}
-    {(configError || config && !isConfigured) && <div className="ai-config-notice" role="status"><AlertCircle size={15}/><div><strong>{configError ? '无法读取 AI 配置' : 'AI 助手尚未配置'}</strong><p>{configError || '此模型的服务尚未配置。可在模型设置中添加 API 与凭据。'}</p><button onClick={() => openModelSettings('assistant')}><Settings2 size={12}/>配置模型与 API</button><button onClick={() => void loadConfig()} disabled={configLoading}><RefreshCw size={12}/>重新读取配置</button></div></div>}
-    {invalidModel && <div className="ai-model-invalid" role="alert">{conversation.model ? '历史模型已不可用。请选择模型后再继续，原记录会保留。' : '尚未选择默认模型。请明确选择模型后再发送。'}</div>}
-    {!taskModelAllowed && <div className="ai-model-invalid">此模型未加入助手允许列表，请在助手设置中明确配置。</div>}
+    {modelNotice && <div className="ai-config-notice" role="status">
+      <AlertCircle size={15}/>
+      <div>
+        <strong>{configError ? '无法读取 AI 配置' : 'AI 助手尚未配置'}</strong>
+        <p>{modelNotice}</p>
+        <button onClick={() => openModelSettings('assistant')}><Settings2 size={13}/>配置模型与 API</button>
+        <button onClick={() => void loadConfig()} disabled={configLoading}><RefreshCw size={13}/>重新读取配置</button>
+      </div>
+    </div>}
     {phase && <div className="ai-compaction-status" role="status"><LoaderCircle size={12} className="spin"/>{phase}</div>}
     {recordsOpen && <section className="ai-record-drawer" aria-label="助手操作记录列表"><header><strong>操作记录</strong><button className="icon-button" aria-label="关闭操作记录" onClick={() => setRecordsOpen(false)}><X size={13}/></button></header><div role="listbox" aria-label="历史操作">{recordRuns.map(run => <button key={run.id} role="option" aria-selected={tasks.selectedId === run.id} onClick={() => openRecord(run)}><span>{run.input}</span><small>{agentResultDisplay(run, builds).label} · {new Date(run.createdAt).toLocaleString('zh-CN')}</small></button>)}{!recordRuns.length && <p>还没有工具或文件操作记录。</p>}</div></section>}
     <div className="ai-messages" ref={messageArea} onScroll={e => { const el = e.currentTarget; shouldFollow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80; }} aria-label="AI 对话内容" aria-busy={busy}>
-      {!conversation.messages.length ? <div className="ai-chat-empty"><h2>有什么可以帮你？</h2></div> : conversation.messages.map(message => {
+      {!conversation.messages.length ? modelReady&&<div className="ai-chat-empty"><h2>有什么可以帮你？</h2></div> : conversation.messages.map(message => {
         const run = message.taskId ? tasks.runs.find(item => item.id === message.taskId) : undefined;
         const detail = message.taskId ? tasks.details[message.taskId] : undefined;
         const operations = message.role === 'assistant' && runHasOperations(run, detail);
@@ -468,7 +495,7 @@ export default memo(function AiPanel({ incomingQuote, onReadSelection, projectId
       <ComposerAttachments projectId={projectId} attachments={pendingAttachments} uploads={currentUploads} onRemove={id=>editConversation(conversation.id,item=>({...item,pendingAttachments:(item.pendingAttachments||[]).filter(attachment=>attachment.id!==id)}))} onRemoveUpload={id=>removeUpload(conversation.id,id)} onRetry={upload=>void uploadAttachment(upload.file,conversation.id,upload)} onPreview={setPreview}/>
       <input type="file" hidden multiple accept={ATTACHMENT_ACCEPT} ref={fileInput} aria-label="选择 AI 附件" onChange={event=>{addFiles(Array.from(event.currentTarget.files||[]));event.currentTarget.value='';}}/>
       {queuedTurns.filter(turn=>turn.conversationId===conversation.id).map(turn=><section key={turn.request.requestId} className="ai-queued-turn" aria-label="待发送消息"><div role="status"><strong>{turn.state==='held'?'发送待核对':turn.mode==='followup'?'准备跟进':'已排队'}</strong><span>{turn.state==='held'?turn.error:turn.mode==='followup'?'正在同步上一条消息，随后立即按新要求调整。':currentRun?.status==='waiting_confirmation'?'上一轮等待审阅，请先接受或停止建议。':'上一轮结束后自动发送。'}</span><p>{turn.request.input}</p></div>{turn.state==='held'&&<button onClick={()=>{void tasks.refresh().then(()=>updateQueue(items=>items.map(item=>item.request.requestId===turn.request.requestId?{...item,state:'waiting',error:undefined}:item)));}}>核对后重试</button>}<button onClick={()=>{editConversation(conversation.id,item=>({...item,input:item.input.trim()?turn.request.input+'\n\n'+item.input:turn.request.input,pendingAttachments:uniqueAttachments([...(item.pendingAttachments||[]),...(turn.attachments||[])])}));updateQueue(items=>items.filter(item=>item.request.requestId!==turn.request.requestId));}} disabled={drainingTurns.current.has(conversation.id)}>取消排队</button></section>)}
-      <textarea aria-label="AI 消息" onPaste={event=>{const files=Array.from(event.clipboardData.items).filter(item=>item.kind==='file').map(item=>item.getAsFile()).filter((file):file is File=>!!file);if(files.length){event.preventDefault();addFiles(files);}}} placeholder={isConfigured ? '提问，或粘贴、拖入图片与文件…' : '配置模型与 API 后可在此发送消息'} value={conversation.input} onChange={e => editConversation(conversation.id, item => ({ ...item, input: e.target.value }), false)} onCompositionStart={() => { composing.current = true; }} onCompositionEnd={() => { composing.current = false; }} onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !composing.current && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) { event.preventDefault(); void send(); } }} rows={3}/><div className="ai-composer-toolbar"><button type="button" className="ai-composer-attach" aria-label="添加图片或文件" title="添加图片或文件，也可拖入或粘贴图片" disabled={!remoteChats.ready||starting} onClick={()=>fileInput.current?.click()}><Paperclip size={15}/></button><span className="ai-composer-hint">图片 / 文件 · Enter 发送</span>{currentRun && <button className="ai-stop" aria-label="停止当前操作" onClick={() => void tasks.action('cancel', {}, currentRun.id)}><Square size={12}/>停止</button>}<button className="ai-send" disabled={!isConfigured || !taskModelAllowed || (!conversation.input.trim()&&!pendingAttachments.length) || attachmentsBlocked || contextLoading || configLoading || modelSaving || !remoteChats.ready} aria-label={willQueue?'跟进当前任务':'发送 AI 消息'} onClick={() => void send()}><SendHorizontal size={15}/>{willQueue&&<span>立即跟进</span>}</button></div></div>
+      <textarea aria-label="AI 消息" onPaste={event=>{const files=Array.from(event.clipboardData.items).filter(item=>item.kind==='file').map(item=>item.getAsFile()).filter((file):file is File=>!!file);if(files.length){event.preventDefault();addFiles(files);}}} placeholder={modelReady ? '提问，或粘贴、拖入图片与文件…' : '写下问题，配置模型后可发送…'} value={conversation.input} onChange={e => editConversation(conversation.id, item => ({ ...item, input: e.target.value }), false)} onCompositionStart={() => { composing.current = true; }} onCompositionEnd={() => { composing.current = false; }} onKeyDown={event => { if (modelReady && event.key === 'Enter' && !event.shiftKey && !composing.current && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) { event.preventDefault(); void send(); } }} rows={3}/><div className="ai-composer-toolbar"><button type="button" className="ai-composer-attach" aria-label="添加图片或文件" title="添加图片或文件，也可拖入或粘贴图片" disabled={!remoteChats.ready||starting} onClick={()=>fileInput.current?.click()}><Paperclip size={15}/></button><span className="ai-composer-hint">{modelReady?'图片 / 文件 · Enter 发送':'草稿模式 · Enter 换行'}</span>{currentRun && <button className="ai-stop" aria-label="停止当前操作" onClick={() => void tasks.action('cancel', {}, currentRun.id)}><Square size={12}/>停止</button>}<button className="ai-send" disabled={!modelReady || (!conversation.input.trim()&&!pendingAttachments.length) || attachmentsBlocked || contextLoading || configLoading || modelSaving || !remoteChats.ready} aria-label={willQueue?'跟进当前任务':'发送 AI 消息'} onClick={() => void send()}><SendHorizontal size={15}/>{willQueue&&<span>立即跟进</span>}</button></div></div>
     {preview&&<AttachmentPreviewDialog preview={preview} onClose={()=>setPreview(undefined)}/>}
   </aside>;
 });

@@ -3,11 +3,12 @@ import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
 import {memo} from 'react';
+import {rehypeNoteHighlights} from './rehypeNoteHighlights';
 const plugins=[remarkGfm,remarkMath];
-function AiMarkdown({text}:{text:string}){
+function AiMarkdown({text,noteHighlights=false}:{text:string;noteHighlights?:boolean}){
  return <Markdown
   remarkPlugins={plugins}
-  rehypePlugins={[[rehypeKatex,{throwOnError:false,trust:false,strict:'ignore',maxExpand:1000,maxSize:20}]]}
+  rehypePlugins={[...(noteHighlights?[rehypeNoteHighlights]:[]),[rehypeKatex,{throwOnError:false,trust:false,strict:'ignore',maxExpand:1000,maxSize:20}]]}
   skipHtml
   components={{
    p:({node,...props})=><p {...props} className={`markdown-paragraph ${props.className??''}`.trim()}/>,

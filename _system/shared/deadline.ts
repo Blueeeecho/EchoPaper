@@ -1,5 +1,4 @@
 /** Deadline calculations are explicit about the venue's timezone and never use the host timezone. */
-export interface DeadlineFields { deadline?: string; deadlineAt?: string; deadlineTimezone?: string }
 export interface DeadlineConfiguration { deadline: string; deadlineAt: string; deadlineTimezone: string }
 export interface CountdownParts { expired: boolean; totalMinutes: number; days: number; hours: number; minutes: number }
 interface WallTime { year: number; month: number; day: number; hour: number; minute: number; second: number }
@@ -21,11 +20,17 @@ function parseWall(value: unknown): WallTime {
 }
 export function validateDeadlineTimezone(value: unknown): string {
   if (typeof value !== 'string' || value.length > 100 || !/^(?:UTC|[A-Za-z_]+(?:\/[A-Za-z0-9_+.-]+)+)$/.test(value)) throw new Error('请明确填写 IANA 时区，例如 Asia/Shanghai、UTC 或 Etc/GMT+12（AoE）。');
-  try { new Intl.DateTimeFormat('en-GB', { timeZone: value }).format(0); } catch { throw new Error('时区无效，请使用 IANA 时区名称。'); }
+  try { formatter(value); } catch { throw new Error('时区无效，请使用 IANA 时区名称。'); }
   return value;
 }
+const formatters = new Map<string, Intl.DateTimeFormat>();
 function formatter(timezone: string) {
-  return new Intl.DateTimeFormat('en-GB', { timeZone: timezone, calendar: 'gregory', numberingSystem: 'latn', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' });
+  const cached = formatters.get(timezone);
+  if (cached) return cached;
+  const format = new Intl.DateTimeFormat('en-GB', { timeZone: timezone, calendar: 'gregory', numberingSystem: 'latn', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' });
+  if (formatters.size >= 32) formatters.delete(formatters.keys().next().value!);
+  formatters.set(timezone, format);
+  return format;
 }
 function wallAt(epoch: number, format: Intl.DateTimeFormat): WallTime {
   const parts = Object.fromEntries(format.formatToParts(epoch).filter(p => p.type !== 'literal').map(p => [p.type, Number(p.value)]));
@@ -42,7 +47,12 @@ function parseUtcDeadline(value: unknown): { epoch: number; canonical: string } 
   return { epoch, canonical };
 }
 export function localDeadlineToUtc(local: string, timezone: string): string {
-  const wanted = parseWall(local), zone = validateDeadlineTimezone(timezone), format = formatter(zone), nominal = utcTime(wanted);
+  const wanted = parseWall(local), zone = validateDeadlineTimezone(timezone), nominal = utcTime(wanted);
+  if (zone === 'UTC') return new Date(nominal).toISOString();
+  // IANA Etc/GMT uses the POSIX sign: Etc/GMT+12 is twelve hours behind UTC.
+  const fixed = /^Etc\/GMT([+-]\d{1,2})$/.exec(zone);
+  if (fixed) return new Date(nominal + Number(fixed[1]) * 3600000).toISOString();
+  const format = formatter(zone);
   // Sample both sides of any nearby civil-time transition, then round-trip each offset.
   const offsets = new Set<number>();
   for (let hours = -48; hours <= 48; hours += 6) {

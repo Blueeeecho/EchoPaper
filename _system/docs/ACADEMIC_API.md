@@ -54,7 +54,7 @@ CLI 只连接 `127.0.0.1`，从 `_system/runtime/instance.json` 发现端口，�
 
 ### 研究流程与进度记录
 
-研究主流程分为问题与选题、方案与实验、结果与证据、论文写作。资料库、进度日志与汇报演示贯穿全程。课题与论文独立创建，通过既有关联列表连接，不复制或移动主稿。
+研究主流程分为问题与选题、实验与结果、论文写作。资料库、进度日志与汇报演示贯穿全程。课题与论文独立创建，通过既有关联列表连接，不复制或移动主稿。
 
 `ResearchTopic` 新增可选字段 `stage:ideation|experiments|results|writing`、`experimentPlan:string`、`resultSummary:string`、`progressEntries:ResearchProgress[]`。旧课题不推断阶段，页面显示“尚未标注阶段”。实验与结果字段各最多 100000 字符，由作者填写；这不是远程实验执行服务，也不会自动推断实验完成或生成数值结果。
 
@@ -62,23 +62,39 @@ CLI 只连接 `127.0.0.1`，从 `_system/runtime/instance.json` 发现端口，�
 
 ### 独立 Markdown 研究记录
 
+「实验与结果」的「实验记录」标签汇总 `experiments` 和 `results` 分区。网页新建记录写入 `experiments`，修改时按记录所属分区保存。既有文件、ID、hash、草稿和回收站保留，历史阶段仍沿用原值。可通过记录的更多操作选择「关联为论文证据」，由作者指定关联。
+
 `section` 为 `ideation`、`experiments` 或 `results`，分别用于课题笔记、方案与实验、结果与证据。`GET /api/workspace/topics/:id/notes/:section` 返回 `{notes:ResearchNoteSummary[]}`，`GET` 同一路径加 `/:noteId` 返回 `{id,name,filename,path,updatedAt,legacy,content,hash}`。`path` 相对工作区根目录。
 
 `POST /api/workspace/topics/:id/notes/:section {expectedHash:null,requestId,day?}` 返回 `201` 和记录文档。日期采用 `YYYY-MM-DD`，缺省按上海时区取当天，文件名如 `26_11_13.md`，同日顺延 `_02.md`。每次创建使用独立的稳定 `requestId`，超时重试沿用该编号，后台持久日志复用已有记录。新文件内容为空，位于 `workspace/research-notes/<课题ID>/课题笔记/`、`方案与实验/` 或 `结果与证据/`，自动索引并关联课题，随完整工作区备份保存。
 
 `PUT /api/workspace/topics/:id/notes/:section/:noteId {expectedHash,content}` 保存 UTF-8 Markdown，单篇最多 2 MB，返回更新后的记录文档。外部修改或旧 hash 返回 `409` 并携带 `current`，保留双方内容供比较。记录列表同步本地新增与修改，缺失文件保留资料库身份并标记缺失。归档课题须先恢复后编辑。
 
+`PATCH /api/workspace/topics/:id/notes/:section/:noteId` 接受 `{expectedHash,expectedMetadataRevision,title?,pinned?}`，返回更新后的记录文档。列表和单条记录都提供 `hash`、`metadataRevision`、`pinned` 和可选的 `customTitle`。标题为 1 至 300 字的单行文本，传 `null` 恢复默认命名。版本冲突返回 `409` 和当前文档。标题和置顶保存在工作区索引中，保留原始文件名、路径、正文及文件时间。各分区置顶记录优先，组内仍按该分区原顺序排列。
+
+默认在排版视图中编辑笔记。光标移动、选区变化、失焦和保存均保留正文排版。输入 `###` 会出现三级标题提示，继续写标题，回车恢复正文。输入时兼容全角井号、全角空格和紧接标题文字的三级至六级标题。格式栏可切换正文和一至六级标题，设置加粗、斜体、删除线、行内代码、列表、待办、引用，并插入表格。点击待办复选框会在 `[ ]` 与 `[x]` 之间切换。
+
+标准 Markdown 管道表格可直接点击表头和数据单元格编辑。Tab 横向移动，Enter 纵向移动，按住 Shift 反向移动，向下越过末行时自动补行，Esc 返回表格下方。支持增删行列、设置列对齐及从当前格粘贴以制表符和换行分隔的数据。表内文字可用行内格式按钮。整格加粗的数值可直接改写，保留加粗样式。包含混合格式、链接或公式的单元格在编辑时显示该格的 Markdown 标记。表格保留表头和至少一列。位于引用或列表内的嵌套表格及超过 50,000 个单元格的大表保留预览。
+
+灰底代码块直接在排版视图中编辑。代码块中的井号、公式、标签、空行和缩进按原文保留。选中一行或多行后，点击浮栏或顶部的「代码块」即可设置。未选中文字时作用于当前行。点击块内的「代码块」按钮可转回正文。行内代码仍使用独立的行内代码按钮。按 Esc 或 ⌘ / Ctrl + Enter 可以离开代码块。
+
+将光标放入样例，或选中样例文字，然后点击「格式刷」。复制标题、列表、引用或代码块样式后，可点击目标段落或选中多行。复制加粗、斜体、删除线、行内代码和荧光笔颜色后，选中要应用的文字即可。双击顶栏「格式刷」可连续使用，按 Esc 或再点一次退出。格式刷仅在当前笔记中生效，保留目标文字，单次应用可以一步撤销。
+
+点工具栏「源码」可直接修改 Markdown、链接、公式和复杂表格，再点「排版」回到原视图。两种视图共用正文、撤销历史和自动保存。
+
+荧光笔的黄色标记沿用 `==高亮文字==`。其他颜色使用 `==高亮文字=={.green}`，另支持 `blue`、`pink`、`purple`。选中文字后可直接选色，也可将光标放在高亮内，用工具栏改色或取消。编辑器和笔记预览显示底色，下载的 Markdown 保留标记。跨行选区分行处理，跳过代码、公式、链接和表格。
+
 `DELETE /api/workspace/topics/:id/notes/:section/:noteId {expectedHash,requestId}` 将记录移至回收站，返回 `{deletion:ResearchNoteTrashEntry}`。删除使用内容 hash 校验，重试沿用同一 `requestId`。网页先保存当前输入，再确认删除。已回收的文件从笔记与资料库列表隐藏，原资源 ID 和课题关联保留供恢复。
 
 `GET /api/workspace/topics/:id/notes/:section/trash` 返回 `{entries:ResearchNoteTrashEntry[]}`，包含删除状态、原笔记 ID、hash 和可恢复标志。同一路径加 `/:operationId` 返回 `{content,hash,filename}`，可下载回收副本。`POST /api/workspace/topics/:id/notes/:section/trash/:operationId/restore {expectedHash}` 恢复原记录并返回记录文档，保留原资源身份，重复请求返回当前记录。原路径已被占用或原有字段已有新内容时返回 `409`，可下载副本后合并。三个研究分区及既有“原有记录”均支持回收和恢复，归档课题须先恢复课题后操作。
 
-`ideation` 是独立课题 Markdown 笔记。其 `name` 使用正文中首个一级 Markdown 标题，无标题时使用日期文件名；`filename`、`path` 保留物理定位。列表按最近修改排序。该分区没有虚拟 `overview` 记录，笔记可在选定文献之前创建。
+`ideation` 是独立课题 Markdown 笔记。未手动命名时，`name` 使用正文中首个一级 Markdown 标题，无标题时使用日期文件名；`filename`、`path` 保留物理定位。列表按最近修改排序。该分区没有虚拟 `overview` 记录，笔记可在选定文献之前创建。
 
 既有 `experimentPlan`、`resultSummary` 非空时分别显示为 `noteId:"overview"`、名称“原有记录”、`legacy:true` 的记录，`filename` 和 `path` 为 `null`。通过同一 PUT 接口按内容 hash 保存，只更新对应课题字段，沿用原字段的 100000 字符上限。完整类型见 [research-notes.ts](../shared/research-notes.ts)。
 
 `PATCH /api/workspace/topics/:id/progress/:entryId {expectedRevision,content,nextStep?}` 以追加方式更正最新有效记录，返回 200 和完整课题。新记录带服务端生成的 ID、创建时间和 `amendsId`；原记录仅新增 `supersededBy`，原文、下一步、ID 和时间保留。可继续更正最新版本形成链；过期 revision 或重复更正旧版本返回 409，不写入；不存在返回 404，空/超长字段返回 400，累计 5000 条返回 413。保存失败回滚内存改动，沿用目录原子保存及串行锁。旧数据无需迁移。更正不代表新增已完成实验。
 
-`POST /api/workspace/topics/:id/progress {expectedRevision,content,nextStep?}` 追加进度日志，返回 201 和更新后的完整课题。`content` 为非空字符串，最多 10000 字符；`nextStep` 可留空，最多 2000 字符。服务器生成日志 `id`、`createdAt`，递增课题 `revision` 并更新 `updatedAt`；每课题最多 5000 条日志。既有日志不通过课题 PATCH 覆盖。记录随原有工作区目录索引保存和备份，网页路径 `#/experiments?topic=...`、`#/results?topic=...`、`#/progress?topic=...` 保留课题上下文。
+`POST /api/workspace/topics/:id/progress {expectedRevision,content,nextStep?}` 追加进度日志，返回 201 和更新后的完整课题。`content` 为非空字符串，最多 10000 字符；`nextStep` 可留空，最多 2000 字符。服务器生成日志 `id`、`createdAt`，递增课题 `revision` 并更新 `updatedAt`；每课题最多 5000 条日志。既有日志不通过课题 PATCH 覆盖。记录随原有工作区目录索引保存和备份，网页路径 `#/experiments?topic=...` 和 `#/results?topic=...` 打开同一「实验记录」列表。`#/experiments?topic=...&view=evidence` 打开「论文证据」，`#/experiments?topic=...&view=experiments` 打开旧实验条目管理。带 `entry` 或 `revision` 的历史链接仍可访问。`#/progress?topic=...` 打开课题进度日志。
 
 | HTTP 接口 | 请求/响应 | CLI |
 |---|---|---|
@@ -180,14 +196,14 @@ HTTP `path` 缺省时不限定父目录，`path=""` 列来源顶层，其他值�
 |---|---|---|
 | `GET /api/presentation-styles` | `{styles:StylePack[]}` | `styles list` |
 | `GET /api/presentations` | `{presentations:PresentationSummary[],unavailable?:string[]}`，不可读文稿或任务记录报告工程 ID | `presentations list` |
-| `POST /api/presentations` | `{title,language?,notesLanguage?,preserveExamples?,styleId?,styleVersion?,paperId?}` → `201 PresentationFile` | `presentations create --input create.json` |
+| `POST /api/presentations` | `{title,language?,notesLanguage?,preserveExamples?,styleId?,styleVersion?,paperId?,sourceResourceIds?:string[]}` → `201 PresentationFile` | `presentations create --input create.json` |
 | `GET /api/presentations/:id` | `PresentationFile` | `presentations get <ID>` |
 | `PUT /api/presentations/:id` | `{document:PresentationDocument,expectedHash}` → 新 `PresentationFile` | `presentations save <ID> --input save.json` |
 | `POST /api/presentations/:id/sources` | `{expectedHash,name?,text?\|paperId?\|resourceId?}` → 新 `PresentationFile` | `presentations sources <ID> --input source.json` |
 | `DELETE /api/presentations/:id/sources/:sourceId` | `{expectedHash}` → 新 `PresentationFile` | `presentations remove-source <ID> <材料ID> --input remove.json` |
 | `POST /api/presentations/:id/sources/upload?expectedHash=...` | multipart `file`，最大 50 MB → 新 `PresentationFile` | 网页/直接调用 HTTP |
-| `POST /api/presentations/:id/outline` | `{expectedHash,manual?:boolean}` → `PresentationJob` | `presentations outline <ID> --input outline.json [--wait]` |
-| `POST /api/presentations/:id/slides/:slideId/regenerate` | `{expectedHash,instruction}` → `PresentationJob` | `presentations rewrite <ID> <页面ID> --input rewrite.json [--wait]` |
+| `POST /api/presentations/:id/outline` | `{expectedHash,manual?:boolean,modelId?:string}` → `PresentationJob` | `presentations outline <ID> --input outline.json [--wait]` |
+| `POST /api/presentations/:id/slides/:slideId/regenerate` | `{expectedHash,instruction,modelId?:string}` → `PresentationJob` | `presentations rewrite <ID> <页面ID> --input rewrite.json [--wait]` |
 | `POST /api/presentations/:id/export` | `{expectedHash,approvedOutlineHash?}` → `PresentationJob` | `presentations export <ID> --input export.json [--wait]` |
 | `GET /api/presentations/:id/jobs` | `{jobs:PresentationJob[]}` | `presentations jobs <ID>` |
 | `GET /api/presentations/:id/jobs/:jobId` | `PresentationJob` | `presentations job <ID> <任务ID>` |
@@ -208,6 +224,10 @@ HTTP `path` 缺省时不限定父目录，`path=""` 列来源顶层，其他值�
 ```json
 {"expectedHash":"读取时的64位SHA256","name":"作者材料","text":"已核实的研究背景与结果。"}
 ```
+
+从资料库创建汇报时，按选择顺序传入 `sourceResourceIds`。服务器核对每个资源并冻结材料；全部成功后才发布新汇报。PDF 材料可返回 `textOrigin`、`textPages`、`totalPages`，分别描述原文来源、有正文的页数和原始 PDF 页数。已有汇报可以继续使用其冻结材料。
+
+大纲和单页改写请求可指定助手模型 ID。省略时使用协调角色指定的模型，或回退到助手默认模型。任务保留本次采用的模型信息。手动大纲、恢复和导出在本地执行。
 
 大纲生成 JSON 可使用 `{"expectedHash":"读取时的64位SHA256","manual":true}` 创建手工编辑起点，不调用模型；普通大纲和单页 rewrite 使用已配置助手服务。CLI 不代替作者审阅事实、结论、英文案例和讲稿。导出需要已有页面，并冻结当前大纲；可携带审阅时的 `approvedOutlineHash`（页面数组 SHA256，或服务接受的当前文档 hash）检查批准基线。
 

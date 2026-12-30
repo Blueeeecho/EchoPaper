@@ -1,18 +1,24 @@
+import {internalRoot} from '../layout.ts';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import type {DocumentLayout} from '../../shared/bilingual';
 import {textFingerprint} from '../../shared/bilingual-cache';
+import type {HeroFigureMeta} from '../../shared/literature-types';
 import {paperTitle} from '../../shared/resource-order';
 import type {Resource} from '../../shared/workspace-types';
 import {assertNoSymlinks} from '../security';
 import {atomicWrite} from '../storage';
+import {extractHeroFigure} from './hero-figure';
 import {readingFileStamp,readingFolders,validReadingId as SAFE_ID} from './reading-files';
 
 export interface PaperMetadata {
   titleZh?: string;
+  abstract?: string;
+  abstractZh?: string;
   venue?: string;
   year?: string;
   keywords?: string[];
+  heroFigure?: HeroFigureMeta;
 }
 
 interface AnalysisBlock {
@@ -33,7 +39,7 @@ interface CacheEntry {
   meta: PaperMetadata;
 }
 
-const CACHE_VERSION = 2;
+const CACHE_VERSION = 3;
 
 const BOILERPLATE_TITLE = /^(?:open access|citation|copyright|abstract|keywords|index terms|introduction|research|research paper|original research|brief research report|article|review|how to cite|article history|reuse|graphical abstract|publisher'?s note|correspondence|highlights|contents lists available at sciencedirect)$/i;
 
@@ -283,6 +289,26 @@ function tokenOverlap(a: string, b: string): number {
   return hits / Math.max(sa.size, sb.size);
 }
 
+function lookupBlockTranslation(block: AnalysisBlock, translations?: Record<string, string> | null): string | undefined {
+  if (!translations) return undefined;
+  const direct = block.translationKey ? translations[block.translationKey] : undefined;
+  if (typeof direct === 'string' && direct.trim()) return direct;
+  if (!block.text) return undefined;
+  const fp = textFingerprint('zh-CN', block.text);
+  for (const [key, value] of Object.entries(translations)) {
+    if (typeof value === 'string' && value.trim() && key.endsWith(`|${fp}`)) return value;
+  }
+  return undefined;
+}
+
+function cleanBlockParagraph(raw: string): string {
+  return raw
+    .replace(/^#+\s*/gm, '')
+    .replace(/<[^>]+>/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 export function extractTranslatedTitle(input: {
   originalTitle: string;
   analysis?: AnalysisCache | null;
@@ -293,17 +319,6 @@ export function extractTranslatedTitle(input: {
   const blocks = input.analysis?.blocks;
   const translations = input.translations;
   if (!blocks?.length || !translations) return undefined;
-
-  const lookup = (block: AnalysisBlock): string | undefined => {
-    const direct = block.translationKey ? translations[block.translationKey] : undefined;
-    if (typeof direct === 'string' && direct.trim()) return direct;
-    if (!block.text) return undefined;
-    const fp = textFingerprint('zh-CN', block.text);
-    for (const [key, value] of Object.entries(translations)) {
-      if (typeof value === 'string' && value.trim() && key.endsWith(`|${fp}`)) return value;
-    }
-    return undefined;
-  };
 
   const candidates = blocks.filter(b =>
     (b.page ?? 0) === 0
@@ -322,16 +337,74 @@ export function extractTranslatedTitle(input: {
     if (score > bestScore) { bestScore = score; bestBlock = b; }
   }
 
-  const rawZh = lookup(bestBlock);
+  const rawZh = lookupBlockTranslation(bestBlock, translations);
   if (!rawZh) return undefined;
-  const cleaned = rawZh
-    .replace(/^#+\s*/, '')
-    .replace(/<[^>]+>/g, '')
-    .replace(/\s+/g, ' ')
-    .trim();
+  const cleaned = cleanBlockParagraph(rawZh);
   if (countHan(cleaned) < 2) return undefined;
   if (cleaned.toLowerCase() === original.toLowerCase()) return undefined;
   return cleaned;
+}
+
+export function extractAbstractAndZh(input: {
+  analysis?: AnalysisCache | null;
+  translations?: Record<string, string> | null;
+}): { abstract?: string; abstractZh?: string } {
+  const blocks = input.analysis?.blocks;
+  if (!blocks?.length) return {};
+  const early = blocks.filter(b => (b.page ?? 0) <= 1);
+  const absBlocks: AnalysisBlock[] = [];
+
+  const headingIdx = early.findIndex(b => {
+    const t = cleanBlockParagraph(b.text || '');
+    return (b.role === 'heading' || b.type === 'title') && /^(?:abstract|摘要)\s*[:：—\-–.]*$/i.test(t);
+  });
+
+  if (headingIdx >= 0) {
+    for (let i = headingIdx + 1; i < early.length && absBlocks.length < 4; i++) {
+      const b = early[i];
+      const text = cleanBlockParagraph(b.text || '');
+      if (!text) continue;
+      if (b.role === 'heading' || b.type === 'title') break;
+      if (/^(?:keywords|index\s+terms|key\s*words|关键词|1[\.\s]+introduction|introduction)\b/i.test(text)) break;
+      if (b.role && b.role !== 'paragraph' && b.role !== 'text') continue;
+      if (b.type && b.type !== 'text' && b.type !== 'paragraph') continue;
+      // Skip stray author/affiliation/email fragments interleaved right below the Abstract heading.
+      if (text.length < 180 && (/@|university|institute|laboratory|github\.com|huggingface\.co/i.test(text))) continue;
+      if (text.length < 40 && absBlocks.length === 0) continue;
+      absBlocks.push(b);
+    }
+  }
+
+  if (!absBlocks.length) {
+    const inline = early.find(b => {
+      if (b.type && b.type !== 'text' && b.type !== 'paragraph') return false;
+      const text = cleanBlockParagraph(b.text || '');
+      return text.length >= 60 && /^(?:abstract|摘要)\s*[:：—\-–.]\s*/i.test(text);
+    });
+    if (inline) absBlocks.push(inline);
+  }
+
+  if (!absBlocks.length) return {};
+
+  const stripPrefix = (s: string) => s.replace(/^(?:abstract|摘要)\s*[:：—\-–.]\s*/i, '').trim();
+  const abstract = stripPrefix(absBlocks.map(b => cleanBlockParagraph(b.text || '')).filter(Boolean).join('\n\n')).slice(0, 4000);
+  if (abstract.length < 40) return {};
+
+  if (countHan(abstract) >= 20) {
+    return { abstract, abstractZh: abstract };
+  }
+
+  const zhParts = absBlocks
+    .map(b => lookupBlockTranslation(b, input.translations))
+    .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+    .map(v => stripPrefix(cleanBlockParagraph(v)))
+    .filter(Boolean);
+  const abstractZh = zhParts.join('\n\n').slice(0, 4000);
+
+  return {
+    abstract,
+    ...(countHan(abstractZh) >= 8 ? { abstractZh } : {}),
+  };
 }
 
 function extractExplicitAuthorKeywords(blocks: Array<{type?: string; text?: string}>): string[] {
@@ -452,7 +525,7 @@ export function createPaperMetadataService(workspaceRoot: string) {
   let saveTimer: ReturnType<typeof setTimeout> | undefined;
 
   async function cacheFilePath() {
-    return assertNoSymlinks(workspaceRoot, 'workspace/reading-layout/_paper-meta-cache.json', true);
+    return assertNoSymlinks(internalRoot(workspaceRoot),'workspace/reading-layout/_paper-meta-cache.json', true);
   }
 
   async function ensureDiskLoaded() {
@@ -508,7 +581,7 @@ export function createPaperMetadataService(workspaceRoot: string) {
   async function computeMeta(resource: Resource, byHash?: Map<string, Resource[]>): Promise<PaperMetadata> {
     if (resource.kind !== 'file' || !/\.pdf$/i.test(resource.name)) return {};
     await ensureDiskLoaded();
-    const [folder] = SAFE_ID.test(resource.id) ? await readingFolders(workspaceRoot, 'reading-layout') : [];
+    const [folder] = SAFE_ID.test(resource.id) ? await readingFolders(internalRoot(workspaceRoot), 'reading-layout') : [];
     const resolved = folder ? await resolveLayout(resource, folder, byHash) : undefined;
     const layoutId = resolved?.id ?? resource.id;
     const paths = resolved?.stamp ? {
@@ -522,14 +595,17 @@ export function createPaperMetadataService(workspaceRoot: string) {
       : ['', ''];
 
     const title = paperTitle(resource);
-    const sig = `${CACHE_VERSION}|${resource.hash ?? ''}|${layoutId}|${layoutSt}|${analysisSt}|${transSt}|${title}|${resource.name}|${resource.tags.join('\u0000')}`;
+    const sig = `${CACHE_VERSION}|${resource.hash ?? ''}|${layoutId}|${layoutSt}|${analysisSt}|${transSt}|${title}|${resource.name}|${resource.tags.join('\u0000')}|${resource.bib?.venue || ''}|${resource.bib?.year || ''}|${resource.bib?.abstract?.length || 0}|${resource.bib?.abstractZh?.length || 0}`;
     const cached = memory.get(resource.id);
     if (cached && cached.sig === sig) return cached.meta;
 
     const metaLines: string[] = [];
-    let abstractText = '';
+    let abstractText = resource.bib?.abstract || '';
+    let abstractExtracted: string | undefined;
+    let abstractZh: string | undefined = resource.bib?.abstractZh;
     let authorKeywords: string[] = [];
     let titleZh: string | undefined;
+    let heroFigure: HeroFigureMeta | undefined;
 
     if (paths && layoutSt && resource.hash) {
       const [layout, analysis, translations] = await Promise.all([
@@ -552,32 +628,44 @@ export function createPaperMetadataService(workspaceRoot: string) {
           }
         }
         authorKeywords = extractExplicitAuthorKeywords([...p0, ...p1.slice(0, 6)]);
-        abstractText = p0.filter(b => b.type === 'text' && b.text).map(b => b.text).join(' ').slice(0, 2000);
+        if (!abstractText) {
+          abstractText = p0.filter(b => b.type === 'text' && b.text).map(b => b.text).join(' ').slice(0, 2000);
+        }
+        heroFigure = extractHeroFigure(layout)?.meta;
         if (analysis?.sourceHash === resource.hash) {
           titleZh = extractTranslatedTitle({originalTitle: title, analysis, translations});
+          const absResult = extractAbstractAndZh({analysis, translations});
+          if (absResult.abstract) abstractExtracted = absResult.abstract;
+          if (!abstractZh && absResult.abstractZh) abstractZh = absResult.abstractZh;
         }
       }
     }
 
-    const {venue, year} = extractVenueYear({
+    const guessed = extractVenueYear({
       tags: resource.tags,
       metaLines,
       filename: resource.name,
     });
+    const venue = resource.bib?.venue || guessed.venue;
+    const year = resource.bib?.year || guessed.year;
+    const abstract = resource.bib?.abstract || abstractExtracted;
 
     const keywords = extractPaperKeywords({
       tags: resource.tags,
       title,
       titleZh,
-      abstractText,
+      abstractText: abstract || abstractText,
       authorKeywords,
     });
 
     const meta: PaperMetadata = {
       ...(titleZh ? {titleZh} : {}),
+      ...(abstract ? {abstract} : {}),
+      ...(abstractZh ? {abstractZh} : {}),
       ...(venue ? {venue} : {}),
       ...(year ? {year} : {}),
       ...(keywords.length ? {keywords} : {}),
+      ...(heroFigure ? {heroFigure} : {}),
     };
     memory.set(resource.id, {sig, meta});
     scheduleSave();

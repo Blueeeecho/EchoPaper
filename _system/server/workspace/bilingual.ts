@@ -1,3 +1,5 @@
+import {internalRoot} from '../layout.ts';
+import {assertNoSymlinks} from '../security.ts';
 /**
  * 全文对照的服务端接口：解析版面、读取缓存、保存译文、配置解析密钥。
  *
@@ -10,7 +12,7 @@ import {workspaceMaintenance} from '../agents/maintenance';
 import {hash,withLock} from '../storage';
 import {layoutTitle} from './pdf-title';
 import type {WorkspaceService} from './index';
-import {inlineImages,layoutStore,parseDocument,parseEngine,parsingKeychain,probeCredential,readCredential,usageStore,usageDay,usageMonth,AISTUDIO_BASE_URL,AISTUDIO_PROVIDER,PARSE_ENGINES,MAX_PARSE_PAGES,type OcrCheckpoint,type ParseDeps,type UsageSettings} from './document-layout';
+import {inlineImages,layoutStore,parseDocument,parseEngine,hasCredential,probeCredential,saveCredential,usageStore,usageDay,usageMonth,PARSE_ENGINES,MAX_PARSE_PAGES,type OcrCheckpoint,type ParseDeps,type UsageSettings} from './document-layout';
 import type {DocumentLayout} from '../../shared/bilingual';
 import type {ReadingEngineChoice} from '../../shared/reading-processing';
 
@@ -20,35 +22,24 @@ export function registerBilingualRoutes(app:FastifyInstance,root:string,workspac
  const store=layoutStore(root),usage=usageStore(root),upstream=deps.fetch??fetch;
  const parseDeps:ParseDeps={...deps,onSample:deps.onSample??((engineId,text)=>{
   // 诊断样本：只留第一行、最多 1MB，核对上游字段时用，失败也不影响解析。
-  void fs.writeFile(`${root}/workspace/reading-layout/_sample-${engineId}.json`,text.slice(0,1024*1024),'utf8').catch(()=>{});
+  if(!/^[A-Za-z0-9_-]+$/.test(engineId))return;
+  void assertNoSymlinks(internalRoot(root),`workspace/reading-layout/_sample-${engineId}.json`,true)
+    .then(filename=>fs.writeFile(filename,text.slice(0,1024*1024),'utf8')).catch(()=>{});
  })};
  const active=new Set<AbortController>();
  const running=new Map<string,Promise<DocumentLayout>>();
  app.addHook('preClose',async()=>{for(const controller of active)controller.abort();});
 
- /** 两套凭据各自独立：智能云的密钥与星河社区的访问令牌。 */
- const credentialFor=(engineId?:string)=>{
-  const engine=parseEngine(engineId),aistudio=engine.kind==='aistudio';
-  return {provider:aistudio?'AI Studio 星河社区 · PaddleOCR':'百度智能云 · 文档解析',
-   read:()=>readCredential(engine,deps),
-   write:(key:string)=>aistudio?parsingKeychain(key,AISTUDIO_PROVIDER,AISTUDIO_BASE_URL):parsingKeychain(key)};
- };
- let cachedEngines:Promise<ReadingEngineChoice[]>|undefined;
- function engineOptions(){
-  if(deps.readKey){
-   return Promise.all(PARSE_ENGINES.map(async engine=>({id:engine.id,label:engine.label,
-    configured:!!(await credentialFor(engine.id).read().catch(()=>'')).trim()})));
-  }
-  if(!cachedEngines){
-   cachedEngines=Promise.all(PARSE_ENGINES.map(async engine=>({id:engine.id,label:engine.label,
-    configured:!!(await credentialFor(engine.id).read().catch(()=>'')).trim()})));
-  }
-  return cachedEngines;
+ // Status is enough for the library, source chooser and automatic failover.
+ // Only parsing and a user-requested connection test need the stored secret.
+ function engineOptions():Promise<ReadingEngineChoice[]>{
+  return Promise.all(PARSE_ENGINES.map(async engine=>({id:engine.id,label:engine.label,
+   configured:await hasCredential(engine,deps).catch(()=>false)})));
  }
  app.get<{Querystring:{engine?:string}}>('/api/workspace/bilingual/credential',async request=>{
-  const engine=parseEngine(request.query?.engine),credential=credentialFor(engine.id);
+  const engine=credentialEngine(request.query?.engine);
   const configured=await engineOptions();
-  return {configured:!!configured.find(candidate=>candidate.id===engine.id)?.configured,engine:engine.id,provider:credential.provider,
+  return {configured:!!configured.find(candidate=>candidate.id===engine.id)?.configured,engine:engine.id,provider:engine.kind==='aistudio'?'AI Studio 星河社区 · PaddleOCR':'百度智能云 · 文档解析',
    engines:Object.fromEntries(configured.map(candidate=>[candidate.id,candidate.configured])),freeQuota:'免费额度由账户决定，这里不查询余额。'};
  });
  /** 本月用量与额度设置。接口不返回账户余额，这里给的是 EchoPaper 自己解析掉的页数。 */
@@ -91,9 +82,8 @@ export function registerBilingualRoutes(app:FastifyInstance,root:string,workspac
   const key=request.body?.key;
   if(typeof key!=='string'||!key.trim()||key.length>8192||/[\x00-\x1f]/.test(key))throw new HttpError(400,'密钥格式无效。');
   const engine=credentialEngine(request.body?.engine);
-  if(deps.readKey)throw new HttpError(400,'测试环境不写入钥匙串。');
-  await credentialFor(engine.id).write(key.trim());
-  cachedEngines=undefined;
+  if(deps.readKey||deps.hasKey)throw new HttpError(400,'测试环境不写入钥匙串。');
+  await saveCredential(engine,key.trim());
   return {configured:true,engine:engine.id};
  });
 

@@ -1,3 +1,4 @@
+import { realpathSync } from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 
@@ -5,13 +6,16 @@ export const WORKBENCH_PORTS = Array.from({ length: 31 }, (_, i) => 4173 + i);
 
 export const sameWorkspacePath = (a, b) => {
   if (typeof a !== 'string' || !path.isAbsolute(a) || typeof b !== 'string' || !path.isAbsolute(b)) return false;
-  const left = path.resolve(a), right = path.resolve(b);
-  return process.platform === 'win32' ? left.toLowerCase() === right.toLowerCase() : left === right;
+  const normalize = p => process.platform === 'win32' ? path.resolve(p).toLowerCase() : path.resolve(p);
+  if (normalize(a) === normalize(b)) return true;
+  // macOS reports the same temporary folder under /var and /private/var.
+  if (process.platform === 'win32') return false;
+  try { return realpathSync.native(a) === realpathSync.native(b); } catch { return false; }
 };
 
 export async function probeWorkspacePort(port, workspaceRoot, { timeoutMs = 1000, request = fetch } = {}) {
   try {
-    const response = await request(`http://127.0.0.1:${port}/api/health`, { signal: AbortSignal.timeout(timeoutMs) });
+    const response = await request(`http://127.0.0.1:${port}/api/health`, { redirect: 'error', signal: AbortSignal.timeout(timeoutMs) });
     if (!response.ok) return null;
     const data = await response.json();
     return data?.ok && sameWorkspacePath(data.workspaceRoot, workspaceRoot) ? { port, health: data } : null;

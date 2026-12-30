@@ -16,7 +16,7 @@ const compiled=await build({
  }}],
 });
 
-function mount(cached:Map<string,string>){
+function mount(cached:Map<string,string>,section:React.ComponentProps<typeof ResearchNotes>['section']='ideation'){
  const effects:Array<()=>void|(()=>void)>=[];
  const hooks={...React,useEffect(effect:()=>void|(()=>void)){effects.push(effect);}} as typeof React;
  const require=createRequire(import.meta.url),module={exports:{} as {default:typeof ResearchNotes}};
@@ -25,16 +25,24 @@ function mount(cached:Map<string,string>){
  const previous=Object.getOwnPropertyDescriptor(globalThis,'sessionStorage');
  Object.defineProperty(globalThis,'sessionStorage',{configurable:true,value:{getItem:(key:string)=>cached.get(key)??null}});
  try{
-  renderToStaticMarkup(React.createElement(module.exports.default,{topicId:'topic-a',section:'ideation',onGuardChange(value){guard=value;},onRefresh:async()=>{},onBusyChange(value){busy=value;}}));
+  const markup=renderToStaticMarkup(React.createElement(module.exports.default,{topicId:'topic-a',section,onGuardChange(value){guard=value;},onRefresh:async()=>{},onBusyChange(value){busy=value;}}));
   const registration=effects.find(effect=>effect.toString().includes('onGuardChange'));
   const busyEffect=effects.find(effect=>effect.toString().includes('onBusyChange'));
   assert.ok(registration);assert.ok(busyEffect);registration();busyEffect();assert.ok(guard);
-  return {guard,busy};
+  return {guard,busy,markup};
  }finally{if(previous)Object.defineProperty(globalThis,'sessionStorage',previous);else delete (globalThis as any).sessionStorage;}
 }
 
 const key='echopaper:research-notes:topic-a:ideation:pending-delete';
 const pending=JSON.stringify({noteId:'note-a',expectedHash:'a'.repeat(64),requestId:'confirmed-delete'});
+
+test('experiment and evidence notebooks open with the record list expanded',()=>{
+ for(const section of ['experiments','results'] as const){
+  const {markup}=mount(new Map(),section);
+  assert.match(markup,/<button[^>]*aria-label="收起记录列表"[^>]*aria-expanded="true"/);
+  assert.doesNotMatch(markup,/<aside[^>]*hidden/);
+ }
+});
 
 test('a persisted deletion blocks note actions and navigation before list recovery starts',async()=>{
  const state=mount(new Map([[key,pending]]));

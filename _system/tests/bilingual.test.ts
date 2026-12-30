@@ -117,7 +117,7 @@ test('解析接口：缓存复用、原文更新后失效、译文存储、无�
  const root=await fs.mkdtemp(path.join(os.tmpdir(),'bilingual-'));
  let hash='v1',calls=0;
  const pages=[{page_num:0,layouts:[{layout_id:'a',type:'text',text:'Hello world from the parsed document.'}],images:[{layout_id:'img',data_url:'https://example.invalid/i.png'}],tables:[]}];
- const upstream=(async(input:any,init:any)=>{
+ const upstream=(async(input:any)=>{
   const url=String(input);
   if(url.endsWith('/task')){calls++;return new Response(JSON.stringify({error_code:0,result:{task_id:'t1'}}),{headers:{'content-type':'application/json'}});}
   if(url.endsWith('/task/query'))return new Response(JSON.stringify({error_code:0,result:{status:'success',cost_page_num:1,parse_result_url:'https://example.invalid/r.json'}}),{headers:{'content-type':'application/json'}});

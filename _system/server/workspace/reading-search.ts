@@ -1,7 +1,9 @@
+import {internalRoot} from '../layout.ts';
 import fs from 'node:fs/promises';
 import {DOMParser} from '@xmldom/xmldom';
 import {buildBilingualDocument,type DocumentLayout} from '../../shared/bilingual';
 import {textFingerprint} from '../../shared/bilingual-cache';
+import {CJK_CHAR,cjkTolerantPattern,normalizeSearchText as normalize,parseSearchTerms as searchTerms} from '../../shared/search-text';
 import type {Resource,ResourceSearchMatch} from '../../shared/workspace-types';
 import {assertNoSymlinks} from '../security';
 import {atomicWrite,withLock} from '../storage';
@@ -9,22 +11,23 @@ import path from 'node:path';
 import {readingFolders,readingFileStamp as stamp,validReadingId as safeId} from './reading-files';
 import type {IndexedResource} from './catalog';
 
+export {searchTerms};
 export interface ReadingTextBlock {text:string;page:number;translations?:string[]}
+export interface InDocumentSearchHit {index:number;page:number;source:'ocr'|'translation'|'text';snippet:string;terms:string[]}
+export interface InDocumentSearchResult {matches:InDocumentSearchHit[];total:number;hasOcr:boolean;hasTranslation:boolean}
 interface SearchDocument {version:2;resourceId:string;sourceHash:string;layoutStamp:string;translationStamp:string;blocks:ReadingTextBlock[]}
-interface SearchPassage {text:string;normalized:string;source:'ocr'|'translation';page:number}
-interface CachedDocument {stamp:string;document:SearchDocument;passages:SearchPassage[];normalized:string}
+interface SearchPassage {blockIndex:number;text:string;normalized:string;source:'ocr'|'translation';page:number}
+interface CachedDocument {stamp:string;document:SearchDocument;passages:SearchPassage[]}
 function validDocument(value:SearchDocument|null):value is SearchDocument{
  return !!value&&value.version===2&&typeof value.resourceId==='string'&&typeof value.sourceHash==='string'
   &&typeof value.layoutStamp==='string'&&typeof value.translationStamp==='string'&&Array.isArray(value.blocks)
   &&value.blocks.every(block=>typeof block.text==='string'&&Number.isSafeInteger(block.page)&&block.page>0
    &&(block.translations===undefined||Array.isArray(block.translations)&&block.translations.every(text=>typeof text==='string')));
 }
-const normalize=(text:string)=>text.normalize('NFKC').toLowerCase().replace(/\s+/g,' ').trim();
-export const searchTerms=(query:string)=>[...new Set(normalize(query).split(' ').filter(Boolean))];
 const file=async(root:string,id:string,kind:'layout'|'translation'|'search')=>{
  if(!safeId.test(id))throw Error('资料ID无效。');
  const relative=kind==='search'?`workspace/reading-search/${id}.json`:`workspace/reading-layout/${id}${kind==='translation'?'.translations':''}.json`;
- return assertNoSymlinks(root,relative,true);
+ return assertNoSymlinks(internalRoot(root),relative,true);
 };
 async function readJson<T>(filename:string):Promise<T|null>{try{return JSON.parse(await fs.readFile(filename,'utf8'));}catch(error:any){if(error.code==='ENOENT')return null;throw error;}}
 function tableText(html:string):string{
@@ -70,82 +73,107 @@ export async function refreshReadingSearch(root:string,id:string,input:{layout?:
 }
 export async function removeReadingSearch(root:string,id:string){await withLock(`reading-search:${root}:${id}`,async()=>fs.rm(await file(root,id,'search'),{force:true}));}
 
+function findExcerptPosition(plain:string,terms:string[]):number{
+ let best=-1;
+ const lowerPlain=plain.toLowerCase();
+ for(const term of terms){
+  if(!term)continue;
+  let idx=lowerPlain.indexOf(term);
+  if(idx<0&&CJK_CHAR.test(term)){
+   try{const match=new RegExp(cjkTolerantPattern(term),'iu').exec(plain);if(match)idx=match.index;}catch{}
+  }
+  if(idx>=0&&(best<0||idx<best))best=idx;
+ }
+ return best>=0?best:0;
+}
 function excerpt(text:string,terms:string[]):string{
- const plain=text.replace(/\s+/g,' ').trim(),lower=normalize(plain);
- const positions=terms.map(term=>lower.indexOf(term)).filter(position=>position>=0);
- const position=positions.length?Math.min(...positions):0,start=Math.max(0,position-55),end=Math.min(plain.length,start+220);
+ const plain=text.replace(/\s+/g,' ').trim();
+ const position=findExcerptPosition(plain,terms),start=Math.max(0,position-55),end=Math.min(plain.length,start+220);
  return `${start?'…':''}${plain.slice(start,end)}${end<plain.length?'…':''}`;
 }
 const allTerms=(text:string,terms:string[])=>terms.every(term=>text.includes(term));
 
-const MAX_CACHE=40;
+// shortcut: in-memory LRU capped at 200 papers; switch to SQLite FTS if libraries exceed ~500 PDFs
+const MAX_CACHE=200;
+const MAX_DOCUMENT_HITS=200;
 export function createReadingSearch(root:string,options:{getText?:(id:string)=>string|undefined;getMeta?:(resource:Resource)=>Promise<{titleZh?:string;venue?:string;year?:string;keywords?:string[]}|undefined>}={}){
  const cache=new Map<string,CachedDocument>();
  let closed=false;
- function putCache(id:string,value:CachedDocument){
+ function putCache(id:string,value:CachedDocument,pending?:ReadonlySet<string>){
+  if(closed)return;
   cache.delete(id);
+  if(cache.size>=MAX_CACHE){
+   for(const key of cache.keys()){
+    if(pending?.has(key))continue;
+    cache.delete(key);break;
+   }
+   if(cache.size>=MAX_CACHE)return;
+  }
   cache.set(id,value);
-  if(cache.size>MAX_CACHE)cache.delete(cache.keys().next().value!);
  }
- async function document(resource:Resource):Promise<CachedDocument|undefined>{
+ async function document(resource:Resource,pending?:ReadonlySet<string>):Promise<CachedDocument|undefined>{
   if(resource.missing||resource.kind!=='file'||!/\.pdf$/i.test(resource.name)||!safeId.test(resource.id))return;
-  const [layoutFolder,searchFolder]=await readingFolders(root,'reading-layout','reading-search');
+  const [layoutFolder,searchFolder]=await readingFolders(internalRoot(root),'reading-layout','reading-search');
   const layoutFile=path.join(layoutFolder,`${resource.id}.json`),translationFile=path.join(layoutFolder,`${resource.id}.translations.json`),searchFile=path.join(searchFolder,`${resource.id}.json`);
   const [layoutStamp,translationStamp,searchStamp]=await Promise.all([stamp(layoutFile),stamp(translationFile),stamp(searchFile)]);
-  const signature=`${layoutStamp}|${translationStamp}|${searchStamp}`;
+  if(closed)return;
+  let signature=`${layoutStamp}|${translationStamp}|${searchStamp}`;
   const existing=cache.get(resource.id);
   if(existing?.stamp===signature){
    cache.delete(resource.id);cache.set(resource.id,existing);
    return existing.document.sourceHash===resource.hash?existing:undefined;
   }
   let value=searchStamp?await readJson<SearchDocument>(searchFile).catch(()=>null):null;
-  let currentSearchStamp=searchStamp;
+  // An ordinary read belongs to the observed version, even if the file changes mid-read.
   if(!validDocument(value)||value.resourceId!==resource.id||value.layoutStamp!==layoutStamp||value.translationStamp!==translationStamp){
    value=await refreshReadingSearch(root,resource.id);
-   currentSearchStamp=await stamp(searchFile);
+   if(value)signature=`${value.layoutStamp}|${value.translationStamp}|${await stamp(searchFile)}`;
   }
   if(!value||value.sourceHash!==resource.hash){cache.delete(resource.id);return;}
-  const passages:SearchPassage[]=value.blocks.flatMap(block=>[
-   {text:block.text,normalized:normalize(block.text),source:'ocr' as const,page:block.page},
-   ...(block.translations??[]).map(text=>({text,normalized:normalize(text),source:'translation' as const,page:block.page})),
+  const passages:SearchPassage[]=value.blocks.flatMap((block,blockIndex)=>[
+   {blockIndex,text:block.text,normalized:normalize(block.text),source:'ocr' as const,page:block.page},
+   ...(block.translations??[]).map(text=>({blockIndex,text,normalized:normalize(text),source:'translation' as const,page:block.page})),
   ]);
-  const result:CachedDocument={stamp:`${layoutStamp}|${translationStamp}|${currentSearchStamp}`,document:value,passages,normalized:passages.map(passage=>passage.normalized).join(' ')};
-  putCache(resource.id,result);return result;
+  const result:CachedDocument={stamp:signature,document:value,passages};
+  putCache(resource.id,result,pending);return result;
  }
- async function match(resource:IndexedResource,terms:string[]):Promise<ResourceSearchMatch|undefined>{
+ async function match(resource:IndexedResource,terms:string[],pending?:ReadonlySet<string>):Promise<ResourceSearchMatch|undefined>{
   const extra=options.getMeta?await options.getMeta(resource).catch(()=>undefined):undefined;
+  if(closed)return;
   const venueLabel=[extra?.venue,extra?.year].filter(Boolean).join(' ');
-  const metadata=[resource.title??'',extra?.titleZh??'',venueLabel,...(extra?.keywords??[]),resource.name,resource.path,...resource.tags].filter(Boolean).join(' ');
+  const metadata=[resource.title,extra?.titleZh,venueLabel,resource.bib?.citekey,resource.bib?.doi,resource.bib?.arxivId,...(resource.bib?.authors??[]),...(extra?.keywords??[]),resource.name,resource.path,...resource.tags].filter(Boolean).join(' ');
   const normalizedMetadata=normalize(metadata);
   if(allTerms(normalizedMetadata,terms))return {source:'metadata',snippet:excerpt(metadata,terms),terms};
   const text=resource.text??options.getText?.(resource.id)??'';
   let indexed:CachedDocument|undefined;
-  try{indexed=await document(resource);}catch{/* A damaged OCR cache does not prevent searching other documents. */}
-  if(!allTerms(`${normalizedMetadata} ${normalize(text)} ${indexed?.normalized??''}`,terms))return;
+  try{indexed=await document(resource,pending);}catch{/* A damaged OCR cache does not prevent searching other documents. */}
+  const normalizedText=normalize(text);
+  // Terms contain no spaces, so none can straddle the separator between fields or passages.
+  if(!terms.every(term=>normalizedMetadata.includes(term)||normalizedText.includes(term)||indexed?.passages.some(p=>p.normalized.includes(term))))return;
   let best:SearchPassage|undefined,bestHits=0;
   for(const passage of indexed?.passages??[]){
-   let hits=0;for(const term of terms)if(passage.normalized.includes(term))hits++;
+   let hits=0;
+   for(const term of terms)if(passage.normalized.includes(term))hits++;
    if(hits>bestHits){best=passage;bestHits=hits;}
+   if(hits===terms.length)break;
   }
   if(best)return {source:best.source,snippet:excerpt(best.text,terms),page:best.page,terms};
   return {source:'text',snippet:excerpt(text,terms),terms};
  }
  async function find(resources:IndexedResource[],query:string,signal?:AbortSignal){
-  const matches=new Map<string,ResourceSearchMatch>();
-  if(signal?.aborted)return matches;
-  const terms=searchTerms(query);
-  let ordered=resources;
-  if(cache.size){
-   const warm:IndexedResource[]=[],cold:IndexedResource[]=[];
-   for(const resource of resources)(cache.has(resource.id)?warm:cold).push(resource);
-   // Visit cached documents before misses evict them without changing the caller's order.
-   ordered=warm.concat(cold);
-  }
-  for(let offset=0;offset<ordered.length;offset+=4){
-   if(closed)break;
-   const results=await Promise.all(ordered.slice(offset,offset+4).map(async resource=>({id:resource.id,match:await match(resource,terms)})));
+  const terms=searchTerms(query),matches=new Map<string,ResourceSearchMatch>();
+  // A sequential scan must not evict its own upcoming hits. Protect only their IDs,
+  // and still search a miss even if there is no room to cache it.
+  const pending=new Set<string>();
+  if(resources.length>MAX_CACHE&&cache.size)for(const {id} of resources)if(cache.has(id))pending.add(id);
+  for(let offset=0;offset<resources.length;offset+=4){
+   if(closed||signal?.aborted)break;
+   const results=await Promise.all(resources.slice(offset,offset+4).map(async resource=>({id:resource.id,match:await match(resource,terms,pending)})));
    if(signal?.aborted){matches.clear();break;}
-   for(const result of results)if(result.match)matches.set(result.id,result.match);
+   for(const result of results){
+    pending.delete(result.id);
+    if(result.match)matches.set(result.id,result.match);
+   }
   }
   return matches;
  }
@@ -156,5 +184,47 @@ export function createReadingSearch(root:string,options:{getText?:(id:string)=>s
   const indexed=await document(resource);
   if(indexed?.document.blocks.length)return indexed.document.blocks;
  }
- return {find,warm,readText,async close(){closed=true;cache.clear();}};
+ async function searchDocument(resource:IndexedResource,query:string):Promise<InDocumentSearchResult>{
+  const terms=searchTerms(query);
+  let indexed:CachedDocument|undefined;
+  try{indexed=await document(resource);}catch{/* Damaged cache must not crash search. */}
+  const hasOcr=!!indexed&&indexed.document.blocks.length>0;
+  const hasTranslation=!!indexed&&indexed.document.blocks.some(block=>(block.translations?.length??0)>0);
+  if(!terms.length)return {matches:[],total:0,hasOcr,hasTranslation};
+  const matches:InDocumentSearchHit[]=[];
+  let total=0;
+  const push=(page:number,source:InDocumentSearchHit['source'],raw:string)=>{
+   if(matches.length<MAX_DOCUMENT_HITS)matches.push({index:total,page,source,snippet:excerpt(raw,terms),terms});
+   total++;
+  };
+  if(indexed){
+   let curBlock=-1,curOcr:SearchPassage|undefined,curTrans:SearchPassage[]=[],curMatched=false;
+   const flushCross=()=>{
+    if(!curMatched&&terms.length>1&&curOcr&&curTrans.length){
+     for(const tr of curTrans){
+      if(allTerms(`${curOcr.normalized} ${tr.normalized}`,terms)){
+       push(tr.page,'translation',`${tr.text}（${curOcr.text}）`);
+       break;
+      }
+     }
+    }
+   };
+   for(const passage of indexed.passages){
+    if(passage.blockIndex!==curBlock){flushCross();curBlock=passage.blockIndex;curOcr=undefined;curTrans=[];curMatched=false;}
+    if(passage.source==='ocr')curOcr=passage;else curTrans.push(passage);
+    if(allTerms(passage.normalized,terms)){curMatched=true;push(passage.page,passage.source,passage.text);}
+   }
+   flushCross();
+   return {matches,total,hasOcr,hasTranslation};
+  }
+  const plainText=resource.text??options.getText?.(resource.id)??'';
+  if(plainText){
+   const paragraphs=plainText.split(/\n{2,}/).map(part=>part.trim()).filter(Boolean);
+   for(const para of paragraphs){
+    if(allTerms(normalize(para),terms))push(1,'text',para);
+   }
+  }
+  return {matches,total,hasOcr,hasTranslation};
+ }
+ return {find,warm,readText,searchDocument,async close(){closed=true;cache.clear();}};
 }

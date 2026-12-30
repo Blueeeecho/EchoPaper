@@ -1,12 +1,9 @@
 .source-editor .ep-diagnostic-gutter { width: 15px; }
 .source-editor .ep-diagnostic-gutter .cm-gutterElement { padding: 0 2px; }
 .source-editor button.ep-diagnostic-marker { display: inline-block; width: 10px; height: 10px; min-width: 0; margin: 0; padding: 0; border: 2px solid #fff; border-radius: 50%; box-shadow: 0 0 0 1px currentColor; cursor: pointer; vertical-align: middle; }
-.source-editor .ep-diagnostic-marker-error { color: #cc3c47; background: #cc3c47; }
-.source-editor .ep-diagnostic-marker-warning { color: #ba841e; background: #d09a30; }
 .source-editor .ep-diagnostic-marker-info { color: #6b83a7; background: #6b83a7; }
 .source-editor .ep-diagnostic-marker:focus-visible { outline: 2px solid #3d6aaa; outline-offset: 3px; }
 .source-editor .cm-lintRange.ep-diagnostic-range { background-image: none; text-decoration-line: underline; text-decoration-style: wavy; text-underline-offset: 4px; text-decoration-thickness: 1px; }
-.source-editor .cm-lintRange-error.ep-diagnostic-range { text-decoration-color: #cc3c4770; }
 .source-editor .cm-lintRange-warning.ep-diagnostic-range { text-decoration-color: #ba841e80; }
 .source-editor .cm-lintRange-info.ep-diagnostic-range { text-decoration-color: #6b83a770; }
 .source-editor [data-diagnostics-stale="true"] .ep-diagnostic-marker { opacity: .65; }

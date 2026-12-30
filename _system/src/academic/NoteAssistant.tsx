@@ -1,10 +1,11 @@
-import { useEffect, useId, useRef, useState, type RefObject } from 'react';
+import { lazy, Suspense, useEffect, useId, useRef, useState, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { Download, LoaderCircle, Sparkles, Undo2, X } from 'lucide-react';
+import type {HighlightColor} from '../../shared/note-highlights';
 import type { PublicModel } from '../../shared/model-providers';
 import { api, downloadText, json } from '../api';
-import AiMarkdown from '../components/AiMarkdown';
 import './note-assistant.css';
+const AiMarkdown=lazy(()=>import('../components/StyledMarkdown'));
 type Selection = {
     before: string;
     from: number;
@@ -14,13 +15,15 @@ type Proposal = Selection & {
     text: string;
     model: string;
 };
-export interface NoteTextSelection {selectionStart:number;selectionEnd:number}
+export interface NoteTextSelection {selectionStart:number;selectionEnd:number;highlight?:(color:HighlightColor|null)=>void;ink?:()=>HighlightColor|undefined}
 const actions = [
     ['整理格式', '整理 Markdown 格式，调整标题层级、段落、列表和表格，保留全部内容与原有顺序。'],
     ['润色表达', '调整表达，使文字清晰、通顺、准确，保留原意、全部事实和证据状态。'],
     ['精简文字', '精简重复与冗余表达，保留事实、关键细节、逻辑关系和证据状态。'],
 ] as const;
-export default function NoteAssistant({ value, onChange, editorRef, disabled = false, maxLength = 100000, label = '当前笔记', toolbar }: {
+export default function NoteAssistant({ value, onChange, editorRef, disabled = false, maxLength = 100000, label = '当前笔记', toolbar, highlight, formatting }: {
+    formatting?: React.ReactNode;
+    highlight?: boolean;
     value: string;
     onChange: (value: string) => void;
     editorRef: RefObject<NoteTextSelection | null>;
@@ -139,6 +142,7 @@ export default function NoteAssistant({ value, onChange, editorRef, disabled = f
         setError('');
     }
     const controls=<div className="note-assistant-bar">
+            {formatting}
             <button type="button" className="note-assistant-trigger" aria-label="AI 助手" title="AI 助手" aria-expanded={open} aria-controls={id} disabled={disabled} onClick={toggle}>
                 <Sparkles size={14}/><span>AI 助手</span>
             </button>
@@ -204,7 +208,7 @@ export default function NoteAssistant({ value, onChange, editorRef, disabled = f
                     <summary>查看原文</summary><pre>{proposal.before.slice(proposal.from, proposal.to)}</pre>
                 </details>
                 <div className="note-assistant-preview research-note-markdown">
-                    {source ? <pre>{proposal.text}</pre> : <AiMarkdown text={proposal.text}/>}
+                    {source ? <pre>{proposal.text}</pre> : <Suspense fallback={<pre>{proposal.text}</pre>}><AiMarkdown noteHighlights={highlight} text={proposal.text}/></Suspense>}
                 </div>
                 {changed && <p className="note-assistant-error" role="alert">笔记已继续编辑，请重新生成建议。当前建议可下载保留。</p>}
                 {tooLong && <p className="note-assistant-error" role="alert">应用后超过本字段的 {maxLength.toLocaleString()} 字符限制，请缩小修改范围。</p>}

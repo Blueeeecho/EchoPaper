@@ -3,7 +3,8 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {randomUUID} from 'node:crypto';
-import { WORKBENCH_PORTS } from './graceful-stop.mjs';
+import { WORKBENCH_PORTS, sameWorkspacePath } from './graceful-stop.mjs';
+import { internalRoot, workspaceManifest } from './workspace-layout.mjs';
 
 const defaultWorkspace = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const help = `EchoPaper 本地接口命令行（默认输出 JSON）
@@ -13,6 +14,7 @@ const help = `EchoPaper 本地接口命令行（默认输出 JSON）
 
 命令：
   help                                      查看用法
+  plugin help                               独立插件 CLI、配置和 stdio MCP
   status                                    检查当前工作区的本机服务
   projects                                  列出文章
   project <项目ID>                          读取单篇文章与配置版本 updatedAt
@@ -39,6 +41,19 @@ const help = `EchoPaper 本地接口命令行（默认输出 JSON）
   roots list | connect --input <JSON文件> | update <ID> --input <JSON文件> | scan <ID>
   resources search [搜索词] | get <ID> | tag <ID> --input <JSON文件>
   resources relink <ID> --input <JSON文件>   重新关联缺失资料，保留原 ID
+  lit search <检索词> [--source all|openalex|arxiv|crossref|dblp]
+  lit resolve <DOI|arXiv|URL|标题>           解析单篇文献元数据与 OA 链接
+  lit download <课题ID> --input <JSON文件>    下载单篇 PDF 到课题参考文献
+  lit batch-import <课题ID> --input <JSON文件> 批量按 DOI/arXiv/链接导入 PDF
+  lit enrich <资源ID> --input <JSON文件>      联网反查并补全本地 PDF 书目元数据
+  lit topic-enrich <课题ID> [--input <JSON文件>] 批量补全课题文献元数据
+  lit card <资源ID>                          读取文献双区结构化卡片与核心方法图
+  lit card-sync <资源ID> --input <JSON文件>   刷新机器同步区（保留手写 persist 分区）
+  references list <项目ID>                   索引论文 BibTeX 与交叉引用标签
+  references audit <项目ID> [--offline]      审计引用完整性、撤稿、未核验与缺失引用
+  references upgrade-preprints <项目ID> [--input <JSON文件>] 预览或应用 arXiv 升顶会
+  references import-resources <项目ID> --input <JSON文件> 从课题资料库写入锁定 citekey 的 BibTeX
+  references tidy <项目ID> [--input <JSON文件>] 规范化排序与去重 .bib 文件
   organize list | apply --input <JSON文件> | undo <操作ID>
   presentations list | create --input <JSON文件> | get <ID>
   presentations save <ID> --input <JSON文件> [--expected-hash <SHA256>]
@@ -61,13 +76,15 @@ const help = `EchoPaper 本地接口命令行（默认输出 JSON）
 错误为 stderr JSON 且退出非零；等待中的编译或演示任务失败、取消亦为非零。`;
 class CliError extends Error { constructor(message, code = 'ECLI', status, details) { super(message); this.code=code; this.status=status; this.details=details; } }
 const usage = message => { throw new CliError(`${message}；使用 help 查看用法。`,'EUSAGE'); };
-const optionsWithValue = new Set(['workspace','port','timeout','wait-timeout','selection','expected-updated-at','input','expected-hash']);
-const flags = new Set(['refresh','wait','help']);
+const optionsWithValue = new Set(['workspace','port','timeout','wait-timeout','selection','expected-updated-at','input','expected-hash','source']);
+const flags = new Set(['refresh','wait','help','offline']);
 const academicShapes={
   workspace:{overview:{count:1}},
   topics:{list:{count:1},create:{count:1,input:'required'},update:{count:2,input:'required'}},
   roots:{list:{count:1},connect:{count:1,input:'required'},update:{count:2,input:'required'},scan:{count:2}},
   resources:{search:{count:[1,2]},get:{count:2},tag:{count:2,input:'required'},relink:{count:2,input:'required'}},
+  lit:{search:{count:2,source:true},resolve:{count:2},download:{count:2,input:'required'},'batch-import':{count:2,input:'required'},enrich:{count:2,input:'required'},'topic-enrich':{count:2,input:'optional'},card:{count:2},'card-sync':{count:2,input:'hash',hash:true}},
+  references:{list:{count:2},audit:{count:2,offline:true},'upgrade-preprints':{count:2,input:'optional',hash:true},'import-resources':{count:2,input:'required',hash:true},tidy:{count:2,input:'optional',hash:true}},
   organize:{list:{count:1},apply:{count:1,input:'required',hash:true},undo:{count:2}},
   presentations:{list:{count:1},create:{count:1,input:'required'},get:{count:2},save:{count:2,input:'required',hash:true},sources:{count:2,input:'optional',hash:true},'remove-source':{count:3,input:'hash',hash:true},outline:{count:2,input:'hash',hash:true,wait:true},export:{count:2,input:'hash',hash:true,wait:true},jobs:{count:2},job:{count:3},cancel:{count:3},rewrite:{count:3,input:'required',hash:true,wait:true}},
   styles:{list:{count:1}}
@@ -75,8 +92,10 @@ const academicShapes={
 function academicShape(command,rest,options){
   if(!Object.hasOwn(academicShapes[command],rest[0]))usage(`未知 ${command} 子命令`);const shape=academicShapes[command][rest[0]],counts=Array.isArray(shape.count)?shape.count:[shape.count];if(!counts.includes(rest.length))usage(`${command} 的参数数量不正确`);
   if(options.input&&!shape.input)usage('此子命令不接受 --input');if(options['expected-hash']!==undefined&&!shape.hash)usage('此子命令不接受 --expected-hash');if(options.wait&&!shape.wait)usage('此子命令不支持 --wait');
-  if(shape.input==='required'&&!options.input)usage('此写入需要 --input JSON文件');if(shape.input==='hash'&&!options.input&&!options['expected-hash'])usage('此操作需要 --input JSON文件或 --expected-hash');if(shape.input==='optional'&&!options.input&&options['expected-hash'])usage('添加材料需要 --input JSON文件');
-  if(command==='resources'&&rest[0]==='search'){if((rest[1]||'').length>1000)usage('资源搜索词最多 1000 字符');}else for(const value of rest.slice(1))id(value);
+  if(options.source&&!shape.source)usage('此子命令不支持 --source');if(options.offline&&!shape.offline)usage('此子命令不支持 --offline');
+  if(options.source&&!['all','openalex','arxiv','crossref','dblp'].includes(options.source))usage('--source 应为 all/openalex/arxiv/crossref/dblp');
+  if(shape.input==='required'&&!options.input)usage('此写入需要 --input JSON文件');if(shape.input==='hash'&&!options.input&&!options['expected-hash'])usage('此操作需要 --input JSON文件或 --expected-hash');if(shape.input==='optional'&&!options.input&&options['expected-hash']&&command==='presentations')usage('添加材料需要 --input JSON文件');
+  if((command==='resources'&&rest[0]==='search')||(command==='lit'&&['search','resolve'].includes(rest[0]))){if((rest[1]||'').length>1000)usage('搜索词最多 1000 字符');}else for(const value of rest.slice(1))id(value);
   return shape;
 }
 function parse(args) {
@@ -100,7 +119,7 @@ function parse(args) {
   if(command==='compile')permitted.add('wait');
   if(command==='task'){permitted.add('input');permitted.add('wait');}
   if(command==='chat')permitted.add('expected-hash');
-  if(Object.hasOwn(academicShapes,command)){permitted.add('input');permitted.add('expected-hash');permitted.add('wait');}
+  if(Object.hasOwn(academicShapes,command)){permitted.add('input');permitted.add('expected-hash');permitted.add('wait');if(command==='lit')permitted.add('source');if(command==='references')permitted.add('offline');}
   for(const name of Object.keys(options))if(!permitted.has(name))usage(`此命令不支持 --${name}`);
   function count(n){if(rest.length!==n)usage(`${command} 的参数数量不正确`);}
   if(!options.help) {
@@ -116,14 +135,15 @@ function parse(args) {
     if(Object.hasOwn(academicShapes,command))academicShape(command,rest,options);
   }
   function integer(name,fallback,min,max){const raw=options[name];if(raw===undefined)return fallback;if(!/^\d+$/.test(raw)||!Number.isSafeInteger(Number(raw))||+raw<min||+raw>max)usage(`--${name} 应为 ${min}..${max} 的整数`);return +raw;}
-  return {command,rest,options,workspace:path.resolve(options.workspace||defaultWorkspace),port:integer('port',undefined,1024,65535),timeout:integer('timeout',15000,100,300000),waitTimeout:integer('wait-timeout',960,1,3600)};
+  const longRunning=(command==='lit'&&['download','batch-import','topic-enrich','enrich'].includes(rest[0]))||(command==='references'&&['audit','upgrade-preprints'].includes(rest[0]));
+  return {command,rest,options,workspace:path.resolve(options.workspace||defaultWorkspace),port:integer('port',undefined,1024,65535),timeout:integer('timeout',longRunning?180000:15000,100,300000),waitTimeout:integer('wait-timeout',960,1,3600)};
 }
 function id(value){if(typeof value!=='string'||!/^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(value))usage('项目或目标 ID 格式无效');return encodeURIComponent(value);}
 function relative(value){if(typeof value!=='string'||!value||value.startsWith('/')||/^[A-Za-z]:/.test(value)||value.includes('\\')||/[\x00-\x1f]/.test(value)||value.split('/').some(p=>!p||p==='.'||p==='..'))usage('文件路径必须是项目内相对路径');return value;}
 async function inputFile(filename,maximum){let bytes;try{const stat=await fs.stat(filename);if(!stat.isFile()||stat.size>maximum)throw new Error('not a bounded regular file');bytes=await fs.readFile(filename);}catch{throw new CliError('无法读取输入文件，或文件超过大小上限。','EINPUT');}try{return new TextDecoder('utf-8',{fatal:true}).decode(bytes);}catch{throw new CliError('输入文件不是有效 UTF-8，未发送任何写入。','EINPUT');}}
 async function request(base,endpoint,timeout,{method='GET',data}={}) {
   let response;
-  try { response=await fetch(`${base}${endpoint}`,{method,headers:data!==undefined?{'content-type':'application/json'}:undefined,body:data!==undefined?JSON.stringify(data):undefined,signal:AbortSignal.timeout(timeout)}); }
+  try { response=await fetch(`${base}${endpoint}`,{method,headers:data!==undefined?{'content-type':'application/json'}:undefined,body:data!==undefined?JSON.stringify(data):undefined,redirect:'error',signal:AbortSignal.timeout(timeout)}); }
   catch(e){throw new CliError(e?.name==='TimeoutError'?'本机接口请求超时。':'无法连接本机工作台服务。','ENETWORK');}
   const declared=Number(response.headers.get('content-length'));if(Number.isFinite(declared)&&declared>24*1024*1024)throw new CliError('接口响应超过 CLI 大小上限。','ERESPONSE');
   let raw;try{raw=await response.text();}catch{throw new CliError('读取接口响应时连接中断或超时。','ENETWORK');}if(raw.length>24*1024*1024)throw new CliError('接口响应超过 CLI 大小上限。','ERESPONSE');let result;try{result=JSON.parse(raw);}catch{throw new CliError('本机接口未返回有效 JSON。','ERESPONSE',response.status);}
@@ -131,10 +151,27 @@ async function request(base,endpoint,timeout,{method='GET',data}={}) {
   return result;
 }
 async function connect(config) {
+  let workspaceId;
+  try { workspaceId=workspaceManifest(config.workspace)?.workspaceId; }
+  catch (error) { throw new CliError(error.message,'EWORKSPACE',error.statusCode); }
   const candidates=[];
   if(config.port)candidates.push(config.port);
-  else {try{const state=JSON.parse(await fs.readFile(path.join(config.workspace,'_system/runtime/instance.json'),'utf8'));if(Number.isSafeInteger(state.port)&&state.port>=1024&&state.port<=65535)candidates.push(state.port);}catch{}}
-  const probe=async port=>{try{const base=`http://127.0.0.1:${port}`,health=await request(base,'/api/health',Math.min(config.timeout,1200));if(health.ok&&health.workspaceRoot===config.workspace)return {base,health};if(config.port&&health.ok)throw new CliError('此端口属于其他工作区，已拒绝操作。','EWORKSPACE');}catch(error){if(error.code==='EWORKSPACE')throw error;}return null;};
+  else {
+    const home=internalRoot(config.workspace);
+    try {
+      const state=JSON.parse(await fs.readFile(path.join(home,'_system/runtime/instance.json'),'utf8'));
+      if(Number.isSafeInteger(state.port)&&state.port>=1024&&state.port<=65535)candidates.push(state.port);
+    } catch { /* A stale or missing marker can be recovered through the standard port range. */ }
+  }
+  const probe=async port=>{
+    try {
+      const base=`http://127.0.0.1:${port}`,health=await request(base,'/api/health',Math.min(config.timeout,1200));
+      if(health.ok&&sameWorkspacePath(health.workspaceRoot,config.workspace)&&(!workspaceId||health.workspaceId===workspaceId))
+        return {base,health};
+      if(config.port&&health.ok)throw new CliError('此端口属于其他工作区，已拒绝操作。','EWORKSPACE');
+    } catch(error) { if(error.code==='EWORKSPACE')throw error; }
+    return null;
+  };
   for(const port of candidates){const found=await probe(port);if(found)return found;}
   if(!config.port){const ports=WORKBENCH_PORTS.filter(p=>!candidates.includes(p));const found=(await Promise.all(ports.map(probe))).find(Boolean);if(found)return found;}
   throw new CliError('未找到此工作区的 EchoPaper 服务，请先启动工作台。','EOFFLINE');
@@ -148,7 +185,10 @@ async function academicInput(config){
   const {command,rest,options}=config,action=rest[0];let data;
   if(options.input){try{data=JSON.parse(await inputFile(options.input,12*1024*1024));}catch(error){if(error instanceof CliError)throw error;throw new CliError('学术接口输入不是有效 JSON。','EINPUT');}if(!data||typeof data!=='object'||Array.isArray(data))throw new CliError('学术接口输入必须是 JSON 对象。','EINPUT');}
   const invalid=message=>{throw new CliError(message,'EINPUT');},requiredString=(key,value=data?.[key])=>{if(typeof value!=='string'||!value.trim())invalid(`输入需要有效 ${key}。`);return value;},requiredRevision=()=>{if(!Number.isSafeInteger(data?.expectedRevision)||data.expectedRevision<1)invalid('输入需要读取时的 expectedRevision。');},requiredHash=()=>{if(!/^[a-f0-9]{64}$/.test(data?.expectedHash||''))invalid('输入需要读取时的 SHA256 expectedHash。');};
-  if(options['expected-hash']!==undefined){const flag=options['expected-hash'],expected=command==='organize'&&action==='apply'&&data?.kind==='create-file'&&flag==='null'?null:flag;if(expected!==null&&!/^[a-f0-9]{64}$/.test(expected))usage('--expected-hash 应为 SHA256；新建文件使用 null');if(data?.expectedHash!==undefined&&data.expectedHash!==expected)invalid('JSON expectedHash 与 --expected-hash 不一致，未发送写入。');data={...data,expectedHash:expected};}
+  if(options['expected-hash']!==undefined){const flag=options['expected-hash'],expected=((command==='organize'&&action==='apply'&&data?.kind==='create-file')||(command==='lit'&&action==='card-sync')||(command==='references'&&action==='import-resources'))&&flag==='null'?null:flag;if(expected!==null&&!/^[a-f0-9]{64}$/.test(expected))usage('--expected-hash 应为 SHA256；新建文件使用 null');if(data?.expectedHash!==undefined&&data.expectedHash!==expected)invalid('JSON expectedHash 与 --expected-hash 不一致，未发送写入。');data={...data,expectedHash:expected};}
+  if(command==='lit'&&['download','batch-import','enrich'].includes(action))requiredRevision();
+  if(command==='lit'&&action==='card-sync'&&data?.expectedHash===undefined)invalid('同步文献卡需要 expectedHash（新建为 null）。');
+  if(command==='references'&&action==='import-resources'){if(!Array.isArray(data?.resourceIds)||!data.resourceIds.length)invalid('导入文献需要 resourceIds 数组。');if(data?.expectedHash===undefined)invalid('写入 .bib 需要 expectedHash（新建文件传 null）。');}
   if(command==='topics'&&action==='create')requiredString('title');
   if((command==='topics'||command==='roots')&&action==='update')requiredRevision();
   if(command==='roots'&&action==='connect'){const directory=requiredString('path');if(!path.isAbsolute(directory)||directory.includes('\0'))invalid('来源 path 必须是完整的本地目录路径。');}
@@ -174,6 +214,24 @@ async function academicCommand(config,api,data){
   if(command==='topics'){endpoint=`${workspace}/topics${action==='update'?'/'+id(rest[1]):''}`;if(action!=='list')method=action==='create'?'POST':'PATCH';}
   if(command==='roots'){endpoint=`${workspace}/roots${['update','scan'].includes(action)?'/'+id(rest[1]):''}${action==='scan'?'/scan':''}`;if(action!=='list')method=action==='update'?'PATCH':'POST';}
   if(command==='resources'){endpoint=`${workspace}/resources${action==='search'?(rest[1]?'?'+new URLSearchParams({q:rest[1]}):''):'/'+id(rest[1])}${action==='relink'?'/relink':''}`;if(action==='tag')method='PATCH';if(action==='relink')method='POST';}
+  if(command==='lit'){
+    if(action==='search'){endpoint=`${workspace}/literature?${new URLSearchParams({q:rest[1],...(options.source?{source:options.source}:{})})}`;}
+    if(action==='resolve'){endpoint=`${workspace}/literature/resolve`;method='POST';data={input:rest[1]};}
+    if(action==='download'){endpoint=`${workspace}/topics/${id(rest[1])}/download`;method='POST';}
+    if(action==='batch-import'){endpoint=`${workspace}/topics/${id(rest[1])}/batch-import`;method='POST';}
+    if(action==='enrich'){endpoint=`${workspace}/resources/${id(rest[1])}/enrich`;method='POST';}
+    if(action==='topic-enrich'){endpoint=`${workspace}/topics/${id(rest[1])}/enrich`;method='POST';}
+    if(action==='card'){endpoint=`${workspace}/resources/${id(rest[1])}/card`;}
+    if(action==='card-sync'){endpoint=`${workspace}/resources/${id(rest[1])}/card/sync`;method='POST';}
+  }
+  if(command==='references'){
+    const proj=`/api/projects/${id(rest[1])}/references`;
+    if(action==='list'){endpoint=proj;}
+    if(action==='audit'){endpoint=`${proj}/audit`;method='POST';data={online:!options.offline};}
+    if(action==='upgrade-preprints'){endpoint=`${proj}/upgrade-preprints`;method='POST';}
+    if(action==='import-resources'){endpoint=`${proj}/import-resources`;method='POST';}
+    if(action==='tidy'){endpoint=`${proj}/tidy`;method='POST';}
+  }
   if(command==='organize'){endpoint=`${workspace}/operations${action==='undo'?'/'+id(rest[1])+'/undo':''}`;if(action!=='list')method='POST';}
   if(command==='styles')endpoint='/api/presentation-styles';
   if(command==='presentations'){
@@ -249,4 +307,15 @@ async function main(args) {
   }
   process.stdout.write(JSON.stringify(result,null,2)+'\n');
 }
-main(process.argv.slice(2)).catch(error=>{const known=error instanceof CliError;process.stderr.write(JSON.stringify({error:known?error.message:'CLI 操作失败。',code:known?error.code:'ECLI',...(known&&error.status?{status:error.status}:{}),...(known&&error.details?{details:error.details}:{})})+'\n');process.exitCode=known&&error.code==='EUSAGE'?2:1;});
+if (process.argv[2] === 'plugin') {
+  process.argv.splice(2, 1);
+  const packaged = await fs.stat(new URL('../.echopaper-packaged', import.meta.url))
+    .then(stat => stat.isFile(), error => { if (error.code !== 'ENOENT') throw error; return false; });
+  if (packaged) {
+    await import('../../plugin/dist/cli.mjs');
+  } else {
+    const { register } = await import('tsx/esm/api');
+    register();
+    await import('../server/plugin/main.ts');
+  }
+} else main(process.argv.slice(2)).catch(error=>{const known=error instanceof CliError;process.stderr.write(JSON.stringify({error:known?error.message:'CLI 操作失败。',code:known?error.code:'ECLI',...(known&&error.status?{status:error.status}:{}),...(known&&error.details?{details:error.details}:{})})+'\n');process.exitCode=known&&error.code==='EUSAGE'?2:1;});

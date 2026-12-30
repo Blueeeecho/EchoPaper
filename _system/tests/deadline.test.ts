@@ -31,6 +31,24 @@ test('DST gaps and repeated local times are rejected rather than silently choosi
   assert.throws(()=>validateDeadlineConfiguration('2026-11-01T08:30:00Z','America/Los_Angeles'),/出现两次/);
   assert.equal(localDeadlineToUtc('2026-11-01T08:30','UTC'),'2026-11-01T08:30:00.000Z');
 });
+test('all CCFDDL fixed offsets preserve signs, second precision and calendar boundaries',()=>{
+  for(let offset=-12;offset<=12;offset++){
+    const zone=offset===0?'UTC':`Etc/GMT${offset<0?'+':'-'}${Math.abs(offset)}`;
+    for(const local of ['2028-02-29T00:01:07','2028-12-31T23:59:59']){
+      const utc=new Date(Date.parse(local+'Z')-offset*3600000).toISOString();
+      assert.equal(localDeadlineToUtc(local,zone),utc,zone);
+      assert.equal(formatDeadlineLocal(utc,zone),local,zone);
+    }
+  }
+  for(const invalid of ['Etc/GMT+13','Etc/GMT-15','Etc/GMT+99']){
+    assert.throws(()=>localDeadlineToUtc('2028-02-29T12:00',invalid),/时区无效/);
+  }
+});
+test('regional zones keep fractional offsets and half-hour DST transitions',()=>{
+  assert.equal(localDeadlineToUtc('2026-10-04T02:15','Asia/Kathmandu'),'2026-10-03T20:30:00.000Z');
+  assert.throws(()=>localDeadlineToUtc('2026-10-04T02:15','Australia/Lord_Howe'),/不存在/);
+  assert.throws(()=>localDeadlineToUtc('2026-04-05T01:45','Australia/Lord_Howe'),/出现两次/);
+});
 test('invalid civil dates, implicit offsets and incomplete precision are rejected',()=>{
   for(const value of ['2026-02-30T12:00','2026-13-01T12:00','2026-12-01T24:00','2026-12-01','2026-12-01T12:00Z','2026-12-01T12:00:60']) assert.throws(()=>localDeadlineToUtc(value,'UTC'));
   for(const zone of ['','AoE','local','Mars/Olympus','+08:00']) assert.throws(()=>localDeadlineToUtc('2026-12-01T12:00',zone));

@@ -7,6 +7,7 @@ import { agentPath, snapshotReferences } from './project-snapshot';
 import type { ModelTool } from './model-gateway';
 import { checkAbort } from './model-gateway';
 import { verifyReference, inspectBuildPdf } from './evidence-tools';
+import { fetchVerifiedBib, queryTopicLibrary, readPaperEvidence, type AgentWorkspaceBridge } from './topic-library-tools';
 import { HttpError } from '../security';
 import {writingObjective} from '../../shared/writing-objective';
 import {locateFigure,replacementOperations,patchOperations,assetInventory} from './object-edits';
@@ -34,15 +35,18 @@ const schemas={
  read_diagnostics:z.object({buildId:z.string().max(100).optional(),includeLog:z.boolean().optional()}).strict(),
  reference_index:empty,
  verify_reference:z.object({doi:z.string().max(600).optional(),arxivId:z.string().max(200).optional(),title:z.string().max(500).optional()}).strict(),
+ query_topic_library:z.object({query:z.string().max(300).optional(),topicId:z.string().max(100).optional(),limit:z.number().int().min(1).max(30).optional()}).strict(),
+ read_paper_evidence:z.object({resourceId:z.string().min(1).max(100),query:z.string().max(300).optional(),page:z.number().int().min(1).max(1000).optional()}).strict(),
+ fetch_verified_bib:z.object({resourceId:z.string().max(100).optional(),doi:z.string().max(600).optional(),arxivId:z.string().max(200).optional(),title:z.string().max(500).optional()}).strict(),
  inspect_pdf:z.object({buildId:z.string().max(100).optional()}).strict(),
  propose_changes:z.object({description:z.string().min(1).max(2000),target:editTarget.optional(),operations:z.array(operation).min(1).max(100)}).strict(),
  apply_changes:z.object({changesetId:z.string().min(1).max(100)}).strict(),
  compile:empty,
  delegate:z.object({roleId:z.string().min(1).max(100),task:z.string().min(1).max(30000),rework:z.boolean().optional()}).strict(),
 };
-const descriptions:Record<AgentToolId,string>={accept_review:'主助手核对已返回的真实审阅，逐项记录采纳或拒绝理由和未解项。必须实际读取当前文件；版本不符拒绝验收。',list_files:'读取当前项目快照的文件树和哈希。',read_file:'读取快照中的 UTF-8 文本或二进制元数据。必须使用返回的 hash 提出修改。',search_files:'在当前项目只读快照中搜索文本；最多 100 条结果。',read_diagnostics:'读取当前目标的构建状态和诊断；需要具体日志时显式设 includeLog:true。旧诊断仅作线索。',reference_index:'从当前只读快照解析引用条目与标签，不能证明目标已引入。',verify_reference:'向 Crossref 或 arXiv 核实 DOI/编号/标题；网络失败仅表示未核实。',inspect_pdf:'检查已成功构建 PDF 的页数尺寸元数据，不等于视觉验收。',propose_changes:'提出可审阅增量建议，不修改主稿。局部文字优先 kind=patch,path,oldText,newText（唯一原文，程序绑定冻结快照哈希）；换图优先单条 kind=replace_figure,figure（编号）,attachmentId，程序保留原环境、图注、标签和其他正文。素材重命名只需 kind=move,from,to，不必手写hash，程序从本轮冻结快照绑定并同步引用；不能通过改后缀转换编码。插图用 kind=attachment、attachmentId、path、expectedHash（新文件为 null）复制本会话附件原件；与图环境和图注的 write 操作同批提交。移动支持二进制；删除须后续明确确认。',apply_changes:'由主助手单写入者应用已有 ChangeSet；服务端执行哈希、范围与编辑器检查。',compile:'显式编译当前目标，并校验冻结源码指纹与 PDF；最多配置的修复轮数。',delegate:'将独立工作交给已配置专业角色。子角色只读同一快照并提出 ChangeSet，不可写入或再次委派。'};
+const descriptions:Record<AgentToolId,string>={accept_review:'主助手核对已返回的真实审阅，逐项记录采纳或拒绝理由和未解项。必须实际读取当前文件；版本不符拒绝验收。',list_files:'读取当前项目快照的文件树和哈希。',read_file:'读取快照中的 UTF-8 文本或二进制元数据。必须使用返回的 hash 提出修改。',search_files:'在当前项目只读快照中搜索文本；最多 100 条结果。',read_diagnostics:'读取当前目标的构建状态和诊断；需要具体日志时显式设 includeLog:true。旧诊断仅作线索。',reference_index:'从当前只读快照解析引用条目与标签，不能证明目标已引入。',verify_reference:'向 Crossref 或 arXiv 核实 DOI/编号/标题；网络失败仅表示未核实。',query_topic_library:'按批注优先（重点文献、文献卡笔记、摘录与事实计数）检索当前论文关联研究课题的文献库。',read_paper_evidence:'读取关联课题内某篇文献的已核验事实、文献卡笔记、阅读摘录和带页码的 PDF 原文片段；证据不足时必须明确拒答。',fetch_verified_bib:'从工作区文献库或 OpenAlex/Crossref/arXiv/DBLP 确定性拉取原样 BibTeX 与引用键，严禁凭记忆编造引用。',inspect_pdf:'检查已成功构建 PDF 的页数尺寸元数据，不等于视觉验收。',propose_changes:'提出可审阅增量建议，不修改主稿。局部文字优先 kind=patch,path,oldText,newText（唯一原文，程序绑定冻结快照哈希）；换图优先单条 kind=replace_figure,figure（编号）,attachmentId，程序保留原环境、图注、标签和其他正文。素材重命名只需 kind=move,from,to，不必手写hash，程序从本轮冻结快照绑定并同步引用；不能通过改后缀转换编码。插图用 kind=attachment、attachmentId、path、expectedHash（新文件为 null）复制本会话附件原件；与图环境和图注的 write 操作同批提交。移动支持二进制；删除须后续明确确认。',apply_changes:'由主助手单写入者应用已有 ChangeSet；服务端执行哈希、范围与编辑器检查。',compile:'显式编译当前目标，并校验冻结源码指纹与 PDF；最多配置的修复轮数。',delegate:'将独立工作交给已配置专业角色。子角色只读同一快照并提出 ChangeSet，不可写入或再次委派。'};
 export interface AgentToolContext {
- run:AgentRun;role:AgentDefinition;agentId:string;isCoordinator:boolean;snapshot:ProjectSnapshot;readSet:Record<string,string|null>;signal:AbortSignal;builds:BuildService;referenceFetch?:typeof fetch;targetMain?:string;attachmentIds?:readonly string[];attachmentMetadata?:{id:string;mimeType:string}[];
+ run:AgentRun;role:AgentDefinition;agentId:string;isCoordinator:boolean;snapshot:ProjectSnapshot;readSet:Record<string,string|null>;signal:AbortSignal;builds:BuildService;referenceFetch?:typeof fetch;workspaceBridge?:AgentWorkspaceBridge;targetMain?:string;attachmentIds?:readonly string[];attachmentMetadata?:{id:string;mimeType:string}[];
  propose(description:string,operations:ChangeOperation[],readSet:Record<string,string|null>,target?:AgentEditTarget):Promise<ChangeSet>;
  acceptReview?(childId:string,disposition:string,unresolved:string[]):Promise<unknown>;
  apply(id:string):Promise<unknown>;compile():Promise<Build>;delegate(roleId:string,task:string,rework?:boolean):Promise<unknown>;
@@ -53,7 +57,10 @@ export function availableTools(context:Pick<AgentToolContext,'role'|'isCoordinat
  const focused=new Set<AgentToolId>(['list_files','read_file','search_files','read_diagnostics','propose_changes','apply_changes','compile','inspect_pdf']);
  if(requiredCollaboration(context.run.input ?? '').length){focused.add('delegate');focused.add('accept_review');}
  const writeOnly=new Set<AgentToolId>(['apply_changes','compile','delegate','accept_review']);
- return context.role.tools.filter(id =>
+ const granted=new Set<AgentToolId>(context.role.tools);
+ // Existing persisted research/writing roles that already include verify_reference inherit the read-only library bridge tools.
+ if(granted.has('verify_reference')&&['coordinator','writer','reviewer','references'].includes(context.role.id)){granted.add('query_topic_library');granted.add('read_paper_evidence');granted.add('fetch_verified_bib');}
+ return [...granted].filter(id =>
   id in schemas &&
   (!contract || contract.kind !== 'focused' || focused.has(id)) &&
   (!contract || contract.verification === 'compile' || !['compile', 'inspect_pdf'].includes(id)) &&
@@ -87,6 +94,9 @@ export async function executeAgentTool(context:AgentToolContext,name:string,inpu
    if(replaced)return{...summary,requestedBuildUnavailable:replaced,note:`构建 ${replaced} 已不存在，以下是当前目标最近一次构建；不要再用该编号重试。`,...(args.includeLog?{log:log.slice(-12000),logTruncated:log.length>12000}:{logAvailable:!!log})};
 return{...summary,...(args.includeLog?{log:log.slice(-12000),logTruncated:log.length>12000}:{logAvailable:!!log,logHint:'需要具体编译日志时，使用 includeLog:true。'})};}
   case'verify_reference':return verifyReference(args,context.signal,context.referenceFetch);
+  case'query_topic_library':return queryTopicLibrary(context.workspaceBridge||{workspaceRoot:''},context.run.projectId,args);
+  case'read_paper_evidence':return readPaperEvidence(context.workspaceBridge||{workspaceRoot:''},context.run.projectId,args as {resourceId:string;query?:string;page?:number});
+  case'fetch_verified_bib':return fetchVerifiedBib(context.workspaceBridge||{workspaceRoot:''},context.run.projectId,args,context.signal,context.referenceFetch);
   case'inspect_pdf':return inspectBuildPdf(context.run.projectId,context.run.targetId,context.builds,args.buildId,context.signal);
   case'propose_changes':{
    const replacement=args.operations.find((op:any)=>op.kind==='replace_figure'),objective=writingObjective(context.run.input);

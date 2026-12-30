@@ -1,9 +1,31 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {buildConferenceEntries, normaliseWatchPreferences, safeConferenceUrl} from '../src/academic/conferenceWatch.ts';
+import {buildConferenceEntries, buildWritingEntries, normaliseWatchPreferences, safeConferenceUrl} from '../src/academic/conferenceWatch.ts';
 import type {ConferenceEdition} from '../shared/conference-types.ts';
 
 const now=Date.parse('2026-10-24T00:00:00Z');
+test('writing reuses upcoming targets, groups identical rounds and respects overview pins',()=>{
+ const target=edition('Main','A',4),pin=edition('Pinned','C',2),other=edition('Unrelated','B',1);
+ const prefs=normaliseWatchPreferences({ranks:[],pinned:[{id:'Pinned',label:'Pinned'}]});
+ const paper={id:'one',venue:'Main 2027',deadlineAt:target.rounds[0].deadlineAt,deadlineTimezone:'Etc/GMT+12'};
+ const entries=buildWritingEntries([other,pin,target],prefs,now,[paper,{id:'two',venue:'Main 2027'},
+  {id:'old',venue:'Unrelated 2027',archived:true},{id:'gone',venue:'Unrelated 2027',trashed:true},
+  {id:'done',venue:'Unrelated 2027',stage:'published'}]);
+ assert.deepEqual(entries.map(e=>e.edition.id),['Main','Pinned']);
+ assert.deepEqual(entries[0].submissionPaperIds,['one','two']);
+ assert.equal(entries[0].round.label,'第 1 轮');
+ assert.equal(buildWritingEntries([],prefs,now,[paper])[0].round.deadlineAt,paper.deadlineAt);
+ assert.equal(buildWritingEntries([target],prefs,now+5*86400000,[paper]).length,0);
+});
+test('writing keeps exact project times separate and never guesses a multi-round deadline',()=>{
+ const main=edition('Multi','A',4),second=edition('Another','A',8).rounds[0];
+ main.rounds.push({...second,id:'Multi:r2',label:'第 2 轮'});
+ const paper={id:'early',venue:'Multi 2027',deadlineAt:main.rounds[0].deadlineAt,deadlineTimezone:'Etc/GMT+12'};
+ const entries=buildWritingEntries([main],normaliseWatchPreferences(null),now,[
+   {...paper,id:'late',deadlineAt:second.deadlineAt},paper,{id:'uncertain',venue:paper.venue},
+   {...paper,id:'undated',deadlineAt:undefined,deadline:'2027-01-02'}]);
+ assert.deepEqual(entries.map(e=>[e.round.label,e.submissionPaperIds]),[['第 1 轮',['early']],['第 2 轮',['late']]]);
+});
 function edition(id:string,ccf:string,days:number,abstractDays?:number):ConferenceEdition{return{id,title:id,description:'',year:2027,ccf,officialUrl:'https://example.org/'+id,rounds:[{id:id+':r1',label:'第 1 轮',rawDeadline:'published',deadlineAt:new Date(now+days*86400000).toISOString(),deadlineTimezone:'Etc/GMT+12',sourceTimezone:'AoE',notes:[],...(abstractDays===undefined?{}:{rawAbstractDeadline:'published',abstractDeadlineAt:new Date(now+abstractDays*86400000).toISOString()})}]};}
 test('all future body deadlines are shown, including closed abstracts; missing and expired bodies are excluded',()=>{
  const later=edition('later','A',5),early=edition('early','B',1),closed=edition('closed','A',2,-1),tbd=edition('tbd','C',3);

@@ -18,11 +18,17 @@
 .markdown-paragraph,
 .markdown-list-item,
 #root .academic-app :is(
-  .topic-question, .topic-basis, .topic-card > p, .topic-card-idea,
-  .entry-field > p, .research-log p, .research-guidance p, .research-claim,
-  .reading-note-card blockquote, .reading-note-translation, .reading-note-comment,
-  .lit-directions p, .lit-analysis blockquote, .lit-answer > div,
-  .research-map p, .academic-search-results p
+  .topic-question,
+  .topic-basis,
+  .entry-field > p,
+  .research-log p,
+  .reading-note-card blockquote,
+  .reading-note-translation,
+  .reading-note-comment,
+  .lit-directions p,
+  .lit-analysis blockquote,
+  .lit-answer > div,
+  .research-map p
 ) {
   text-align: justify;
   text-align-last: start;
@@ -41,8 +47,11 @@
 #root .academic-app .cm-editor { font-size: 13px; }
 #root .academic-app .cm-content { line-height: 1.7; }
 
-/* ---------- Shell: sidebar (Warm Linen Parchment with Tactile Keycap Active State) ---------- */
+/* Workspace navigation */
 #root .academic-app .academic-sidebar {
+  display: flex;
+  flex-direction: column;
+  flex: none;
   background: var(--bg-sidebar);
   border-right: 1px solid var(--border-default);
   padding: 20px 14px 16px;
@@ -51,14 +60,16 @@
   scrollbar-width: thin;
 }
 #root .academic-app .academic-sidebar > :not(nav) { flex-shrink: 0; }
-#root .academic-app .academic-brand { padding: 2px 8px 20px; margin: 0; gap: 11px; }
-#root .academic-app .academic-brand strong { font-family: var(--font-serif); font-size: 18px; font-weight: 600; letter-spacing: -0.02em; color: var(--ep-text); }
+#root .academic-app .academic-brand > span:last-child { display: flex; flex-direction: column; gap: 2px; }
+#root .academic-app .academic-brand { display: flex; align-items: center; padding: 2px 8px 20px; margin: 0; gap: 11px; }
+#root .academic-app .academic-brand strong { line-height: 1.25; font-family: var(--font-serif); font-size: 18px; font-weight: 600; letter-spacing: -0.02em; color: var(--ep-text); }
 #root .academic-app .academic-brand small { font-family: var(--font-sans); font-size: 12px; letter-spacing: 0; color: var(--ep-text-3); }
-#root .academic-app .academic-brand-symbol { width: 32px; height: 32px; border-radius: 7px; background: var(--ep-accent); color: #fff; border: 1px solid rgba(255, 255, 255, 0.16); }
+#root .academic-app .academic-brand-symbol { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 7px; background: var(--ep-accent); color: #fff; border: 1px solid rgba(255, 255, 255, 0.16); }
 #root .academic-app .academic-nav-label { font-size: 12px; font-weight: 600; letter-spacing: 0.04em; color: var(--ep-text-3); padding: 0 10px; margin: 4px 0 6px; }
-#root .academic-app .academic-sidebar nav { gap: 3px; }
+#root .academic-app .academic-sidebar nav { display: flex; flex-direction: column; gap: 4px; }
 #root .academic-app .academic-sidebar nav a {
-  font-size: 13.5px; font-weight: 500; color: var(--ep-text-2);
+  display: flex; align-items: center; min-height: 38px;
+  font-size: 14px; font-weight: 500; color: var(--ep-text-2);
   padding: 8px 11px; border-radius: var(--ep-radius); border: 1px solid transparent; background: transparent; gap: 10px;
   transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
 }
@@ -72,7 +83,6 @@
   box-shadow: none;
 }
 #root .academic-app .academic-sidebar nav a.active svg { color: var(--ep-accent); }
-#root .academic-app .academic-sidebar nav a.active:before { display: none; }
 #root .academic-app .academic-sidebar nav a small {
   margin-left: auto;
   font-size: 12px;
@@ -91,38 +101,37 @@
 #root .academic-app .academic-sidebar nav a:nth-child(5) { margin-bottom: 12px; position: relative; }
 #root .academic-app .academic-sidebar nav a:nth-child(5):after { content: ""; position: absolute; left: 10px; right: 10px; bottom: -7px; border-bottom: 1px solid var(--border-default); }
 #root .academic-app .academic-sidebar footer { border-top: 1px solid var(--border-default); margin-top: auto; padding-top: 12px; }
-#root .academic-app .academic-sidebar footer button { font-size: 13px; color: var(--ep-text-2); border-radius: var(--ep-radius); padding: 7px 10px; }
+#root .academic-app .academic-sidebar footer > div { display: flex; align-items: center; gap: 7px; margin: 16px 10px 0; color: var(--text-muted); font-size: 12px; }
+#root .academic-app .academic-sidebar footer > div svg { margin-left: auto; }
+#root .academic-app .academic-sidebar i { width: 6px; height: 6px; background: var(--ok); border-radius: 50%; }
+#root .academic-app .academic-sidebar i.offline { background: var(--warn); }
+#root .academic-app .academic-sidebar footer button { display: flex; align-items: center; width: 100%; gap: 10px; font-size: 13px; color: var(--ep-text-2); border-radius: var(--ep-radius); padding: 7px 10px; }
 #root .academic-app .academic-sidebar footer button:hover { background: var(--ep-surface-3); color: var(--ep-text); }
 
 /* ---------- Shell: top bar & page ---------- */
-#root .academic-app .academic-main { background: var(--ep-bg); }
+#root .academic-app .academic-main { display: flex; flex-direction: column; flex: 1; min-width: 0; overflow: hidden; background: var(--ep-bg); }
 #root .academic-app .academic-global-header {
-  background: rgba(250, 249, 245, 0.94);
-  backdrop-filter: blur(8px);
+  display: flex; align-items: center; flex: none;
+  background: var(--bg-canvas);
   border-bottom: 1px solid var(--ep-border);
-  height: 52px; min-height: 52px; padding: 0 36px; color: var(--ep-text-2); font-size: 13px; gap: 14px;
+  min-height: 52px; padding: 0 max(clamp(16px, 3vw, 42px), (100% - 1280px) / 2); color: var(--ep-text-2); font-size: 13px; gap: 14px;
 }
-#root .academic-app .academic-location { flex: 1 1 auto; min-width: 0; overflow: hidden; display: flex; align-items: center; gap: 6px; }
+#root .academic-app .academic-location { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 6px; }
 #root .academic-app .academic-location > button { flex: none; }
-#root .academic-app .academic-location .academic-breadcrumb { display: flex; align-items: center; min-width: 0; overflow: hidden; }
+#root .academic-app .academic-location .academic-breadcrumb { display: flex; align-items: center; min-width: 0; gap: 8px; }
+#root .academic-app .academic-location > strong { white-space: nowrap; color: var(--text-primary); font-weight: 600; }
+#root .academic-app .academic-location .academic-breadcrumb button { white-space: nowrap; padding: 4px 0; }
 #root .academic-app .academic-nav-backdrop { display: none; }
 #root .academic-app .academic-route-loading { display: flex; align-items: flex-start; gap: 8px; margin: 0 auto; color: var(--ep-text-2); }
 #root .academic-app .academic-breadcrumb { font-size: 13px; color: var(--ep-text-3); }
 #root .academic-app .academic-breadcrumb button { color: var(--ep-text-3); }
 #root .academic-app .academic-breadcrumb button:hover { color: var(--ep-text); }
 #root .academic-app .academic-breadcrumb strong { color: var(--ep-text); font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#root .academic-app .academic-global-header form {
-  background: var(--ep-surface); border: 1px solid var(--border-default); border-radius: var(--ep-radius);
-  height: 34px; box-shadow: none; flex: 0 1 270px; width: 270px; min-width: 140px; padding: 0 10px;
-}
-#root .academic-app .academic-global-header form:focus-within { border-color: var(--ep-accent); box-shadow: var(--ep-ring); }
 #root .academic-app :is(
-  .academic-global-header form input,
   .reference-search input,
   .reading-notes-search input,
   .paper-list-v2 .library-search input,
-  .excerpt-picker-search input,
-  .academic-search input
+  .excerpt-picker-search input
 ) {
   font-size: 13px;
   flex: 1 1 auto;
@@ -138,30 +147,19 @@
   border: 0;
   border-radius: 0;
 }
+#root .academic-app .research-scope-control { display: flex; align-items: center; gap: 6px; min-width: 0; }
+#root .academic-app .research-scope-control label { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 13px; white-space: nowrap; }
+#root .academic-app .research-scope-control select { min-width: 0; max-width: min(230px, 22vw); height: 32px; padding: 0 24px 0 10px; font-size: 13px; text-overflow: ellipsis; }
+#root .academic-app .research-scope-control .academic-icon { width: 32px; height: 32px; flex: none; }
+#root .academic-app .academic-editor-header .academic-paper-to-ppt { display: flex; flex: none; align-items: center; gap: 6px; min-height: 32px; border-radius: var(--radius-md); font-size: 13px; color: var(--accent); white-space: nowrap; }
+#root .academic-app .academic-paper-to-ppt:hover { background: var(--accent-tint); }
 #root .academic-app .academic-global-header kbd { font-size: 12px; color: var(--ep-text-3); background: var(--bg-sidebar); border: 1px solid var(--ep-border); border-radius: 4px; padding: 0 5px; flex-shrink: 0; }
-#root .academic-app .academic-global-header select,
-#root .academic-app .research-scope-bar select,
-#root .academic-app .research-context select {
-  height: 32px; border: 1px solid var(--border-default); border-radius: var(--ep-radius-sm); background-color: var(--ep-surface); color: var(--ep-text); font-size: 13px;
-}
-@media (max-width: 1120px) {
-  #root .academic-app .academic-global-header form { flex: 0 1 210px; width: 210px; min-width: 120px; }
-  #root .academic-app .academic-global-header:has(.research-scope-control) form { min-width: 0; width: 165px; flex: 0 1 165px; }
-  #root .academic-app .academic-global-header:has(.research-scope-control) form input { min-width: 0; width: 100%; }
-}
-@media (max-width: 900px) {
-  #root .academic-app .academic-global-header form kbd { display: none; }
-}
-@media (max-width: 760px) {
-  #root .academic-app .academic-global-header:has(.research-scope-control) { height: auto; min-height: 68px; }
-}
-
 #root .academic-app .academic-page {
   background: transparent;
   max-width: 1240px; margin: 0 auto; width: 100%;
   padding: 28px 36px 52px;
 }
-#root .academic-app :is(.academic-page-heading, .academic-home-intro) {
+#root .academic-app .academic-page-heading {
   margin-bottom: 20px;
   padding: 0 0 14px;
   border: 0;
@@ -169,7 +167,7 @@
   background: transparent;
   align-items: flex-end;
 }
-#root .academic-app :is(.academic-page-heading h1, .academic-home-intro h1) {
+#root .academic-app .academic-page-heading h1 {
   font-family: var(--font-serif);
   font-size: 27px;
   font-weight: 600;
@@ -187,8 +185,7 @@
   line-height: 1.3;
   margin: 0;
 }
-#root .academic-app :is(.academic-page-heading p, .academic-home-intro > div > p) { display: block; font-size: 13.5px; color: var(--ep-text-2); margin: 6px 0 0; line-height: 1.6; }
-#root .academic-app .academic-eyebrow { display: none; }
+#root .academic-app .academic-page-heading p { display: block; font-size: 13.5px; color: var(--ep-text-2); margin: 6px 0 0; line-height: 1.6; }
 
 /* ---------- Primitives ---------- */
 #root .academic-app :is(.academic-primary, .library-new-button, .compile-button, .button.primary) {
@@ -205,12 +202,10 @@
 #root .academic-app :is(button, a, input, select, textarea):focus-visible { outline: 2px solid var(--ep-accent); outline-offset: 1px; box-shadow: var(--ep-ring); }
 #root .academic-app :is(input[type=text], input[type=search], input:not([type]), select, textarea) { border-color: var(--ep-border-strong); border-radius: var(--ep-radius-sm); }
 #root .academic-app :is(
-  .academic-global-header form,
   .reference-search,
   .reading-notes-search,
   .paper-list-v2 .library-search,
-  .excerpt-picker-search,
-  .academic-search
+  .excerpt-picker-search
 ) input {
   border: 0;
   background: transparent;
@@ -219,433 +214,35 @@
   outline: none;
 }
 #root .academic-app :is(
-  .academic-global-header form,
   .reference-search,
   .reading-notes-search,
   .paper-list-v2 .library-search,
-  .excerpt-picker-search,
-  .academic-search
+  .excerpt-picker-search
 ) input:focus-visible {
   outline: none;
   box-shadow: none;
 }
 
 /* Sheets: white on warm paper, 1px hairline border only (never ghost-card border + shadow). */
-#root .academic-app :is(.academic-topic-detail, .topic-literature, .work-calendar, .daily-report, .research-record, .research-record-empty, .academic-empty, .library-main, .project-library .library-list, .settings-card, .snapshot-card, .template-gallery-card, .academic-file-browser) {
+#root .academic-app :is(.topic-workspace-page .topic-literature, .work-calendar, .daily-report, .research-record-empty, .academic-empty, .settings-card, .snapshot-card, .academic-file-browser) {
   background: var(--ep-surface); border: 1px solid var(--ep-border); border-radius: var(--ep-radius-lg); box-shadow: none;
 }
 
 /* Tabs: underline style everywhere. */
-#root .academic-app :is(.academic-tabs, .topic-workspace-tabs) { border-bottom: 1px solid var(--ep-border); gap: 20px; }
-#root .academic-app :is(.academic-tabs button, .topic-workspace-tabs button) { background: transparent; border: 0; border-bottom: 2px solid transparent; border-radius: 0; padding: 8px 0; color: var(--ep-text-2); font-size: 13.5px; box-shadow: none; transition: color 140ms ease, border-color 140ms ease; }
-#root .academic-app :is(.academic-tabs button, .topic-workspace-tabs button):hover { color: var(--ep-text); }
-#root .academic-app :is(.academic-tabs button[aria-selected=true], .academic-tabs button.active, .topic-workspace-tabs button.active, .topic-workspace-tabs button[aria-selected=true]) { color: var(--ep-text); border-bottom-color: var(--ep-accent); font-weight: 600; background: transparent; }
+#root .academic-app .academic-tabs { border-bottom: 1px solid var(--ep-border); gap: 20px; }
+#root .academic-app .academic-tabs button { background: transparent; border: 0; border-bottom: 2px solid transparent; border-radius: 0; padding: 8px 0; color: var(--ep-text-2); font-size: 13.5px; box-shadow: none; transition: color 140ms ease, border-color 140ms ease; }
+#root .academic-app .academic-tabs button:hover { color: var(--ep-text); }
+#root .academic-app :is(.academic-tabs button[aria-selected=true], .academic-tabs button.active) { color: var(--ep-text); border-bottom-color: var(--ep-accent); font-weight: 600; background: transparent; }
 
 /* Section titles */
 #root .academic-app .academic-section-title h2 { font-family: var(--font-sans); font-size: 15px; font-weight: 650; color: var(--ep-text); letter-spacing: -0.01em; }
 #root .academic-app .academic-section-title button { color: var(--ep-accent-text); font-size: 12.5px; font-weight: 550; }
 #root .academic-app .academic-section-title button:hover { color: var(--ep-accent-hover); text-decoration: underline; text-underline-offset: 3px; }
 
-/* ---------- Research overview (Archival Editorial Instrument) ---------- */
-#root .academic-app .research-launch {
-  max-width: 1320px;
-  container: research-overview / inline-size;
-}
-#root .academic-app .research-launch .academic-home-intro {
-  flex-direction: row;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 8px 16px;
-  margin-bottom: 18px;
-  padding-bottom: 14px;
-  border-bottom: 1px solid var(--ep-border);
-  animation: none;
-}
-#root .academic-app .research-launch .academic-home-intro h1 {
-  margin: 0;
-  font-family: var(--font-serif);
-  font-size: 27px;
-  line-height: 1.25;
-  font-weight: 600;
-  letter-spacing: -0.02em;
-}
-#root .academic-app .research-launch time { font-variant-numeric: tabular-nums; }
-#root .academic-app .research-launch .academic-home-intro time {
-  color: var(--ep-text-2);
-  font-size: 12.5px;
-  font-weight: 500;
-  background: var(--bg-sidebar);
-  border: 1px solid var(--ep-border);
-  padding: 4px 12px;
-  border-radius: 999px;
-}
-#root .academic-app .today-resume {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  align-items: center;
-  gap: 14px;
-  padding: 10px 16px;
-  margin-bottom: 22px;
-  background: var(--ep-surface);
-  border: 1px solid var(--border-default);
-  border-radius: var(--ep-radius-lg);
-  box-shadow: none;
-}
-#root .academic-app .home-resume-label {
-  color: var(--ep-accent-text);
-  background: var(--ep-accent-soft);
-  border: 1px solid var(--ep-accent-soft-2);
-  padding: 3px 10px;
-  border-radius: var(--ep-radius-sm);
-  font-size: 12px;
-  font-weight: 600;
-  white-space: nowrap;
-}
-#root .academic-app .home-resume-open {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  align-items: center;
-  width: 100%;
-  min-width: 0;
-  min-height: 40px;
-  gap: 10px;
-  padding: 4px 8px;
-  text-align: start;
-  border-radius: var(--ep-radius);
-  transition: background-color 140ms ease;
-}
-#root .academic-app .home-resume-open > svg { color: var(--ep-accent); flex-shrink: 0; }
-#root .academic-app .today-resume-detail {
-  display: flex;
-  align-items: baseline;
-  min-width: 0;
-  gap: 10px;
-}
-#root .academic-app .today-resume-detail :is(strong, small) {
-  min-width: 0;
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-#root .academic-app .today-resume-detail strong { font-size: 15px; font-weight: 620; line-height: 1.45; color: var(--ep-text); }
-#root .academic-app .today-resume-detail small { color: var(--ep-text-3); font-size: 12.5px; }
-#root .academic-app .home-resume-action {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  background: var(--ep-accent);
-  color: #ffffff;
-  padding: 5px 12px;
-  border-radius: var(--ep-radius-sm);
-  font-size: 12.5px;
-  font-weight: 600;
-  white-space: nowrap;
-  transition: background-color 140ms ease;
-}
-#root .academic-app .home-resume-open:hover { background: var(--ep-surface-2); }
-#root .academic-app .home-resume-open:hover .home-resume-action { background: var(--ep-accent-hover); }
-
-#root .academic-app .research-overview-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1.56fr) minmax(260px, 1fr);
-  margin-top: 0;
-  gap: 24px;
-  min-width: 0;
-  align-items: start;
-}
-#root .academic-app :is(.research-projects, .research-reference-column) {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  min-width: 0;
-  max-width: 100%;
-  align-content: start;
-}
-#root .academic-app :is(
-  .research-projects > *,
-  .research-reference-column > *,
-  .home-recent-progress,
-  .research-recent-logs,
-  .research-recent-logs button,
-  .research-project-list,
-  .research-project-list > li,
-  .research-project-list article
-) {
-  min-width: 0;
-  max-width: 100%;
-}
-#root .academic-app .research-reference-column { gap: 16px; }
-#root .academic-app .research-projects .academic-section-title {
-  min-height: 30px;
-  margin: 0 0 10px;
-  padding: 0 2px;
-  border-bottom: 0;
-}
-#root .academic-app .research-projects .academic-section-title h2 {
-  margin: 0;
-  font-size: 15.5px;
-  font-weight: 650;
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-}
-#root .academic-app .research-projects .academic-section-title h2 > span {
-  font-family: var(--font-sans);
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--ep-text-2);
-  background: var(--bg-sidebar);
-  border: 1px solid var(--ep-border);
-  border-radius: 999px;
-  padding: 1px 8px;
-}
-#root .academic-app .research-overview-grid .academic-section-title button { flex: none; }
-#root .academic-app .research-reference-column > :is(.research-today, .continue-reading, .research-writing-recent) {
-  margin: 0;
-  padding: 16px 18px;
-  background: var(--ep-surface);
-  border: 1px solid var(--ep-border);
-  border-radius: var(--ep-radius-lg);
-  box-shadow: none;
-}
-#root .academic-app .research-reference-column .academic-section-title {
-  min-height: 0;
-  margin: 0 0 10px;
-  padding: 0 0 10px;
-  border-bottom: 1px solid var(--ep-border);
-}
-#root .academic-app .research-reference-column .academic-section-title h2 {
-  margin: 0;
-  font-size: 14.5px;
-  font-weight: 650;
-}
-#root .academic-app .research-reference-column .research-quiet-message { margin: 8px 0 0; font-size: 13px; color: var(--ep-text-3); }
-#root .academic-app :is(.research-project-list, .research-recent-logs) {
-  gap: 0;
-  margin: 0;
-  padding: 0;
-  background: var(--ep-surface);
-  border: 1px solid var(--ep-border);
-  border-radius: var(--ep-radius-lg);
-  box-shadow: none;
-  list-style: none;
-  overflow: hidden;
-}
-#root .academic-app .research-project-list > li + li,
-#root .academic-app :is(.research-recent-logs button + button, .research-writing-recent .academic-recent-item + .academic-recent-item) {
-  border-top: 1px solid var(--ep-border);
-}
-#root .academic-app .research-project-list article {
-  min-width: 0;
-  padding: 16px 20px;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  transition: background-color 140ms ease;
-}
-#root .academic-app .research-project-list article:hover {
-  background: #faf8f3;
-}
-#root .academic-app .research-project-list :is(header, footer) { flex-wrap: wrap; gap: 6px 12px; }
-#root .academic-app .research-project-list h3 {
-  min-width: 0;
-  flex: 1 1 200px;
-  margin: 0;
-}
-#root .academic-app .research-project-list .home-topic-title {
-  padding: 0;
-  color: var(--ep-text);
-  font-size: 16px;
-  font-weight: 640;
-  text-align: start;
-  overflow-wrap: anywhere;
-}
-#root .academic-app .research-project-list .home-topic-title:hover { color: var(--ep-accent-text); }
-#root .academic-app .research-project-list .research-stage {
-  padding: 2px 9px;
-  background: var(--bg-sidebar);
-  border: 1px solid var(--border-default);
-  border-radius: var(--ep-radius-sm);
-  color: var(--ep-text-2);
-  font-size: 12px;
-  font-weight: 550;
-  white-space: nowrap;
-}
-#root .academic-app .research-project-list .home-topic-context {
-  max-width: 72ch;
-  margin: 8px 0 0;
-  font-size: 13.5px;
-  line-height: 1.65;
-  color: var(--ep-text-2);
-}
-#root .academic-app .home-topic-context strong {
-  display: inline-block;
-  margin-inline-end: 8px;
-  padding: 1px 7px;
-  border-radius: var(--ep-radius-sm);
-  background: var(--ep-accent-soft);
-  color: var(--ep-accent-text);
-  font-size: 12px;
-  font-weight: 600;
-}
-#root .academic-app .research-project-list footer {
-  margin-top: 10px;
-  padding-top: 10px;
-  border-top: 1px dashed var(--ep-border);
-}
-#root .academic-app .research-project-list footer small { color: var(--ep-text-3); font-size: 12px; }
-#root .academic-app .research-project-list footer button {
-  font-size: 12.5px;
-  font-weight: 600;
-  color: var(--ep-accent-text);
-}
-#root .academic-app .research-project-list footer button:hover {
-  color: var(--ep-accent-hover);
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
-#root .academic-app .research-launch .research-start {
-  justify-content: space-between;
-  padding: 18px 20px;
-  background: var(--ep-surface);
-  border: 1px solid var(--ep-border);
-  border-radius: var(--ep-radius-lg);
-}
-#root .academic-app .research-launch .research-start h3 { font-size: 14px; margin: 0; }
-#root .academic-app .home-recent-progress { margin-top: 22px; }
-#root .academic-app .research-recent-logs button {
-  padding: 12px 18px;
-  border-radius: 0;
-  border-top: 0;
-  background: transparent;
-  transition: background-color 140ms ease;
-}
-#root .academic-app .research-recent-logs button:hover { background: #faf8f3; }
-#root .academic-app .research-recent-logs button > span {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--ep-text-2);
-}
-#root .academic-app .research-recent-logs button > span time {
-  font-weight: 500;
-  color: var(--ep-text-3);
-}
-#root .academic-app .research-recent-logs p {
-  font-size: 13.5px;
-  line-height: 1.55;
-  color: var(--ep-text);
-  margin: 4px 0 0;
-  min-width: 0;
-  max-width: 100%;
-  overflow: hidden;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-#root .academic-app .research-recent-logs button:hover p,
-#root .academic-app .research-writing-recent .academic-recent-item:hover strong { color: var(--ep-accent-text); }
-#root .academic-app .research-writing-recent .academic-recent-item {
-  border: 0;
-  border-radius: 0;
-  padding: 10px 0;
-  gap: 10px;
-  background: transparent;
-  box-shadow: none;
-}
-#root .academic-app .research-writing-recent .academic-recent-item:last-child { padding-bottom: 2px; }
-#root .academic-app .research-writing-recent .academic-recent-item > svg { color: var(--ep-accent); flex-shrink: 0; }
-#root .academic-app .research-writing-recent .academic-recent-item strong { font-size: 13.5px; font-weight: 600; }
-#root .academic-app .research-writing-recent .academic-recent-item small { margin-top: 3px; font-size: 12px; }
-#root .academic-app .research-today h3 {
-  margin: 6px 0 4px;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--ep-text-2);
-}
-#root .academic-app .home-agenda > section {
-  padding: 0;
-  border: 0;
-}
-#root .academic-app .home-agenda > section + section { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--ep-border); }
-#root .academic-app .home-agenda ul { display: block; list-style: none; margin: 0; padding: 0; }
-#root .academic-app .home-agenda li + li { margin: 0; border-top: 1px solid var(--ep-border); }
-#root .academic-app .home-agenda li button {
-  display: flex;
-  align-items: center;
-  width: 100%;
-  gap: 9px;
-  padding: 8px 0;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  text-align: start;
-  overflow-wrap: anywhere;
-}
-#root .academic-app .home-agenda li button > span:not(.today-task-dot) { flex: 1; min-width: 0; }
-#root .academic-app .home-agenda li button > svg { flex: none; color: var(--ep-text-3); }
-#root .academic-app .home-agenda button:hover strong { color: var(--ep-accent-text); }
-#root .academic-app .home-agenda :is(strong, small) { display: block; }
-#root .academic-app .home-agenda strong { font-size: 13.5px; font-weight: 560; }
-#root .academic-app .home-agenda :is(small, time) { color: var(--ep-text-3); font-size: 12px; }
-#root .academic-app .today-task-dot {
-  width: 8px;
-  height: 8px;
-  flex: none;
-  align-self: flex-start;
-  margin-top: 6px;
-  border: 1.5px solid var(--ep-accent);
-  border-radius: 50%;
-  background: var(--ep-accent-soft);
-}
-#root .academic-app .home-agenda .today-deadlines button { display: grid; gap: 2px; }
-#root .academic-app .home-agenda :is(.today-more, a) {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  color: var(--ep-accent-text);
-  font-size: 12px;
-  font-weight: 550;
-}
-#root .academic-app .research-conferences {
-  margin-top: 24px;
-  padding: 0 18px;
-  background: var(--ep-surface);
-  border: 1px solid var(--ep-border);
-  border-radius: var(--ep-radius-lg);
-}
-#root .academic-app .research-conferences > summary {
-  color: var(--ep-text-2);
-  font-size: 13.5px;
-  font-weight: 550;
-  padding: 13px 0;
-}
-
-@container research-overview (max-width: 820px) {
-  #root .academic-app .research-overview-grid { grid-template-columns: minmax(0, 1fr); gap: 20px; }
-  #root .academic-app .today-resume-detail { display: grid; gap: 2px; }
-}
-@media (max-width: 1020px) {
-  #root .academic-app .research-overview-grid { grid-template-columns: minmax(0, 1fr); gap: 20px; }
-}
-@container research-overview (max-width: 520px) {
-  #root .academic-app .today-resume { grid-template-columns: minmax(0, 1fr); gap: 6px; padding: 10px 12px; }
-  #root .academic-app .home-resume-label { justify-self: start; }
-  #root .academic-app .home-resume-open { padding-inline: 2px; }
-  #root .academic-app .research-project-list h3 { flex-basis: 160px; }
-}
-
-/* ---------- Status chips ---------- */
-#root .academic-app :is(.research-stage, .library-stage) { background: var(--ep-surface-2); border: 1px solid var(--ep-border); color: var(--ep-text-2); border-radius: var(--ep-radius-sm); padding: 2px 8px; font-size: 12px; }
-
 /* ---------- Dialogs ---------- */
 #root .academic-app .academic-dialog-backdrop { background: rgba(20, 24, 31, .32); backdrop-filter: blur(2px); }
 #root .academic-app .academic-dialog { border-radius: var(--ep-radius-lg); box-shadow: var(--ep-shadow-pop); border: 1px solid var(--ep-border); }
 
-/* ---------- Header height consistency ---------- */
-#root .academic-app .academic-global-header { min-height: 52px; height: 52px; }
 
 /* ---------- 问题与选题 (topics) ---------- */
 #root .academic-app .academic-page-heading h1 > span {
@@ -662,23 +259,6 @@
   letter-spacing: 0;
   font-variant-numeric: tabular-nums;
 }
-#root .academic-app .topic-workspace-layout { gap: 20px; }
-#root .academic-app .topic-workspace-list .academic-tabs { margin-bottom: 8px; }
-#root .academic-app .topic-workspace-item { border: 1px solid transparent; border-radius: var(--ep-radius); padding: 10px 12px; background: transparent; border-left-width: 1px; }
-#root .academic-app .topic-workspace-item:hover { background: var(--ep-surface-3); }
-#root .academic-app .topic-workspace-item.selected { background: var(--ep-surface); border-color: var(--ep-border); box-shadow: none; color: var(--ep-text); }
-#root .academic-app .topic-workspace-item.selected strong { color: var(--ep-text); }
-#root .academic-app .topic-workspace-item small { color: var(--ep-text-3); }
-#root .academic-app .academic-topic-detail { padding: 20px 22px 16px; }
-#root .academic-app .academic-topic-detail > header h2 { font-size: 20px; font-weight: 650; letter-spacing: -.01em; }
-#root .academic-app .academic-topic-detail .topic-question { color: var(--ep-text-2); font-size: 13.5px; margin: 8px 0 10px; }
-#root .academic-app .academic-topic-detail details { border-top: 1px solid var(--ep-border); padding: 8px 0; }
-#root .academic-app .academic-topic-detail details > summary { font-size: 13px; color: var(--ep-text-2); cursor: pointer; }
-#root .academic-app .academic-topic-detail details > summary:hover { color: var(--ep-text); }
-#root .academic-app .research-related { display: flex; gap: 4px; flex-wrap: wrap; border-top: 1px solid var(--ep-border); padding-top: 12px; margin-top: 4px; }
-#root .academic-app .research-related > button { height: 30px; min-height: 30px; padding: 0 10px; border-radius: var(--ep-radius-sm); font-size: 13px; color: var(--ep-text-2); background: var(--ep-surface-2); border: 1px solid var(--ep-border); box-shadow: none; }
-#root .academic-app .research-related > button:hover { color: var(--ep-text); background: var(--ep-surface-3); }
-#root .academic-app .research-related > button.academic-secondary { background: var(--ep-accent-soft); color: var(--ep-accent-text); border-color: var(--ep-accent-soft-2); font-weight: 600; }
 #root .academic-app .topic-literature { padding: 20px 22px; margin-top: 16px; }
 #root .academic-app .topic-literature > header h3 { font-size: 16px; font-weight: 650; margin: 0; }
 #root .academic-app .topic-literature > header p { color: var(--ep-text-2); font-size: 13px; margin: 2px 0 0; }
@@ -686,21 +266,13 @@
 #root .academic-app .topic-literature-tabs { border-bottom: 1px solid var(--ep-border); gap: 20px; }
 #root .academic-app .topic-literature-tabs button { border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: transparent; color: var(--ep-text-2); padding: 8px 0; font-size: 13.5px; }
 #root .academic-app .topic-literature-tabs button[aria-selected=true], #root .academic-app .topic-literature-tabs button.active { color: var(--ep-text); border-bottom-color: var(--ep-accent); font-weight: 600; }
-#root .academic-app .topic-pdf-drop { min-height: 0; padding: 14px 16px; flex-direction: row; gap: 10px; justify-content: flex-start; text-align: left; border: 1px dashed var(--ep-border-strong); border-radius: var(--ep-radius); background: var(--ep-surface-2); }
-#root .academic-app .topic-pdf-drop code { display: none; }
-#root .academic-app .topic-pdf-drop strong { font-size: 13.5px; font-weight: 600; }
-#root .academic-app .topic-pdf-drop small { color: var(--ep-text-3); font-size: 12px; }
 #root .academic-app .topic-literature-search textarea { min-height: 44px; height: 44px; }
 #root .academic-app .reference-list { border: 1px solid var(--ep-border); border-radius: var(--ep-radius); background: var(--ep-surface); }
 #root .academic-app .reference-rows > a { border-radius: var(--ep-radius-sm); }
 #root .academic-app .reference-rows > a:hover { background: var(--ep-surface-2); }
-#root .academic-app .academic-topic-activity { background: var(--ep-surface); border: 1px solid var(--ep-border); border-radius: var(--ep-radius-lg); box-shadow: none; padding: 16px 20px; margin-top: 16px; }
-#root .academic-app .academic-topic-activity h3 { font-size: 14px; font-weight: 620; color: var(--ep-text); }
-#root .academic-app .academic-topic-activity > div { border-top: 1px solid var(--ep-border); padding: 9px 0; min-height: 0; }
-#root .academic-app .academic-topic-activity > div strong { font-size: 13.5px; font-weight: 500; }
 
 /* ---------- 方案与实验 / 结果与证据 / 工作日历 ---------- */
-#root .academic-app .research-record-empty, #root .academic-app .research-record { background: var(--ep-surface); border: 1px solid var(--ep-border); border-radius: var(--ep-radius-lg); box-shadow: none; }
+#root .academic-app .research-record-empty { background: var(--ep-surface); border: 1px solid var(--ep-border); border-radius: var(--ep-radius-lg); box-shadow: none; }
 #root .academic-app .research-record-empty { padding: 18px 20px; color: var(--ep-text-2); }
 #root .academic-app .academic-page details > summary { color: var(--ep-text-2); font-size: 13.5px; cursor: pointer; }
 #root .academic-app .work-calendar, #root .academic-app .daily-report { overflow: hidden; }
@@ -709,27 +281,12 @@
 #root .academic-app .work-calendar-days > button:hover { background: var(--ep-surface-2); border-color: transparent; }
 #root .academic-app .work-calendar-days > button[aria-pressed=true] { background: var(--ep-accent-soft); border-color: var(--ep-accent-soft-2); color: var(--ep-accent-text); box-shadow: none; }
 #root .academic-app .work-calendar-days small { color: var(--ep-text-3) !important; font-size: 11px; }
-#root .academic-app .work-calendar-days small.calendar-tasks { color: var(--ep-accent) !important; }
 #root .academic-app .daily-report :is(input, textarea) { background: var(--ep-surface-2); border: 1px solid var(--ep-border); border-radius: var(--ep-radius-sm); }
 #root .academic-app .daily-report :is(input, textarea):focus { background: var(--ep-surface); border-color: var(--ep-accent); }
 
 /* ---------- 论文写作 list ---------- */
 #root .academic-app .project-library { background: var(--ep-bg); position: relative; }
-#root .academic-app .library-topbar { position: absolute; top: 10px; right: 24px; z-index: 3; height: auto; padding: 0; border: 0; background: transparent; gap: 4px; }
-#root .academic-app .library-topbar > span { display: none; }
 #root .academic-app .library-layout { height: 100%; }
-#root .academic-app .library-sidebar { background: var(--ep-bg); border-right: 1px solid var(--ep-border); padding: 18px 12px; }
-#root .academic-app .library-sidebar nav > button { border-radius: var(--ep-radius-sm); font-size: 13.5px; height: 34px; min-height: 34px; color: var(--ep-text-2); }
-#root .academic-app .library-sidebar nav > button:hover { background: var(--ep-surface-3); }
-#root .academic-app :is(.library-sidebar nav > button.active, .library-sidebar nav > button.stage-active) { background: var(--ep-surface); color: var(--ep-text); border: 0; box-shadow: inset 0 0 0 1px var(--ep-border); font-weight: 600; }
-#root .academic-app .library-stage-heading { font-size: 11px; color: var(--ep-text-3); letter-spacing: .04em; border-top: 1px solid var(--ep-border); padding-top: 14px; margin-top: 10px; }
-#root .academic-app .library-local-note { color: var(--ep-text-3); font-size: 12px; }
-#root .academic-app .library-main { background: transparent; border: 0; box-shadow: none; border-radius: 0; padding: 28px 36px; }
-#root .academic-app .library-heading h1 { font-size: 22px; font-weight: 650; }
-#root .academic-app .library-projects { background: var(--ep-surface); border: 1px solid var(--ep-border); border-radius: var(--ep-radius-lg); box-shadow: none; overflow: hidden; }
-#root .academic-app .library-project-row { border: 0; border-radius: 0; padding: 14px 18px; background: transparent; box-shadow: none; }
-#root .academic-app .library-project-row + .library-project-row { border-top: 1px solid var(--ep-border); }
-#root .academic-app .library-project-row:hover { background: var(--ep-surface-2); }
 #root .academic-app .library-project-row select { height: 30px; border-radius: var(--ep-radius-sm); border: 1px solid var(--ep-border-strong); background-color: var(--ep-surface); font-size: 12.5px; color: var(--ep-text); }
 
 /* ---------- 汇报演示 ---------- */
@@ -739,7 +296,6 @@
 }
 #root .academic-app .presentations-heading { background: transparent; border: 0; border-bottom: 1px solid var(--ep-border); box-shadow: none; max-width: 1240px; margin: 0 auto 14px; padding: 26px var(--presentation-gutter) 14px; }
 #root .academic-app .presentation-detail .presentations-heading { max-width: none; }
-#root .academic-app .presentation-eyebrow { display: none; }
 #root .academic-app .presentations-heading h1 { font-family: var(--font-serif); font-size: 27px; font-weight: 600; letter-spacing: -0.02em; color: var(--ep-text); margin: 0; }
 #root .academic-app .presentations-heading p { font-size: 13.5px; color: var(--ep-text-2); margin: 6px 0 0; }
 #root .academic-app .presentation-library { background: transparent; max-width: 1240px; margin: 0 auto; padding: 8px var(--presentation-gutter) 48px; }
@@ -748,12 +304,7 @@
 #root .academic-app .presentation-deck-card:hover { background: #faf8f3; border-color: var(--ep-border-strong); box-shadow: none; transform: none; }
 #root .academic-app .presentation-library-label { color: var(--ep-text-3); font-size: 12px; font-weight: 600; }
 
-/* ---------- Papers list fine-tuning ---------- */
-#root .academic-app .library-main { background: var(--ep-bg); }
-#root .academic-app .library-topbar .icon-button { color: var(--ep-text-3); }
-
 /* ---------- Editor: one slim toolbar row + slim issue strip ---------- */
-#root .academic-app .academic-paper-host { container:paper-workspace / inline-size; }
 #root .academic-app .academic-editor-header { height: 44px; min-height: 44px; padding: 0 12px; background: var(--ep-surface); }
 #root .academic-app .focus-toolbar.compact-paper-toolbar { flex-wrap: nowrap; align-items: flex-start; min-height: 44px; height: auto; padding: 6px 10px; gap: 6px; background: var(--ep-surface); border-bottom: 1px solid var(--ep-border); }
 #root .academic-app .writing-toolbar-controls {
@@ -781,9 +332,6 @@
   #root .academic-app .writing-toolbar-controls { gap: 5px 9px; }
   #root .academic-app .writing-toolbar-tools { margin-inline-start: 0; }
 }
-@container paper-workspace (max-width: 520px) {
-  #root .academic-app .writing-toolbar-build { border: 0; padding-inline-start: 0; }
-}
 #root .academic-app .compact-paper-toolbar :is(button, select) { height: 30px; min-height: 30px; font-size: 13px; }
 #root .academic-app .compact-paper-toolbar .focus-tool { padding: 0 8px; border-radius: var(--ep-radius-sm); border: 1px solid transparent; background: transparent; color: var(--ep-text-2); box-shadow: none; white-space: nowrap; }
 #root .academic-app .compact-paper-toolbar .focus-tool:hover { background: var(--ep-surface-2); color: var(--ep-text); }
@@ -791,7 +339,7 @@
 #root .academic-app .compact-paper-toolbar .focus-project strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #root .academic-app .compact-paper-toolbar select { border: 1px solid var(--ep-border); border-radius: var(--ep-radius-sm); background-color: var(--ep-surface); padding: 0 24px 0 8px; color: var(--ep-text); max-width: 130px; }
 #root .academic-app .compact-paper-toolbar .project-stage-select { max-width: 96px; }
-#root .academic-app .compact-paper-toolbar .deadline-countdown { height: 30px; max-width: 150px; padding: 0 8px; border-radius: var(--ep-radius-sm); border: 1px dashed var(--ep-border-strong); background: transparent; overflow: hidden; }
+#root .academic-app .compact-paper-toolbar .deadline-countdown { height: 30px; max-width: 128px; padding: 0 8px; border-radius: var(--ep-radius-sm); border: 1px dashed var(--ep-border-strong); background: transparent; overflow: hidden; }
 #root .academic-app .compact-paper-toolbar .deadline-countdown .deadline-meta { display: none; }
 #root .academic-app .compact-paper-toolbar .deadline-countdown .deadline-time { font-size: 12px; color: var(--ep-text-2); white-space: nowrap; }
 #root .academic-app .compact-paper-toolbar .compile-button { height: 30px; padding: 0 12px; }
@@ -802,32 +350,71 @@
 #root .academic-app .compact-paper-toolbar :is(.writing-translate-button, .ai-toolbar-button) { height: 30px; min-height: 30px; padding: 0 10px; border-radius: var(--ep-radius-sm); font-size: 13px; flex-shrink: 0; }
 #root .academic-app .compact-paper-toolbar .ai-toolbar-button { align-self: center; }
 #root .academic-app .compact-paper-toolbar .ai-toolbar-button.active { background: var(--ep-accent-soft); border-color: var(--ep-accent-soft-2); color: var(--ep-accent-text); }
-#root .academic-app .writing-review-toolbar { min-height: 36px; height: auto; padding: 3px 12px; background: var(--ep-bg); border-bottom: 1px solid var(--ep-border); align-items: center; flex-wrap: wrap; }
-#root .academic-app .writing-issue-strip { min-height: 28px; height: auto; padding: 0; gap: 4px 8px; align-items: center; }
-#root .academic-app .writing-issue-context { font-size: 12px; color: var(--ep-text-2); gap: 6px; }
-#root .academic-app .writing-issue-context > span { font-weight: 600; color: var(--ep-text); }
-#root .academic-app .writing-check-details { font-size: 12px; color: var(--ep-text-3); height: auto; }
-#root .academic-app .writing-issue-filters { gap: 2px; padding: 0; border: 0; background: transparent; min-height: 28px; height: auto; }
-#root .academic-app .writing-issue-filters button { height: 26px; min-height: 26px; padding: 0 8px; font-size: 12px; border-radius: var(--ep-radius-sm); border: 0; background: transparent; color: var(--ep-text-2); box-shadow: none; }
-#root .academic-app .writing-issue-filters button strong { font-size: 12px; margin-left: 4px; }
-#root .academic-app .writing-issue-filters button:hover { background: var(--ep-surface-3); }
-#root .academic-app .writing-issue-filters button[aria-pressed=true], #root .academic-app .writing-issue-filters button.active { background: var(--ep-surface); box-shadow: inset 0 0 0 1px var(--ep-border); color: var(--ep-text); }
-#root .academic-app .writing-pdf-header-slot .pdf-preview-heading { font-size: 12px; color: var(--ep-text-2); }
 #root .academic-app .panel-title { min-height: 34px; height: 34px; padding: 0 10px; font-size: 12.5px; color: var(--ep-text-2); background: var(--ep-surface); border-bottom: 1px solid var(--ep-border); }
-#root .academic-app .pdf-panel, #root .academic-app .preview-panel { background: var(--ep-surface-3); }
-#root .academic-app .pane-resizer { background: var(--ep-border); width: 1px; }
-#root .academic-app .pane-resizer:hover { background: var(--ep-accent); }
+/* Reserve the blue accent for the selected file. */
+#root .academic-app .writing-area .file-panel {
+  background: var(--bg-canvas); border-color: var(--border-subtle);
+}
+#root .academic-app .file-panel .tree-item {
+  color: var(--text-secondary); border: 0; font-size: 12px; height: 29px;
+}
+#root .academic-app .file-panel .tree-item.directory { color: var(--text-primary); font-weight: 550; }
+#root .academic-app .file-panel .tree-item.directory-target { background: transparent; }
+#root .academic-app .file-panel .tree-item:hover { background: var(--bg-subtle); }
+#root .academic-app .file-panel .tree-item.selected {
+  background: var(--accent-tint); color: var(--accent-text); font-weight: 650;
+}
+#root .academic-app .file-panel .tree-item.drop-target { background: var(--accent-tint-strong); }
+#root .academic-app .file-panel :is(.file-tree-location, .file-tree-drop-hint) {
+  color: var(--text-muted); border-color: var(--border-subtle); font-size: 11.5px;
+}
+#root .academic-app .file-tree-location button { color: var(--accent); font-size: 11.5px; }
+#root .academic-app .editor-title > div:first-child > .editor-current-file { font-size: 12px; color: var(--text-primary); }
+#root .academic-app .editor-title > div:first-child > .source-save-state {
+  flex: none; font-size: 11.5px; color: var(--text-muted); font-weight: 400;
+}
+#root .academic-app .editor-title > div:first-child > .source-save-state.pending { color: var(--warn); }
+#root .academic-app .editor-title > div:first-child > .source-save-state.error { color: var(--danger); }
+#root .academic-app .pane-resizer {
+  width: 5px; border: 0; background: var(--ep-border);
+}
+#root .academic-app .pane-resizer::after { content: ""; position: absolute; inset: 0 -3px; }
+#root .academic-app .pane-resizer:is(:hover,:focus-visible) { background: var(--ep-accent); }
+
+/* The preview can be narrow even on a desktop when files or the assistant are open. */
+#root .academic-app .preview-panel { container: pdf-pane / inline-size; }
+#root .academic-app :is(.preview-panel, .writing-right-pane-body .pdf-scroll) { background: var(--bg-subtle); }
+#root .academic-app .writing-area .pdf-scroll { padding-top: 0; }
+#root .academic-app .preview-panel > .pdf-preview-heading {
+  position: relative; z-index: 3; flex: none; height: auto;
+  min-height: 34px; padding: 3px 8px; flex-wrap: wrap; gap: 4px 8px;
+}
+#root .academic-app .pdf-preview-heading > div {
+  flex: 0 1 auto; max-width: 100%; display: flex; align-items: center; gap: 4px;
+  flex-wrap: wrap;
+}
+#root .academic-app .pdf-preview-heading > div:last-child { margin-left: auto; }
+#root .academic-app .pdf-preview-heading .icon-button { min-width: 24px; min-height: 26px; color: var(--text-secondary); }
+#root .academic-app .pdf-preview-heading .icon-button.active { color: var(--accent-text); background: var(--accent-tint); }
+#root .academic-app .pdf-preview-heading .pdf-version-status {
+  font-size: 11.5px; line-height: 22px; color: var(--warn); background: var(--warn-tint);
+}
+#root .academic-app .pdf-preview-heading .pdf-version-status.failed { color: var(--danger); background: var(--danger-tint); }
+#root .academic-app .pdf-preview-heading .pdf-issue-summary { max-width: 100%; }
+@container pdf-pane (max-width: 530px) {
+  #root .academic-app .pdf-preview-heading > div:first-child > svg,
+  #root .academic-app .pdf-heading-label > span,
+  #root .academic-app .pdf-issue-count > span:first-child { display: none; }
+  #root .academic-app .pdf-issue-count .pdf-issue-short { display: inline; }
+  #root .academic-app .pdf-preview-heading > div { gap: 3px; }
+}
 #root .academic-app .ai-panel { background: var(--ep-surface); border-left: 1px solid var(--ep-border); }
-#root .academic-app .compact-paper-toolbar .save-tool > span,
 #root .academic-app .compact-paper-toolbar .writing-translate-button > span { display: none; }
-#root .academic-app .compact-paper-toolbar .save-tool, #root .academic-app .compact-paper-toolbar .writing-translate-button { width: 30px; padding: 0; justify-content: center; }
+#root .academic-app .compact-paper-toolbar .writing-translate-button { width: 30px; padding: 0; justify-content: center; }
+#root .academic-app .compact-paper-toolbar .save-tool > span { display: inline; }
 #root .academic-app .compact-paper-toolbar .focus-compile-state > span { font-size: 12px; }
-#root .academic-app .compact-paper-toolbar .deadline-countdown { max-width: 128px; }
 #root .academic-app .compact-paper-toolbar .focus-target { max-width: 112px; }
 #root .academic-app .compact-paper-toolbar > :not(.writing-toolbar-controls) { flex-shrink: 0; }
-#root .academic-app .writing-review-toolbar .writing-issue-strip { flex-wrap: wrap; flex: 1; min-width: min(300px, 100%); }
-#root .academic-app .writing-issue-filters { flex-wrap: wrap; display: flex; align-items: center; }
-#root .academic-app .writing-issue-filters button { white-space: nowrap; display: inline-flex; align-items: center; }
 /* Compact nav (editor): keep the active pill inside the icon column. */
 #root .academic-app.academic-compact-nav .academic-sidebar nav a { justify-content: center; padding: 8px 0; }
 #root .academic-app.academic-compact-nav .academic-sidebar nav a.active { box-shadow: none; background: var(--ep-accent-soft); }
@@ -839,11 +426,19 @@
 #root .academic-app.academic-compact-nav .academic-sidebar footer button { justify-content: center; padding: 7px 0; }
 #root .academic-app.academic-compact-nav .academic-sidebar footer button span,
 #root .academic-app.academic-compact-nav .academic-sidebar footer > div { display: none; }
-#root .academic-app .writing-issue-context { flex-wrap: wrap; min-width: 0; white-space: nowrap; display: flex; align-items: center; }
-#root .academic-app .writing-check-details { max-width: 190px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #root .academic-app .writing-pane-switch { display: none; }
-
-@container paper-workspace (max-width: 680px) {
+#root .academic-app .writing-desk {
+  container: writing-desk / inline-size; display: flex; flex-direction: column;
+  flex: 1; min-width: 0; min-height: 0;
+}
+#root .academic-app .writing-desk .editor-panel { container: source-pane / inline-size; }
+@container source-pane (max-width: 310px) {
+  #root .academic-app .writing-area .editor-title { flex-wrap: wrap; height: auto; flex: none; padding: 3px 8px; gap: 2px; }
+  #root .academic-app .writing-area .editor-title > div:first-child { flex: 1 0 100%; }
+  #root .academic-app .writing-area .editor-title > div:last-child { margin-left: auto; }
+  #root .academic-app .editor-title > div:first-child > svg { display: none; }
+}
+@container writing-desk (max-width: 680px) {
   #root .academic-app .writing-pane-switch {
     display: flex; gap: 4px; padding: 5px 10px; flex: none;
     background: var(--ep-surface); border-bottom: 1px solid var(--ep-border);
@@ -856,12 +451,15 @@
   #root .academic-app .writing-pane-switch button[aria-pressed=true] {
     background: var(--ep-accent-soft); color: var(--ep-accent-text); font-weight: 650;
   }
-  #root .academic-app .writing-area .panels { position: relative; min-height: 0; }
-  #root .academic-app .writing-area .editor-preview { min-width: 0; }
   #root .academic-app .writing-area :is(.editor-panel, .pdf-panel-container) { flex: 1 1 100% !important; min-width: 0; }
-  #root .academic-app .writing-area :is(.pane-resizer, .ai-resizer),
+  #root .academic-app .writing-area .pane-resizer,
   #root .academic-app .writing-area[data-writing-pane=source] .pdf-panel-container,
-  #root .academic-app .writing-area[data-writing-pane=pdf] :is(.editor-panel, .file-panel) { display: none; }
+  #root .academic-app .writing-area[data-writing-pane=pdf] .editor-panel { display: none; }
+}
+@container paper-workspace (max-width: 680px) {
+  #root .academic-app .writing-area .panels { position: relative; min-height: 0; }
+  #root .academic-app .writing-area .ai-resizer,
+  #root .academic-app .writing-area[data-writing-pane=pdf] .file-panel { display: none; }
   #root .academic-app .writing-area .file-panel {
     position: absolute; inset: 0 auto 0 0; width: min(255px, 85%); z-index: 10; box-shadow: var(--ep-shadow-pop);
   }
@@ -874,6 +472,23 @@
   #root .academic-app .compact-paper-toolbar .paper-action-popup[data-align-start] { inset-inline: 10px; width: auto; }
 }
 
+@container paper-workspace (max-width: 520px) {
+  #root .academic-app .focus-toolbar.compact-paper-toolbar { padding-inline: 8px; }
+  #root .academic-app .writing-toolbar-controls { gap: 5px 6px; }
+  #root .academic-app .writing-toolbar-identity { flex: 1 1 114px; flex-wrap: nowrap; }
+  #root .academic-app .compact-paper-toolbar .focus-project { min-width: 0; gap: 3px; }
+  #root .academic-app .compact-paper-toolbar .project-stage-select { min-width: 70px; width: clamp(70px, 20cqi, 92px); padding-inline: 4px; }
+  #root .academic-app .writing-toolbar-tools { order: 1; flex-wrap: nowrap; gap: 2px; }
+  #root .academic-app .writing-toolbar-build { order: 2; border: 0; padding: 0; flex: 1 0 max(255px, 72%); }
+  #root .academic-app .writing-toolbar-build .focus-compile-state { margin-inline-start: auto; }
+  #root .academic-app .writing-toolbar-controls > .deadline-countdown { order: 3; flex-basis: 90px; min-width: 80px; }
+}
+@container paper-workspace (max-width: 440px) {
+  #root .academic-app .compact-paper-toolbar .paper-action-trigger { padding-inline: 4px; }
+  #root .academic-app .compact-paper-toolbar .paper-action-trigger svg,
+  #root .academic-app .compact-paper-toolbar .focus-project > svg:first-child { display: none; }
+}
+
 @media (max-width: 1120px) {
   #root .academic-app .academic-global-header { gap: 10px; padding-inline: 14px; }
   #root .academic-app .academic-page { padding-inline: clamp(14px, 3vw, 32px); }
@@ -881,7 +496,7 @@
 
 @media (max-width: 720px) {
   #root .academic-app:not(.academic-compact-nav) .academic-sidebar {
-    position: absolute; inset: 0 auto 0 0; z-index: 65; width: min(216px, 80vw); box-shadow: var(--ep-shadow-pop);
+    position: absolute; inset: 0 auto 0 0; z-index: 65; width: min(272px, 84vw); box-shadow: var(--ep-shadow-pop);
   }
   #root .academic-app:not(.academic-compact-nav) .academic-nav-label {
     display: flex; align-items: center; justify-content: space-between;
@@ -890,30 +505,30 @@
     display: block; position: absolute; inset: 0; z-index: 64; background: rgba(20, 24, 31, .32);
   }
   #root .academic-app .academic-global-header:not(.academic-editor-header) {
-    flex-wrap: wrap; height: auto; min-height: 52px; gap: 6px 8px; padding: 8px 10px;
+    flex-shrink: 0; flex-wrap: wrap; height: auto; min-height: 52px; gap: 6px 8px; padding: 8px 10px;
   }
   #root .academic-app .academic-global-header .academic-breadcrumb > :is(button:first-child, svg:first-of-type) { display: none; }
-  #root .academic-app .academic-global-header form {
-    flex: 1 1 110px; min-width: 0; max-width: none; width: auto; margin-left: auto; gap: 6px; padding-inline: 7px;
-  }
-  #root .academic-app .academic-global-header form input { flex: 1; min-width: 0; width: 100%; }
-  #root .academic-app .academic-global-header form kbd { display: none; }
   #root .academic-app .academic-global-header > .academic-icon { width: 30px; flex: none; border: 0; padding: 4px; }
   #root .academic-app .research-scope-control { order: 1; flex: 1 1 100%; margin: 0; }
   #root .academic-app .research-scope-control label { flex: 1; min-width: 0; }
   #root .academic-app .research-scope-control select { flex: 1; max-width: 100%; min-width: 0; }
-  #root .academic-app .academic-editor-context { display: none; }
-  #root .academic-app .academic-editor-header .academic-paper-to-ppt { flex: none; }
+  #root .academic-app .academic-editor-header { gap: 6px; padding: 6px 10px; height: auto; }
+  #root .academic-app .academic-editor-header .academic-paper-to-ppt { width: 32px; justify-content: center; }
+  #root .academic-app .academic-paper-to-ppt :is(span, svg:last-child) { display: none; }
+  #root .academic-app .academic-global-header:not(.reading-active):has(.hdr-tab-wrap) .hdr-reading-bar { order: 2; flex: 1 0 100%; }
+  #root .academic-app .academic-global-header:not(.reading-active):has(.hdr-tab-wrap) { flex-wrap: wrap; }
+  #root .academic-app .academic-global-header.reading-active { flex-wrap: nowrap; }
+  #root .academic-app .academic-global-header.reading-active .hdr-reading-bar { flex: 1; }
+  #root .academic-app.academic-compact-nav .academic-sidebar { display: none; }
   #root .academic-app .academic-page-heading { align-items: flex-start; flex-wrap: wrap; gap: 10px; }
 }
 
 @media (max-width: 520px) {
-  #root .academic-app .compact-paper-toolbar .ai-toolbar-button { width: auto; flex: 0 0 auto; }
+  #root .academic-app .compact-paper-toolbar .ai-toolbar-button { width: 30px; padding: 0; flex: 0 0 auto; }
+  #root .academic-app .compact-paper-toolbar .ai-toolbar-button span { display: none; }
 }
 
 /* Layout rules carried over from the retired readability-trial.css (its Times New Roman UI font is dropped). */
-.academic-app .academic-file-name strong{font-size:15px;font-weight:400;color:var(--ink);line-height:1.6;white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
-.academic-app .academic-file-table-head,.academic-app .academic-file-row{grid-template-columns:minmax(160px,1fr) 80px 125px 28px}
 .academic-app .research-note-markdown{font-size:15px;line-height:1.8;color:var(--ink)}
 .academic-app .research-note-markdown :is(p,li,td,th){font-size:15px;line-height:1.8}
 .academic-app .research-note-markdown table{border-collapse:collapse;width:100%;margin:12px 0 20px}
@@ -921,9 +536,6 @@
 .academic-app .research-note-markdown th{background:var(--ep-surface-2);font-weight:600}
 .academic-app .research-note-markdown :is(h2,h3){font-size:19px;line-height:1.5;margin:24px 0 10px}
 .academic-app .research-note-markdown h2:first-child{margin-top:0}
-.academic-app .research-record{padding:18px 22px}
-.academic-app .research-guidance{padding:10px 0}
-.academic-app .research-guidance p{display:none}
 
 /* ==========================================================================
    Phase 2 — secondary page structure
@@ -948,14 +560,12 @@
 #root .academic-app .paper-filter-pills button:hover { background: var(--ep-surface-3); color: var(--ep-text); }
 #root .academic-app .paper-filter-pills button[aria-pressed=true] { background: var(--ep-surface); border-color: var(--border-default); color: var(--ep-text); font-weight: 600; box-shadow: none; }
 #root .academic-app .paper-filter-pills button span { font-size: 12px; color: var(--ep-text-3); font-weight: 500; }
-#root .academic-app .paper-filter-pills .stage-dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
-#root .academic-app .paper-filter-divider { width: 1px; height: 16px; background: var(--ep-border-strong); margin: 0 6px; }
 #root .academic-app .paper-list-v2 .library-controls { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; }
 #root .academic-app .paper-list-v2 .library-search, #root .academic-app .paper-list-v2 .library-sort { height: 32px; display: inline-flex; align-items: center; gap: 6px; padding: 0 10px; background: var(--ep-surface); border: 1px solid var(--border-default); border-radius: var(--ep-radius); color: var(--ep-text-3); min-width: 0; }
 #root .academic-app .paper-list-v2 .library-search input { border: 0; outline: none; background: none; font-size: 13px; width: 190px; max-width: 100%; min-width: 0; box-shadow: none; padding: 0; }
 #root .academic-app .paper-list-v2 .library-sort select { border: 0; background-color: transparent; font-size: 13px; color: var(--ep-text); height: 28px; box-shadow: none; }
 #root .academic-app .paper-list-v2 .library-projects { background: var(--ep-surface); border: 1px solid var(--ep-border); border-radius: var(--ep-radius-lg); box-shadow: none; overflow: hidden; }
-#root .academic-app .paper-list-v2 .library-project-row { padding: 16px 20px; border: 0; border-radius: 0; background: transparent; transition: background-color 140ms ease; }
+#root .academic-app .paper-list-v2 .library-project-row { padding: 16px 20px; border: 0; border-radius: 0; background: transparent; box-shadow: none; transition: background-color 140ms ease; }
 #root .academic-app .paper-list-v2 .library-project-row + .library-project-row { border-top: 1px solid var(--ep-border); }
 #root .academic-app .paper-list-v2 .library-project-row:hover { background: #faf8f3; }
 #root .academic-app .paper-list-v2 .library-project-title { font-size: 15.5px; font-weight: 620; color: var(--ep-text); }
@@ -976,26 +586,13 @@
 #root .academic-app .research-notebook .entry-detail h3 { font-size: 16px; line-height: 1.5; }
 #root .academic-app .research-notebook .entry-field { margin: 12px 0; }
 #root .academic-app .research-notebook .entry-field p { font-size: 13px; line-height: 1.65; }
-#root .academic-app .research-notebook :is(.research-legacy-notes, .research-history-records) { margin-top: 20px; }
-#root .academic-app .research-notebook :is(.research-legacy-notes, .research-history-records) > summary { cursor: pointer; font-size: 13px; color: var(--ep-text-2); padding: 8px 0; }
-#root .academic-app .research-notebook .research-legacy-empty { display: flex; align-items: center; gap: 12px; margin-top: 18px; color: var(--ep-text-3); font-size: 12.5px; }
-
-/* ---------- 资料库: type filter ---------- */
-#root .academic-app .academic-file-groups { display: flex; gap: 4px; padding: 10px 14px 0; }
-#root .academic-app .academic-file-groups button { height: 28px; padding: 0 10px; border: 1px solid transparent; border-radius: var(--ep-radius-sm); background: transparent; color: var(--ep-text-2); font-size: 12.5px; cursor: pointer; }
-#root .academic-app .academic-file-groups button:hover { background: var(--ep-surface-2); color: var(--ep-text); }
-#root .academic-app .academic-file-groups button[aria-pressed=true] { background: var(--ep-accent-soft); border-color: var(--ep-accent-soft-2); color: var(--ep-accent-text); font-weight: 600; }
+#root .academic-app .research-notebook .research-history-records { margin-top: 20px; }
+#root .academic-app .research-notebook .research-history-records > summary { cursor: pointer; font-size: 13px; color: var(--ep-text-2); padding: 8px 0; }
 
 /* ---------- 方案与实验 / 结果与证据: document-first ---------- */
 #root .academic-app .notebook-tabs { display: flex; gap: 20px; border-bottom: 1px solid var(--ep-border); margin-bottom: 12px; }
 #root .academic-app .notebook-tabs button { display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--ep-text-2); font-size: 13px; cursor: pointer; margin-bottom: -1px; }
 #root .academic-app .notebook-tabs button[aria-selected=true] { color: var(--ep-text); font-weight: 620; border-bottom-color: var(--ep-accent); }
-#root .academic-app .notebook-doc-grid { display: grid; grid-template-columns: minmax(0, 1fr) 180px; gap: 16px; align-items: start; }
-#root .academic-app .notebook-doc-grid:has(> .notebook-doc:only-child) { grid-template-columns: minmax(0, 1fr); }
-#root .academic-app .notebook-doc { background: var(--ep-surface); border: 1px solid var(--ep-border); border-radius: var(--ep-radius-lg); box-shadow: var(--ep-shadow-sm); min-width: 0; }
-#root .academic-app .notebook-doc-head { display: flex; align-items: center; justify-content: space-between; padding: 6px 16px; border-bottom: 1px solid var(--ep-border); color: var(--ep-text-3); }
-#root .academic-app .notebook-body { padding: 16px 20px 24px; max-width: none; overflow-x: auto; }
-#root .academic-app .notebook-body > :is(p, ul, ol) { max-width: none; }
 #root .academic-app .research-notebook .research-note-markdown { font-size: 13px; line-height: 1.65; }
 #root .academic-app .research-notebook .research-note-markdown :is(p, li) { font-size: inherit; line-height: inherit; }
 #root .academic-app .research-notebook .research-note-markdown :is(p, ul, ol, blockquote) { margin-block: 0 10px; }
@@ -1007,36 +604,11 @@
 #root .academic-app .research-notebook .research-note-markdown table { display: table; width: 100%; font-size: 12.5px; line-height: 1.6; margin: 8px 0 14px; }
 #root .academic-app .research-notebook .research-note-markdown :is(td, th) { font-size: inherit; line-height: inherit; padding: 6px 10px; }
 #root .academic-app .research-notebook .research-note-markdown pre { font-size: 12px; line-height: 1.6; padding: 10px 12px; }
-#root .academic-app .notebook-outline { position: sticky; top: 68px; max-height: calc(100vh - 90px); overflow: auto; padding: 4px 0; }
-#root .academic-app .notebook-outline h3 { margin: 0 0 8px; font-size: 12px; font-weight: 600; color: var(--ep-text-3); letter-spacing: .04em; }
-#root .academic-app .notebook-outline button { display: block; width: 100%; text-align: left; border: 0; border-left: 2px solid var(--ep-border); background: none; padding: 4px 10px; font-size: 12.5px; line-height: 1.5; color: var(--ep-text-2); cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#root .academic-app .notebook-outline button.level-1 { font-weight: 600; color: var(--ep-text); }
-#root .academic-app .notebook-outline button.level-3 { padding-left: 22px; font-size: 12px; }
-#root .academic-app .notebook-outline button:hover { color: var(--ep-accent); border-left-color: var(--ep-accent); }
-#root .academic-app .notebook-empty { display: grid; justify-items: center; gap: 8px; text-align: center; padding: 56px 24px; color: var(--ep-text-2); }
-#root .academic-app .notebook-empty svg { color: var(--ep-text-3); }
-#root .academic-app .notebook-empty p { margin: 0 0 6px; max-width: 52ch; font-size: 13.5px; line-height: 1.7; }
-#root .academic-app .notebook-editor > header { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-bottom: 1px solid var(--ep-border); }
-#root .academic-app .notebook-editor > header strong { font-size: 14px; margin-right: auto; }
-#root .academic-app .notebook-editor > header label { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--ep-text-2); }
-#root .academic-app .notebook-editor > header select { height: 30px; }
-#root .academic-app .notebook-hint { font-size: 12px; color: var(--ep-text-3); }
-#root .academic-app .notebook-split { display: grid; grid-template-columns: 1fr 1fr; min-height: 62vh; }
-#root .academic-app .notebook-split textarea { border: 0; border-right: 1px solid var(--ep-border); border-radius: 0; resize: none; padding: 18px 20px; font-family: var(--ep-mono); font-size: 13px; line-height: 1.75; background: var(--ep-surface); outline: none; box-shadow: none; min-height: 62vh; }
-#root .academic-app .notebook-preview { overflow: auto; max-height: 75vh; padding: 16px 20px; }
-#root .academic-app .notebook-error { padding: 10px 14px; border-top: 1px solid var(--ep-border); background: var(--ep-warning-soft); display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-#root .academic-app .notebook-error p { margin: 0; width: 100%; color: var(--ep-warning); font-size: 13px; }
 #root .academic-app .entry-more { margin-top: 4px; }
 #root .academic-app .entry-more > summary { cursor: pointer; font-size: 13px; color: var(--ep-accent); padding: 6px 0; }
 #root .academic-app .entry-more[open] > summary { margin-bottom: 8px; }
-@media (max-width: 1100px) { #root .academic-app .notebook-doc-grid { grid-template-columns: minmax(0,1fr); } #root .academic-app .notebook-outline { display: none; } #root .academic-app .notebook-split { grid-template-columns: 1fr; } }
-@media (max-width: 720px) { #root .academic-app .research-notebook { padding: 16px 14px 24px; } #root .academic-app .research-notebook .entry-workspace { grid-template-columns: minmax(0,1fr); } #root .academic-app .notebook-body { padding: 14px; } #root .academic-app .notebook-editor > header { flex-wrap: wrap; } }
+@media (max-width: 720px) { #root .academic-app .research-notebook { padding: 16px 14px 24px; } #root .academic-app .research-notebook .entry-workspace { grid-template-columns: minmax(0,1fr); } }
 
-/* ---------- 资料库分类 ---------- */
-#root .academic-app .library-view-tabs { display: flex; flex-wrap: wrap; gap: 0 22px; border-bottom: 1px solid var(--ep-border); margin: -6px 0 16px; }
-#root .academic-app .library-view-tabs button { display: inline-flex; align-items: center; gap: 6px; height: 38px; padding: 0; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--ep-text-2); font-size: 13px; cursor: pointer; margin-bottom: -1px; white-space: nowrap; }
-#root .academic-app .library-view-tabs button[aria-selected=true] { color: var(--ep-text); font-weight: 620; border-bottom-color: var(--ep-accent); }
-#root .academic-app .library-view-tabs small { color: var(--ep-text-3); font-size: 11px; font-weight: 400; font-variant-numeric: tabular-nums; }
 #root .academic-app .academic-library-layout[hidden] { display: none !important; }
 #root .academic-app .reading-notes-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
 #root .academic-app .reading-notes-bar nav { display: flex; gap: 4px; }
@@ -1090,68 +662,31 @@ body.resizing-ai iframe, body.resizing-ai canvas { pointer-events: none; }
 #root .academic-app .ai-chat-panel { background: var(--ep-surface); }
 #root .academic-app .ai-controls { background: var(--ep-surface); border-bottom-color: var(--ep-border); }
 #root .academic-app .ai-controls select { font-size: 12.5px; height: 30px; color: var(--ep-text); border-color: var(--ep-border); }
-#root .academic-app .ai-controls label > span, #root .academic-app .ai-context-size, #root .academic-app .ai-reasoning-row > span { font-size: 11px; }
+#root .academic-app .ai-controls label > span { font-size: 11px; }
 #root .academic-app .ai-messages { padding: 16px 16px 12px; }
 #root .academic-app .ai-message { border-color: var(--ep-border); border-radius: 10px; padding: 12px 14px; }
 #root .academic-app .ai-message.user { background: var(--ep-accent-soft); border-color: var(--ep-accent-soft-2); }
-#root .academic-app .ai-message-heading strong { font-size: 12px; color: var(--ep-text-2); }
-#root .academic-app .ai-message-heading > span { font-size: 11px; color: var(--ep-text-3); }
 #root .academic-app .ai-message-content { font-size: 13.5px; line-height: 1.8; color: var(--ep-text); }
 #root .academic-app .ai-message-content :is(code) { font-size: 12px; overflow-wrap: anywhere; }
-#root .academic-app :is(.ai-usage, .ai-message-status, .ai-attached-file) { font-size: 11px; }
+#root .academic-app :is(.ai-message-status) { font-size: 11px; }
 #root .academic-app :is(.ai-message-error, .ai-chat-error, .ai-generating) { font-size: 12.5px; }
-#root .academic-app :is(.ai-context-option label, .ai-context-path, .ai-context-option p) { font-size: 12px; }
-#root .academic-app .ai-context-path { max-width: 260px; }
 #root .academic-app .ai-chat-empty h2 { font-size: 16px; color: var(--ep-text); }
 #root .academic-app .ai-chat-empty p { font-size: 13px; color: var(--ep-text-2); }
 #root .academic-app .ai-chat-panel .ai-composer textarea { font-size: 13.5px; color: var(--ep-text); }
 #root .academic-app .ai-chat-panel .ai-composer textarea::placeholder { font-size: 12.5px; color: var(--ep-text-3); }
 #root .academic-app .ai-chat-panel .ai-composer > div > span { font-size: 11px; color: var(--ep-text-3); }
-#root .academic-app .ai-chat-panel .ai-send { background: var(--ep-accent); }
+#root .academic-app .ai-chat-panel .ai-send:enabled { background: var(--ep-accent); }
 #root .academic-app .ai-stop { font-size: 12px; }
-
-/* ---------- Home: continue reading ---------- */
-#root .academic-app .continue-reading { margin-bottom: 18px; }
-#root .academic-app .continue-reading-list { display: grid; min-width: 0; }
-#root .academic-app .continue-reading-list button {
-  display: flex;
-  align-items: flex-start;
-  gap: 9px;
-  padding: 9px 0;
-  text-align: start;
-}
-#root .academic-app .continue-reading-list button + button { border-top: 1px solid var(--ep-border); }
-#root .academic-app .continue-reading-list button:hover strong { color: var(--ep-accent-text); }
-#root .academic-app .continue-reading-list svg { color: var(--ep-text-3); flex-shrink: 0; margin-top: 2px; }
-#root .academic-app .continue-reading-list span { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-#root .academic-app .continue-reading-list strong { font-size: 13.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#root .academic-app .continue-reading-list small { font-size: 12px; color: var(--ep-text-3); }
-
 
 /* ==========================================================================
    Structural layout rules consolidated from retired theme layers
    ========================================================================== */
 
-/* Global breadcrumb, compact nav & paper host shell */
-#root .academic-app .academic-global-header .academic-breadcrumb { min-width: 0; gap: 8px; }
-#root .academic-app .academic-breadcrumb button { white-space: nowrap; font-size: 13px; padding: 4px 0; }
-#root .academic-app .academic-breadcrumb strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 440px; }
-#root .academic-app .academic-editor-header .academic-breadcrumb { flex: 1; }
-#root .academic-app .academic-editor-context { color: var(--ep-text-3); font-size: 12px; white-space: nowrap; }
-#root .academic-app .academic-editor-header .academic-paper-to-ppt { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ep-accent); margin-left: 8px; white-space: nowrap; }
+/* Compact navigation and editor host */
 #root .academic-app.academic-compact-nav :is(.academic-brand > span:last-child, .academic-nav-label, .academic-sidebar nav a span, .academic-sidebar nav a small) { display: none; }
-#root .academic-app .academic-paper-host { display: flex; flex-direction: column; min-width: 0; flex: 1; min-height: 0; overflow: hidden; }
+#root .academic-app .academic-paper-host { container: paper-workspace / inline-size; display: flex; flex-direction: column; min-width: 0; flex: 1; min-height: 0; overflow: hidden; }
 #root .academic-app .academic-paper-host > .app-shell,
 #root .academic-app .academic-paper-host .project-library { height: 100%; min-height: 0; min-width: 0; flex: 1; }
-#root .academic-app .academic-paper-host .library-brand { display: none; }
-
-/* Header research scope control */
-#root .academic-app .research-scope-control { display: flex; align-items: center; gap: 6px; min-width: 0; margin-left: auto; }
-#root .academic-app .research-scope-control label { display: flex; align-items: center; gap: 8px; font-size: 12.5px; white-space: nowrap; color: var(--ep-text-2); }
-#root .academic-app .research-scope-control select { min-width: 135px; max-width: 230px; height: 32px; padding: 0 26px 0 10px; border: 1px solid var(--ep-border-strong); border-radius: var(--ep-radius-sm); background: var(--ep-surface); color: var(--ep-text); text-overflow: ellipsis; }
-#root .academic-app .research-scope-control .academic-icon { width: 30px; height: 30px; }
-#root .academic-app .academic-global-header:has(.research-scope-control) { gap: 16px; padding-inline: 24px; }
-#root .academic-app .academic-global-header:has(.research-scope-control) .academic-breadcrumb { min-width: 0; flex-shrink: 1; }
 
 /* Stage select & toolbar action popups */
 #root .academic-app .project-stage-select { font: inherit; font-size: 13px; line-height: 1.4; min-height: 30px; min-width: 96px; max-width: 140px; padding: 4px 24px 4px 8px; border: 1px solid var(--ep-border-strong); border-radius: var(--ep-radius-sm); background: var(--ep-surface); color: var(--ep-text); cursor: pointer; }
@@ -1178,24 +713,14 @@ body.resizing-ai iframe, body.resizing-ai canvas { pointer-events: none; }
 #root .academic-app .day-inline-tasks > li > input { appearance: none; position: relative; border: 1px solid var(--border-strong); border-radius: 3px; background: var(--ep-surface); cursor: pointer; }
 #root .academic-app .day-inline-tasks > li > input:checked { background: var(--ep-accent); border-color: var(--ep-accent); }
 #root .academic-app .day-inline-tasks > li > input:checked:after { content: ""; position: absolute; left: 4px; top: 1px; width: 5px; height: 9px; border: solid #fff; border-width: 0 2px 2px 0; transform: rotate(45deg); }
-#root .academic-app .daily-actions { display: flex; flex-wrap: wrap; gap: 10px; padding: 16px 18px 0; }
-#root .academic-app .daily-actions button { display: flex; align-items: center; gap: 6px; font-size: 13px; padding: 8px 10px; }
 #root .academic-app .daily-report > header { padding-block: 16px; }
 #root .academic-app .daily-report > header h2 { font-size: 18px; }
 #root .academic-app .daily-export { color: var(--ep-text-2); padding: 5px; }
-#root .academic-app .daily-records > article + article { border-top: 1px solid var(--ep-border); padding-top: 14px; margin-top: 14px; }
-#root .academic-app .daily-records article > header { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-#root .academic-app .daily-records strong { font-size: 13px; font-weight: 500; color: var(--ep-text-2); }
-#root .academic-app .daily-records p { font-size: 14px; line-height: 1.75; margin: 7px 0 0; overflow-wrap: anywhere; }
-#root .academic-app .daily-edit { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--ep-text-2); white-space: nowrap; padding: 4px; }
-#root .academic-app .daily-edit:hover { color: var(--ep-text); text-decoration: underline; }
 #root .academic-app .daily-task-list > li { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
 #root .academic-app .daily-task-list label { flex: 1; min-width: 0; }
 #root .academic-app .daily-next-tasks { padding: 16px 18px; border-top: 1px solid var(--ep-border); }
 #root .academic-app .daily-next-tasks > summary { font-size: 13px; color: var(--ep-text-2); cursor: pointer; }
 #root .academic-app .daily-next-tasks .daily-task-list { margin-top: 12px; }
-#root .academic-app .calendar-editor { padding: 20px 24px; }
-#root .academic-app .calendar-editor :is(input, textarea, select) { width: 100%; font-size: 14px; }
 #root .academic-app .daily-save-state { flex: 1; text-align: right; font-size: 12px; color: var(--ep-accent); min-height: 18px; }
 #root .academic-app .daily-task-body { flex: 1; min-width: 0; }
 #root .academic-app .task-work-target { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; padding: 2px 0 4px; }

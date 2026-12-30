@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import type { EditSelection } from '../editReview';
-import { menuPosition, type WritingQuote } from '../selectionContext';
+import { menuPosition, type EditSelection, type WritingQuote } from '../selectionContext';
 
 interface Props {
   projectId: string;

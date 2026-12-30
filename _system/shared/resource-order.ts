@@ -1,4 +1,4 @@
-import type {Resource} from './workspace-types';
+import type {Resource, SourceRoot} from './workspace-types';
 const names=new Intl.Collator('zh-CN',{numeric:true,sensitivity:'base'});
 
 /** Display and sort papers by their confirmed titles, with legacy filename fallback. */
@@ -24,4 +24,12 @@ export function uniquePaperResources<T extends Resource>(resources:T[],priority:
   if(!previous||priorityDifference>0||priorityDifference===0&&generic(previous.name)&&!generic(resource.name))groups.set(key,resource);
  }
  return [...groups.values()];
+}
+
+/** Display the catalog location without exposing the root's absolute filesystem path. */
+export function resourceLocation(resource: Pick<Resource,'rootId'|'path'>, roots: Pick<SourceRoot,'id'|'label'>[]): string {
+ const root=roots.find(item=>item.id===resource.rootId);
+ const label=root?.label||resource.rootId;
+ const duplicate=roots.some(item=>item.id!==resource.rootId&&item.label===label);
+ return `${label}${duplicate?' ('+resource.rootId+')':''} / ${resource.path}`;
 }

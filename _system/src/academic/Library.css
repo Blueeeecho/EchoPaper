@@ -1,0 +1,463 @@
+#root .academic-app .academic-library-page {
+  max-width: 1320px;
+  min-width: 0;
+}
+#root .academic-app .academic-library-page > .academic-page-heading {
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  margin-bottom: 12px;
+  padding-bottom: 0;
+}
+#root .academic-app .academic-library-page > .academic-page-heading h1 {
+  font: 600 27px/1.25 var(--font-serif);
+  letter-spacing: -.02em;
+}
+.academic-library-page .library-title {
+  display: flex;
+  flex: 1 1 290px;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 14px;
+  min-width: 0;
+}
+.academic-library-page .library-destination {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.academic-library-page .library-heading-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+#root .academic-app .academic-library-page > .pdf-import-feedback {
+  flex-shrink: 0;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+}
+#root .academic-app .academic-library-page > .library-view-tabs {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: 0 22px;
+  border-bottom: 1px solid var(--ep-border);
+  margin: 0 0 12px;
+}
+#root .academic-app .library-view-tabs button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 38px;
+  margin-bottom: -1px;
+  padding: 0;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  color: var(--ep-text-2);
+  font-size: 13px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+#root .academic-app .library-view-tabs button[aria-selected=true] {
+  color: var(--ep-text);
+  font-weight: 620;
+  border-bottom-color: var(--ep-accent);
+}
+#root .academic-app .library-files-panel:not([hidden]) {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-block-size: 0;
+}
+#root .academic-app .academic-library-page .ep-online[hidden] {
+  display: none;
+}
+#root .academic-app .library-document-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  padding: 6px 12px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-subtle);
+  border-bottom: 0;
+  border-radius: var(--radius-md) var(--radius-md) 0 0;
+}
+#root .academic-app .library-group-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+#root .academic-app .library-group-buttons button {
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+  min-block-size: 30px;
+  padding: 4px 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
+  font-size: 12px;
+  white-space: nowrap;
+}
+#root .academic-app .library-group-buttons button:hover {
+  background: var(--bg-surface);
+}
+#root .academic-app .library-group-buttons button[aria-pressed=true] {
+  background: var(--accent-tint);
+  border-color: var(--accent-border);
+  color: var(--accent-text);
+  font-weight: 600;
+}
+.library-group-buttons small {
+  color: inherit;
+  font-variant-numeric: tabular-nums;
+}
+.library-group-select {
+  display: none;
+}
+#root .academic-app .library-document-head > .academic-file-toolbar {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+  min-width: 0;
+  min-block-size: 0;
+  padding: 0;
+  background: none;
+  border: 0;
+}
+#root .academic-app .library-document-head .academic-file-toolbar > .academic-secondary {
+  min-block-size: 30px;
+  padding: 4px 8px;
+  font-size: 12px;
+}
+#root .academic-app .library-locations-toggle {
+  max-inline-size: min(58%, 20rem);
+  min-inline-size: 0;
+}
+.library-locations-toggle > svg {
+  flex: none;
+}
+.library-locations-toggle > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#root .academic-app .academic-library-layout {
+  position: relative;
+  min-inline-size: 0;
+  border-color: var(--border-subtle);
+  border-radius: 0 0 var(--radius-md) var(--radius-md);
+  background: var(--bg-surface);
+}
+#root .academic-app .academic-locations[hidden] {
+  display: none;
+}
+#root .academic-app .academic-library-layout > .academic-locations {
+  background: var(--bg-subtle);
+  border-color: var(--border-subtle);
+}
+.academic-locations > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+#root .academic-app .academic-locations > header h2 {
+  margin: 0;
+  font-size: 13px;
+}
+#root .academic-app .academic-locations > header button,
+#root .academic-app .academic-library-page .academic-resource-detail > header button {
+  display: grid;
+  place-items: center;
+  inline-size: 30px;
+  block-size: 30px;
+  flex-shrink: 0;
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
+}
+#root .academic-app .academic-locations > header button:hover,
+#root .academic-app .academic-library-page .academic-resource-detail > header button:hover {
+  background: var(--bg-recessed);
+}
+#root .academic-app .academic-library-layout > .library-reference-browser {
+  min-inline-size: 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  overflow: hidden;
+}
+#root .academic-app .library-reference-browser > .reference-list {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-block-size: 0;
+}
+#root .academic-app .library-reference-browser .reference-search {
+  flex-shrink: 0;
+}
+#root .academic-app .library-reference-browser .reference-search > small {
+  flex: none;
+  white-space: nowrap;
+}
+#root .academic-app .library-reference-browser .reference-rows {
+  flex: 1;
+  min-block-size: 0;
+  max-block-size: none;
+  padding-bottom: 12px;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+#root .academic-app .library-reference-browser .reference-rows:empty {
+  flex: 0;
+  padding: 0;
+}
+#root .academic-app .library-reference-browser .reference-empty,
+#root .academic-app .library-reference-browser[data-list-error] .reference-search > small {
+  display: none;
+}
+#root .academic-app .academic-library-page .reference-rows .reference-name {
+  color: var(--text-primary);
+  font-size: 14px;
+  font-weight: 620;
+}
+#root .academic-app .academic-library-page .reference-row-main:hover .reference-name {
+  color: var(--accent-text);
+}
+#root .academic-app .library-reference-browser > .reading-processing {
+  flex: none;
+  border-top: 1px solid var(--border-subtle);
+  border-bottom: 0;
+}
+.library-panel-message,
+.library-reference-browser > .library-empty {
+  padding: 20px 14px;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+.library-reference-browser > .library-empty {
+  display: grid;
+  justify-items: center;
+  align-content: start;
+  gap: 12px;
+  flex: 1;
+  padding-top: clamp(24px, 8vh, 72px);
+  text-align: center;
+}
+#root .academic-app .library-reference-browser:has(> .library-empty) > .reference-list {
+  flex: none;
+}
+#root .academic-app .library-reference-browser > .academic-pagination {
+  flex: none;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  padding: 8px;
+  border-top: 1px solid var(--border-subtle);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+#root .academic-app .academic-library-page .academic-pagination :is(button, summary) {
+  min-block-size: 30px;
+  background: var(--bg-surface);
+  border-color: var(--border-default);
+  color: var(--text-primary);
+}
+#root .academic-app .academic-library-page .academic-pagination [aria-disabled=true] {
+  color: var(--text-muted);
+  opacity: .65;
+  cursor: default;
+}
+#root .academic-app .academic-library-page .academic-pagination button[aria-disabled=false]:hover {
+  background: var(--bg-subtle);
+  border-color: var(--accent-border);
+}
+.library-page-step svg {
+  display: none;
+}
+.library-page-jump {
+  position: relative;
+}
+.library-page-jump summary {
+  display: flex;
+  align-items: center;
+  padding: 4px 8px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+.library-page-jump form,
+.library-page-jump label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.library-page-jump form {
+  position: absolute;
+  inset: auto 0 calc(100% + 6px) auto;
+  z-index: 3;
+  padding: 8px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  box-shadow: var(--ep-shadow-sm);
+}
+#root .academic-app .library-page-jump input {
+  inline-size: 54px;
+  min-block-size: 30px;
+  padding: 4px;
+  font: inherit;
+  color: var(--text-primary);
+}
+#root .academic-app .academic-library-page .academic-resource-detail {
+  background: var(--bg-surface);
+  border-color: var(--border-subtle);
+  overscroll-behavior: contain;
+}
+#root .academic-app .academic-library-page .academic-resource-name > h3 {
+  color: var(--text-primary);
+  font-size: 15px;
+}
+#root .academic-app .academic-library-page .academic-resource-detail :is(p, small) {
+  font-size: 12px;
+  line-height: 1.65;
+}
+#root .academic-app .academic-library-page :is(.library-view-tabs, .library-files-panel) :focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+@media (max-width: 860px) {
+  #root .academic-app .library-document-head > .library-group-buttons {
+    display: none;
+  }
+  .library-group-select {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-inline-size: 0;
+    color: var(--text-secondary);
+    font-size: 12px;
+  }
+  #root .academic-app .library-group-select select {
+    min-inline-size: 0;
+    max-inline-size: 10.5rem;
+    min-block-size: 32px;
+    padding: 4px 6px;
+    font-size: 12px;
+  }
+  #root .academic-app .academic-library-layout > .academic-locations:not([hidden]) {
+    position: absolute;
+    inset: 0 auto auto 0;
+    z-index: 5;
+    inline-size: min(100%, 18rem);
+    max-block-size: 100%;
+    overflow: auto;
+    border: 1px solid var(--border-default);
+    border-radius: 0 0 var(--radius-md) 0;
+    box-shadow: var(--ep-shadow-sm);
+  }
+  #root .academic-app .academic-library-layout > .academic-resource-detail {
+    position: absolute;
+    inset: 0;
+    inline-size: 100%;
+    max-block-size: none;
+    z-index: 4;
+    border: 0;
+    border-radius: inherit;
+  }
+  #root .academic-app .academic-library-layout:has(> .academic-resource-detail) > .library-reference-browser {
+    visibility: hidden;
+  }
+}
+@media (max-width: 580px) {
+  #root .academic-app .academic-library-page > .library-view-tabs {
+    gap: 0 6px;
+  }
+  #root .academic-app .academic-library-page .library-view-tabs button {
+    flex-shrink: 0;
+    min-height: 34px;
+    font-size: 12px;
+  }
+  #root .academic-app .academic-library-page .library-heading-actions button {
+    min-height: 32px;
+    padding-inline: 8px;
+    font-size: 12px;
+  }
+  #root .academic-app .academic-library-page .library-heading-actions .academic-secondary svg {
+    display: none;
+  }
+  #root .academic-app .library-document-head {
+    padding-inline: 8px;
+  }
+  #root .academic-app .library-document-head > .academic-file-toolbar {
+    justify-content: flex-start;
+  }
+  #root .academic-app .academic-library-page .academic-pagination {
+    gap: 5px 9px;
+  }
+  #root .academic-app .academic-library-page .academic-pagination .library-page-step {
+    display: grid;
+    place-items: center;
+    min-inline-size: 32px;
+    padding: 4px;
+  }
+  .library-page-step svg {
+    display: block;
+  }
+  .library-page-step span {
+    display: none;
+  }
+  #root .academic-app .library-reference-browser .reading-processing-bar {
+    gap: 5px 7px;
+  }
+  #root .academic-app .library-reference-browser .processing-settings span {
+    display: none;
+  }
+  #root .academic-app .library-reference-browser .processing-settings {
+    min-inline-size: 28px;
+    min-block-size: 28px;
+  }
+}
+@media (max-width: 375px) {
+  #root .academic-app .academic-library-page .library-heading-actions {
+    gap: 6px;
+  }
+  #root .academic-app .academic-library-page .library-heading-actions button {
+    padding-inline: 7px;
+  }
+  #root .academic-app .academic-library-page .library-heading-actions svg {
+    display: none;
+  }
+  #root .academic-app .library-document-head > .academic-file-toolbar {
+    gap: 4px;
+  }
+  #root .academic-app .library-document-head .academic-file-toolbar > .academic-secondary {
+    padding-inline: 5px;
+  }
+  #root .academic-app .library-document-head .academic-file-toolbar > .academic-icon {
+    width: 25px;
+  }
+}
+@media (max-width: 860px) and (max-height: 630px) {
+  #root .academic-app .academic-library-page {
+    overflow: auto;
+  }
+  #root .academic-app .library-files-panel:not([hidden]) {
+    min-block-size: 460px;
+  }
+}
+@media (max-width: 760px) {
+  #root .academic-app .academic-library-page {
+    padding: 12px 10px;
+  }
+}

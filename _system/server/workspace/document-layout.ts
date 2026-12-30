@@ -1,3 +1,4 @@
+import {internalRoot} from '../layout.ts';
 /**
  * 文档版面解析：把 PDF 交给百度「文档解析（Unlimited-OCR）」，取回带类型和坐标的版面元素。
  *
@@ -6,7 +7,7 @@
  */
 import {setTimeout as delay} from 'node:timers/promises';
 import fs from 'node:fs/promises';
-import {readKeychain,writeKeychain} from '../keychain';
+import {hasKeychainEntry,readKeychain,writeKeychain} from '../keychain';
 import {HttpError,assertNoSymlinks} from '../security';
 import {atomicWrite,withLock} from '../storage';
 import type {DocumentLayout,LayoutElement,LayoutImage,LayoutPage,LayoutTable} from '../../shared/bilingual';
@@ -47,13 +48,6 @@ export class ParseError extends HttpError{
  constructor(public code:string,message:string){super(code==='14'||code==='110'||code==='111'?503:code==='18'?429:502,`文档解析失败（${code}）：${message}${ERROR_HINTS[code]?' '+ERROR_HINTS[code]:''}`,undefined,true);}
 }
 
-/** 凭据只经 stdin 进出钥匙串，不出现在参数、日志或配置文件里。 */
-export async function parsingKeychain(value?:string,provider=PARSE_PROVIDER,url=PARSE_BASE_URL):Promise<string>{
- if(value===undefined)return readKeychain(provider,url);
- await writeKeychain(provider,url,value);
- return '';
-}
-
 export type OcrJobPart = { state: 'submitting' } | { state: 'accepted' | 'failed'; id: string };
 export interface OcrCheckpoint {
  read(part: number): OcrJobPart | undefined;
@@ -91,7 +85,7 @@ async function upstreamJob(part: number, signal: AbortSignal, checkpoint: OcrChe
  return id;
 }
 
-export interface ParseDeps{fetch?:typeof fetch;readKey?:(engine:ParseEngine)=>Promise<string>;sleep?:(ms:number)=>Promise<void>;
+export interface ParseDeps{fetch?:typeof fetch;hasKey?:(engine:ParseEngine)=>Promise<boolean>;readKey?:(engine:ParseEngine)=>Promise<string>;sleep?:(ms:number)=>Promise<void>;
  checkpoint?:OcrCheckpoint;
  onProgress?:(completedPages:number)=>void;
  onBackpressure?:()=>void;
@@ -99,8 +93,17 @@ export interface ParseDeps{fetch?:typeof fetch;readKey?:(engine:ParseEngine)=>Pr
  onSample?:(engineId:string,text:string)=>void;
  /** 解析过程中的进度与降级说明，写进运行日志。 */
  log?:(message:string)=>void}
-export const readCredential=(engine:ParseEngine,deps:ParseDeps):Promise<string>=>deps.readKey?deps.readKey(engine)
- : engine.kind==='aistudio'?parsingKeychain(undefined,AISTUDIO_PROVIDER,AISTUDIO_BASE_URL):parsingKeychain();
+const credentialAddress=(engine:ParseEngine):[string,string]=>engine.kind==='aistudio'
+ ?[AISTUDIO_PROVIDER,AISTUDIO_BASE_URL]:[PARSE_PROVIDER,PARSE_BASE_URL];
+
+export async function hasCredential(engine:ParseEngine,deps:ParseDeps):Promise<boolean>{
+ if(deps.hasKey)return deps.hasKey(engine);
+ if(deps.readKey)return !!(await deps.readKey(engine)).trim();
+ return hasKeychainEntry(...credentialAddress(engine));
+}
+const readCredential=(engine:ParseEngine,deps:ParseDeps,mode:'read'|'authorize')=>deps.readKey?deps.readKey(engine)
+ :readKeychain(...credentialAddress(engine),mode);
+export const saveCredential=(engine:ParseEngine,value:string)=>writeKeychain(...credentialAddress(engine),value);
 
 /**
  * 两种鉴权二选一，不能混用：
@@ -136,7 +139,10 @@ function post(upstream:typeof fetch,url:string,auth:Authorization,fields:Record<
 export async function probeCredential(deps:ParseDeps,signal:AbortSignal,engineId?:string):Promise<{ok:boolean;message:string}>{
  const upstream=deps.fetch??fetch;
  const engine=parseEngine(engineId);
- const credential=(await readCredential(engine,deps).catch(()=>'')).trim();
+ const credential=(await readCredential(engine,deps,'authorize').catch(error=>{
+  if(error instanceof HttpError)throw error;
+  return '';
+ })).trim();
  if(!credential)return {ok:false,message:'尚未配置密钥。'};
  try{
   if(engine.kind==='aistudio')return await probeAiStudio(credential,upstream,signal);
@@ -163,7 +169,7 @@ export async function parseDocument(file:Buffer,name:string,deps:ParseDeps,signa
  const engine=parseEngine(engineId);
  if(file.byteLength>MAX_BYTES)throw new HttpError(413,'文件超过 50MB，文档解析接口要求改用链接提交，当前尚未支持。');
  const upstream=deps.fetch??fetch,sleep=deps.sleep??((ms:number)=>delay(ms,undefined,{signal,ref:false}));
- const credential=(await readCredential(engine,deps).catch(()=>''))?.trim();
+ const credential=(await readCredential(engine,deps,'read'))?.trim();
  if(!credential)throw new HttpError(503,`尚未配置${engine.kind==='aistudio'?' AI Studio 访问令牌':'文档解析密钥'}，请在「设置与模型 → OCR API」中配置。`,undefined,true);
  if(engine.kind==='aistudio')return await parseAiStudio(file,name,credential,engine,upstream,sleep,signal,deps);
  const auth=await authorize(credential,upstream,signal);
@@ -491,7 +497,7 @@ function sniff(data:Buffer):string{
 // ---------- 本机缓存 ----------
 const SAFE_ID=/^[a-zA-Z0-9_-]{1,100}$/;
 export function layoutStore(root:string){
- const file=async(id:string,suffix:string)=>{if(!SAFE_ID.test(id))throw new HttpError(400,'资料ID无效');return assertNoSymlinks(root,`workspace/reading-layout/${id}${suffix}.json`,true);};
+ const file=async(id:string,suffix:string)=>{if(!SAFE_ID.test(id))throw new HttpError(400,'资料ID无效');return assertNoSymlinks(internalRoot(root),`workspace/reading-layout/${id}${suffix}.json`,true);};
  return {
   async readLayout(id:string):Promise<DocumentLayout|null>{
    try{const raw=await fs.readFile(await file(id,''),'utf8');const value=JSON.parse(raw) as DocumentLayout;return value?.version===1&&Array.isArray(value.pages)?value:null;}
@@ -528,7 +534,7 @@ export function layoutStore(root:string){
    for(const suffix of ['', '.translations', '.analysis']){
     try{
      const content=await fs.readFile(await file(id,suffix),'utf8');
-     const target=await assertNoSymlinks(root,`workspace/reading-layout/history/${id}/${sourceHash}${suffix}.json`,true);
+     const target=await assertNoSymlinks(internalRoot(root),`workspace/reading-layout/history/${id}/${sourceHash}${suffix}.json`,true);
      await atomicWrite(target,content);
     }catch(error:any){if(error.code!=='ENOENT')throw error;}
    }
@@ -577,7 +583,7 @@ export const usageMonth=(at=new Date())=>`${at.getFullYear()}-${String(at.getMon
 export const usageDay=(at=new Date())=>`${usageMonth(at)}-${String(at.getDate()).padStart(2,'0')}`;
 
 export function usageStore(root:string){
- const file=async()=>assertNoSymlinks(root,'workspace/reading-layout/_usage.json',true);
+ const file=async()=>assertNoSymlinks(internalRoot(root),'workspace/reading-layout/_usage.json',true);
  async function read():Promise<UsageFile>{
   try{
    const value=JSON.parse(await fs.readFile(await file(),'utf8')) as UsageFile;

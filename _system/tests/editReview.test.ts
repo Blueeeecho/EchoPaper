@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { applyAcceptedChanges, replaceSelectedText, reviewChanges } from '../src/editReview.ts';
+import { applyAcceptedChanges, reviewChanges } from '../src/editReview.ts';
+import { replaceSelectedText } from '../src/selectionContext.ts';
 test('partial AI changes preserve rejected content and unchanged TeX',()=>{
   const before='We has a result.\\cite{key}\nOld ending.', after='We have a result.\\cite{key}\nNew ending.';
   const changes=reviewChanges(before,after);

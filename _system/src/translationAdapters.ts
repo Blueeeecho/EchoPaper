@@ -1,3 +1,4 @@
+import {workspaceHeaders} from './workspaceScope';
 import {api,json} from './api';
 import type{TranslationLanguage} from './selectionTranslation';
 import {isDedicatedTranslationSource,type PublicRegistry} from '../shared/model-providers';
@@ -10,9 +11,18 @@ export interface TranslationAdapter{
  translate:(context:TranslationContext,signal:AbortSignal,onText:(text:string)=>void)=>Promise<string>;
 }
 export interface TranslationCard{id:string;label:string;model:string;color?:string;text:string;status:'loading'|'done'|'error'|'stopped';error?:string}
+/** A whole translation batch shares these credentials. Retrying its other paragraphs cannot fix them. */
+export class TranslationSetupError extends Error {}
 const cache=new Map<string,string>();
 export async function streamTranslation(body:TranslationContext&{sourceId:string},signal:AbortSignal,onText:(text:string)=>void):Promise<string>{
- const response=await fetch('/api/ai/translate',{...json('POST',body),headers:{'Content-Type':'application/json'},signal});if(!response.ok){const error=await response.json().catch(()=>({}));throw Error(error.error||`翻译请求失败 (${response.status})`);}if(!response.body)throw Error('无法读取译文。');
+ const response=await fetch('/api/ai/translate',{...json('POST',body),headers:{...workspaceHeaders,'Content-Type':'application/json'},signal});
+ if(!response.ok){
+  const error=await response.json().catch(()=>null);
+  const message=error?.error||`翻译请求失败 (${response.status})`;
+  if(error?.code==='credential_locked'||[401,402,403,456].includes(response.status))throw new TranslationSetupError(message);
+  throw Error(message);
+ }
+ if(!response.body)throw Error('无法读取译文。');
  const reader=response.body.getReader(),decoder=new TextDecoder();let buffer='',text='',done=false;
  const line=(value:string)=>{if(!value.trim())return;const event=JSON.parse(value);if(event.type==='error')throw Error(event.error||'翻译失败。');if(event.type==='delta'){if(typeof event.text!=='string')throw Error('译文格式无效。');text+=event.text;onText(text);}if(event.type==='done'){if(event.finishReason!=='stop'||!text.trim())throw Error('译文未完整返回，请重试。');done=true;}};
  try{while(!done){const chunk=await reader.read();buffer+=decoder.decode(chunk.value,{stream:!chunk.done});let index:number;while((index=buffer.indexOf('\n'))>=0){line(buffer.slice(0,index));buffer=buffer.slice(index+1);if(done)break;}if(chunk.done){if(buffer.trim()&&!done)line(buffer);break;}}if(!done)throw Error('译文连接提前结束，请重试。');return text;}finally{await reader.cancel().catch(()=>{});reader.releaseLock();}
@@ -26,7 +36,7 @@ export function configuredTranslationAdapters(config:PublicRegistry):Translation
    id:source.id,label:source.label,model:model?.label||'模型未配置',color:source.color,cacheVersion:model?.cacheVersion,
    supportsContext,queueKey:provider?.rateLimitGroup||provider?.id||source.id,
    translate:async(context,signal,onText)=>{
-    if(!model||!provider||!model.configured)throw Error('此来源尚未启用或未配置密钥，请打开翻译 API 设置。');
+    if(!model||!provider||!model.configured)throw new TranslationSetupError('此来源尚未启用或未配置密钥，请打开翻译 API 设置。');
     return streamTranslation({...context,context:supportsContext?context.context:undefined,sourceId:source.id},signal,onText);
    },
   };

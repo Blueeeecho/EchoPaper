@@ -1,8 +1,10 @@
+import { workspaceSession as sessionStorage } from '../workspaceScope';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, Copy, LoaderCircle, Sparkles, Square, X } from 'lucide-react';
 import { api, downloadText } from '../api';
 import { streamAiReply, type AiReply } from '../aiStream';
-import { applyAcceptedChanges, reviewChanges, type EditSelection } from '../editReview';
+import { applyAcceptedChanges, reviewChanges } from '../editReview';
+import type { EditSelection } from '../selectionContext';
 import '../writing-tools.css';
 import { clearWritingDraft, completeSuggestion, readWritingDraft, sameSelection, storeWritingDraft } from '../writingDraft';
 const showChange = (value: string, empty: string) => value || empty;

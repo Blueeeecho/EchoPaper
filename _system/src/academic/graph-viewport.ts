@@ -2,7 +2,7 @@ export interface GraphPoint {x:number;y:number}
 export interface GraphCamera extends GraphPoint {k:number}
 export const graphViewport={width:960,height:520};
 
-export function boundGraphPoint(point:GraphPoint,padding:number):GraphPoint{
+function boundGraphPoint(point:GraphPoint,padding:number):GraphPoint{
  return {
   x:Math.max(padding,Math.min(graphViewport.width-padding,point.x)),
   y:Math.max(padding,Math.min(graphViewport.height-padding,point.y)),

@@ -1,4 +1,5 @@
 import type {ResourceSearchMatch} from '../../shared/workspace-types';
+import {buildTermHighlightRegex} from '../../shared/search-text';
 import './search-excerpt.css';
 
 const sourceLabels:Record<ResourceSearchMatch['source'],string>={
@@ -6,8 +7,7 @@ const sourceLabels:Record<ResourceSearchMatch['source'],string>={
 };
 
 export default function SearchExcerpt({match}:{match:ResourceSearchMatch}) {
- const terms=[...new Set(match.terms.map(term=>term.trim()).filter(Boolean))].sort((first,second)=>second.length-first.length);
- const pattern=terms.length?new RegExp(`(${terms.map(term=>term.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')).join('|')})`,'giu'):undefined;
+ const pattern=buildTermHighlightRegex(match.terms);
  const parts=pattern?match.snippet.split(pattern):[match.snippet];
  return <span className="resource-search-excerpt">
   <span className="resource-search-source">{sourceLabels[match.source]}{Number.isInteger(match.page)&&(match.page??0)>0?` · 第 ${match.page} 页`:''}</span>

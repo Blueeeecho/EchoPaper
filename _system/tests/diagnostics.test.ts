@@ -8,6 +8,18 @@ const files = (entries: Record<string, string>): SourceFile[] => Object.entries(
   const bytes = Buffer.from(text); return { path, bytes, hash: createHash('sha256').update(bytes).digest('hex') };
 });
 
+test('the TeX trace and Tectonic stderr report one missing file per location', () => {
+  const error = "! LaTeX Error: File `parts/absent.tex' not found.";
+  const log = [
+    '! '+error+'.', "\\@missingfileerror ...or: File `#1.#2' not found.}", '', 'l.3 \\input{parts/absent}',
+    'error: main.tex:3: '+error, 'error: main.tex:7: '+error,
+    'error: main.tex:7: '+error.replace('absent','other'),
+  ].join('\n');
+  const diagnostics = parseDiagnostics(log, 'manuscript', 'main.tex', {succeeded:false});
+  assert.deepEqual(diagnostics.map(d=>d.line), [3,7,7]);
+  assert.ok(diagnostics.every(d=>!d.message.includes('missingfileerror')));
+});
+
 test('undefined figure/table labels and citations are anchored to active source, duplicates to both definitions', () => {
   const source = files({
     'main.tex': '\\input{sections/body}\n\\bibliography{references}',

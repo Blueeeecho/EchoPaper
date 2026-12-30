@@ -30,8 +30,3 @@ export function translationKeyIndex(translations:Record<string,string>):Map<stri
  }
  return index;
 }
-
-export function cachedTranslationKey(translations:Record<string,string>,target:string,text:string):string|undefined {
- const suffix=`|${textFingerprint(target,text)}`;
- return Object.keys(translations).find(key=>key.endsWith(suffix)&&translations[key].trim());
-}

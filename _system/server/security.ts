@@ -1,3 +1,4 @@
+import { paperDirectory } from './layout.ts';
 import path from 'node:path';
 import fs from 'node:fs/promises';
 
@@ -34,12 +35,7 @@ export async function assertNoSymlinks(root: string, relative = '', allowMissing
   return cursor;
 }
 export async function registeredRoot(workspaceRoot: string, id: string): Promise<string> {
-  projectId(id);
-  const papers = path.join(workspaceRoot, 'papers');
-  await assertNoSymlinks(workspaceRoot, 'papers');
-  const root = await assertNoSymlinks(papers, id);
-  await assertNoSymlinks(root, 'project.json');
-  return root;
+  return paperDirectory(workspaceRoot, id);
 }
 export function checkRef(value: unknown): string {
   if (typeof value !== 'string' || !/^[a-f0-9]{7,40}$/.test(value)) throw new HttpError(400, '版本编号无效，请选择已有版本。');

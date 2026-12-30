@@ -2,12 +2,29 @@ import test from'node:test';import assert from'node:assert/strict';import fs fro
 import{registerAiRoutes}from'../server/ai';import{normalizeRegistry}from'../server/model-providers';
 import{baiduSignature,shieldTex,translationChunks,translateWithService}from'../server/translation-services';
 import{createModelScheduler}from'../server/model-scheduler';
+import {volcengineRequest} from '../server/volcengine-translation';
+import {moveTranslationSource} from '../src/modelSettings';
 import{TRANSLATION_SERVICES}from'../shared/translation-services';import type{ModelProvider,ProviderModel,PublicRegistry}from'../shared/model-providers';
 import{configuredTranslationAdapters}from'../src/translationAdapters';
-const secret='private-native-key-never-persist',provider=(kind:string):ModelProvider=>{const p=TRANSLATION_SERVICES.find(p=>p.kind===kind)!;return{id:'p-'+kind,label:p.label,kind:p.kind,baseUrl:p.baseUrl||'https://workspace.cn-beijing.maas.aliyuncs.com/compatible-mode/v1',plan:p.quota,auth:'bearer',enabled:true,includeUsage:false,passReasoning:false,...(kind==='baidu-translate'?{appId:'2015063000000001'}:{}),...(kind==='microsoft-translator'?{region:'eastasia'}:{})};};
+const secret='private-native-key-never-persist',provider=(kind:string):ModelProvider=>{const p=TRANSLATION_SERVICES.find(p=>p.kind===kind)!;return{id:'p-'+kind,label:p.label,kind:p.kind,baseUrl:p.baseUrl||'https://workspace.cn-beijing.maas.aliyuncs.com/compatible-mode/v1',plan:p.quota,auth:p.credentials==='public'?'none':'bearer',enabled:true,includeUsage:false,passReasoning:false,...(kind==='baidu-translate'?{appId:'2015063000000001'}:{}),...(kind==='microsoft-translator'?{region:'eastasia'}:{})};};
 const model=(p:ModelProvider):ProviderModel=>({id:'m-'+p.id,providerId:p.id,model:TRANSLATION_SERVICES.find(s=>s.kind===p.kind)!.models[0],label:'翻译引擎',contextWindow:0,reasoning:'none',enabled:true});
-async function fixture(){const root=await fs.mkdtemp(path.join(os.tmpdir(),'echopaper-native-')),app=Fastify(),keys=new Map<string,string>(),calls:{url:string;init:RequestInit;body:any}[]=[];let response:unknown,code=200,mode='normal';await fs.mkdir(path.join(root,'papers/Paper'),{recursive:true});await fs.writeFile(path.join(root,'papers/Paper/project.json'),'{}');app.setErrorHandler((error:any,_req,reply)=>reply.code(error.statusCode||500).send({error:error.message,...error.extra}));await registerAiRoutes(app,root,{getKey:async()=>'',credentials:{read:async p=>keys.get(p.id+'@'+p.baseUrl)||'',write:async(p,key)=>{keys.set(p.id+'@'+p.baseUrl,key);}},fetch:(async(url,init={})=>{let body:any;try{body=JSON.parse(String(init.body));}catch{body=Object.fromEntries(new URLSearchParams(String(init.body)));}calls.push({url:String(url),init,body});if(mode==='wait')return new Promise((_resolve,reject)=>{init.signal?.addEventListener('abort',()=>reject(Error('aborted')),{once:true});});return new Response(JSON.stringify(response),{status:code});})as typeof fetch});return{app,root,keys,calls,setResponse(value:unknown,status=200){response=value;code=status;},async read():Promise<PublicRegistry>{return(await app.inject('/api/ai/providers')).json();},async add(kind:string){const p=provider(kind),m=model(p),r=await app.inject({method:'POST',url:'/api/ai/providers/'+p.id,payload:{expectedRevision:(await this.read()).revision,provider:p,models:[m],key:secret}});assert.equal(r.statusCode,200,r.body);const reg=r.json();const saved=await app.inject({method:'PUT',url:'/api/ai/translations',payload:{expectedRevision:reg.revision,sources:[...reg.translations,{id:'t-'+kind,label:p.label,modelId:m.id,enabled:true,color:'#526c87'}],layout:'stack'}});assert.equal(saved.statusCode,200,saved.body);return{p,m};},translate(kind:string,patch={}){return app.inject({method:'POST',url:'/api/translation-services/translate',payload:{projectId:'Paper',sourceId:'t-'+kind,text:'Evidence supports this conclusion.',target:'zh-CN',source:'pdf',sourceLanguage:'en',...patch}});},async close(){await app.close();await fs.rm(root,{recursive:true,force:true});}};}
-for(const kind of TRANSLATION_SERVICES.map(s=>s.kind))test(`${kind}: native payload, language/auth mapping, model test and chat separation`,async()=>{const f=await fixture();try{const{p,m}=await f.add(kind);f.setResponse(kind==='deepl'?{translations:[{text:'证据支持结论。'}]}:kind==='microsoft-translator'?[{translations:[{text:'证据支持结论。'}]}]:kind==='baidu-translate'?{trans_result:[{dst:'证据支持结论。'}]}:kind==='niutrans'?{tgt_text:'证据支持结论。'}:{choices:[{message:{content:'证据支持结论。',reasoning_content:'not part of the translation'},finish_reason:'stop'}]});const result=await f.translate(kind);assert.equal(result.statusCode,200,result.body);assert.equal(result.json().text,'证据支持结论。');const call=f.calls.at(-1)!,headers=new Headers(call.init.headers);assert.equal(call.init.redirect,'error');assert.equal(call.url.includes(secret),false);assert.ok(call.url.startsWith(p.baseUrl));
+async function fixture(externalHarness=false){const root=await fs.mkdtemp(path.join(os.tmpdir(),'echopaper-native-')),app=Fastify(),keys=new Map<string,string>(),calls:{url:string;init:RequestInit;body:any}[]=[];let response:unknown,code=200,mode='normal';await fs.mkdir(path.join(root,'papers/Paper'),{recursive:true});await fs.writeFile(path.join(root,'papers/Paper/project.json'),'{}');app.setErrorHandler((error:any,_req,reply)=>reply.code(error.statusCode||500).send({error:error.message,...error.extra}));await registerAiRoutes(app,root,{externalHarness,getKey:async()=>'',credentials:{read:async p=>keys.get(p.id+'@'+p.baseUrl)||'',write:async(p,key)=>{keys.set(p.id+'@'+p.baseUrl,key);}},fetch:(async(url,init={})=>{let body:any;try{body=JSON.parse(String(init.body));}catch{body=Object.fromEntries(new URLSearchParams(String(init.body)));}calls.push({url:String(url),init,body});if(mode==='wait')return new Promise((_resolve,reject)=>{init.signal?.addEventListener('abort',()=>reject(Error('aborted')),{once:true});});return new Response(JSON.stringify(response),{status:code});})as typeof fetch});return{app,root,keys,calls,setResponse(value:unknown,status=200){response=value;code=status;},async read():Promise<PublicRegistry>{return(await app.inject('/api/ai/providers')).json();},async add(kind:string){const p=provider(kind),m=model(p),r=await app.inject({method:'POST',url:'/api/ai/providers/'+p.id,payload:{expectedRevision:(await this.read()).revision,provider:p,models:[m],...(p.auth==='none'?{}:{key:kind==='volcengine-translate'?'mock-access-id:'+secret:secret})}});assert.equal(r.statusCode,200,r.body);const reg=r.json();const saved=await app.inject({method:'PUT',url:'/api/ai/translations',payload:{expectedRevision:reg.revision,sources:[...reg.translations,{id:'t-'+kind,label:p.label,modelId:m.id,enabled:true,color:'#526c87'}],layout:'stack'}});assert.equal(saved.statusCode,200,saved.body);return{p,m};},translate(kind:string,patch={}){return app.inject({method:'POST',url:'/api/translation-services/translate',payload:{projectId:'Paper',sourceId:'t-'+kind,text:'Evidence supports this conclusion.',target:'zh-CN',source:'pdf',sourceLanguage:'en',...patch}});},async close(){await app.close();await fs.rm(root,{recursive:true,force:true});}};}
+for(const kind of TRANSLATION_SERVICES.map(s=>s.kind))test(`${kind}: native payload, language/auth mapping, model test and chat separation`,async()=>{const f=await fixture();try{const{p,m}=await f.add(kind);f.setResponse(kind==='volcengine-translate'?{ResponseMetadata:{},TranslationList:[{Translation:'证据支持结论。'}]}:kind==='deepl'?{translations:[{text:'证据支持结论。'}]}:kind==='microsoft-translator'?[{translations:[{text:'证据支持结论。'}]}]:kind==='baidu-translate'?{trans_result:[{dst:'证据支持结论。'}]}:kind==='niutrans'?{tgt_text:'证据支持结论。'}:{choices:[{message:{content:'证据支持结论。',reasoning_content:'not part of the translation'},finish_reason:'stop'}]});const result=await f.translate(kind);assert.equal(result.statusCode,200,result.body);assert.equal(result.json().text,'证据支持结论。');const call=f.calls.at(-1)!,headers=new Headers(call.init.headers);assert.equal(call.init.redirect,'error');assert.equal(call.url.includes(secret),false);assert.ok(call.url.startsWith(p.baseUrl));
+ if(kind==='bilibili-translate'){
+  assert.equal(call.url,'https://index-translate.bilibili.com/v1/chat/completions');
+  assert.equal(headers.has('authorization'),false);assert.equal(f.keys.size,0);
+  assert.equal(call.body.model,'Index-Translate-35B-A3B');assert.equal(call.body.stream,false);
+  assert.match(call.body.messages[0].content,/简体中文[\s\S]+Evidence supports this conclusion\./);
+ }
+ if(kind==='volcengine-translate'){
+  assert.equal(call.url,'https://translate.volcengineapi.com/?Action=TranslateText&Version=2020-06-01');
+  assert.match(headers.get('authorization')!,/^HMAC-SHA256 Credential=mock-access-id\/\d{8}\/cn-north-1\/translate\/request, SignedHeaders=host;x-date, Signature=[0-9a-f]{64}$/);
+  assert.match(headers.get('x-date')!,/^\d{8}T\d{6}Z$/);
+  assert.deepEqual(call.body,{SourceLanguage:'en',TargetLanguage:'zh',TextList:['Evidence supports this conclusion.']});
+  assert.ok(!JSON.stringify(call).includes(secret));
+  assert.ok(!JSON.stringify(await f.read()).includes('mock-access-id'));
+  assert.ok(!(await fs.readFile(path.join(f.root,'_system/runtime/model-providers.json'),'utf8')).includes('mock-access-id'));
+ }
  if(kind==='deepl'){assert.equal(headers.get('authorization'),'DeepL-Auth-Key '+secret);assert.equal(call.body.target_lang,'ZH');assert.equal(call.body.source_lang,'EN');}
  if(kind==='microsoft-translator'){assert.equal(headers.get('Ocp-Apim-Subscription-Key'),secret);assert.equal(headers.get('Ocp-Apim-Subscription-Region'),'eastasia');assert.equal(new URL(call.url).searchParams.get('to'),'zh-Hans');assert.equal(call.body[0].Text,'Evidence supports this conclusion.');}
  if(kind==='niutrans'){assert.equal(call.body.apikey,secret);assert.equal(call.body.src_text,'Evidence supports this conclusion.');assert.equal(call.body.to,'zh');}
@@ -52,4 +69,80 @@ test('model scheduler dispatches interactive requests ahead of queued background
  hold1();hold2();
  await Promise.all([bg,interactive]);
  assert.deepEqual(order,['interactive','background']);
+});
+test('Volcengine signs exact bytes, handles auto-detection and splits long text at the service limit',async()=>{
+ const request=volcengineRequest('fixture-id:fixture-secret','Hello.','auto','zh-CN',new Date('2026-12-29T08:59:01.123Z'));
+ assert.deepEqual(JSON.parse(request.body),{TargetLanguage:'zh',TextList:['Hello.']});
+ // Independently calculated with Python hmac + hashlib, using only synthetic values.
+ assert.ok(request.headers.Authorization.endsWith('Signature=89a53ca26813d4225498ec14b1a778514eb2c6153bd08bd248d60c23dc4d8a0b'));
+ const f=await fixture();try{
+  await f.add('volcengine-translate');
+  f.setResponse({TranslationList:[{Translation:'ok'}]});
+  const text='测'.repeat(4999)+'😀'+'B'.repeat(200);
+  const result=await f.translate('volcengine-translate',{text,sourceLanguage:'auto',target:'en'});
+  assert.equal(result.statusCode,200,result.body);
+  assert.equal(f.calls.length,2);
+  assert.ok(f.calls.every(c=>!('SourceLanguage' in c.body)&&c.body.TargetLanguage==='en'&&Array.from(c.body.TextList[0]).length<=5000));
+  assert.equal(f.calls.map(c=>c.body.TextList[0]).join(''),text);
+ }finally{await f.close();}
+});
+test('both new services reject bad credentials, wrong hosts, invalid models and upstream errors without leaking secrets',async()=>{
+ const f=await fixture();try{
+  const revision=(await f.read()).revision;
+  for(const kind of ['volcengine-translate','bilibili-translate']){
+   const p=provider(kind),m=model(p);
+   const submit=(patch:Partial<ModelProvider>,key?:string,engine=m.model)=>f.app.inject({
+    method:'POST',url:'/api/ai/providers/'+p.id,payload:{expectedRevision:revision,provider:{...p,...patch},models:[{...m,model:engine}],key}
+   });
+   const valid=p.auth==='none'?undefined:'mock-id:'+secret;
+   for(const response of [
+    await submit({baseUrl:'https://other.example.test/v1'},valid),
+    await submit({auth:p.auth==='none'?'bearer':'none'},valid),
+    await submit({},valid,'fake-model'),await submit({},secret)
+   ]){
+    assert.equal(response.statusCode,400,response.body);assert.ok(!response.body.includes(secret));
+   }
+  }
+  assert.equal(f.keys.size,0);assert.equal(f.calls.length,0);assert.equal((await f.read()).revision,revision);
+  for(const kind of ['volcengine-translate','bilibili-translate']){
+   await f.add(kind);
+   f.setResponse({ResponseMetadata:{Error:{Code:'-400',Message:secret}},error:{message:secret}});
+   const failure=await f.translate(kind);assert.equal(failure.statusCode,502);assert.ok(!failure.body.includes(secret));
+   f.setResponse(kind==='bilibili-translate'?{choices:[{finish_reason:'length',message:{content:'partial'}}]}:{TranslationList:[]});
+   assert.equal((await f.translate(kind)).statusCode,502);
+   f.setResponse({message:secret},429);assert.equal((await f.translate(kind)).statusCode,429);
+  }
+ }finally{await f.close();}
+});
+test('plugin mode adds and reorders translations without changing prior credentials or disabled sources',async()=>{
+ const f=await fixture(true);try{
+  await f.add('zhipu-translate');await f.add('niutrans');
+  const initial=await f.read(),keys=new Map(f.keys);
+  const save=(expectedRevision:string,sources:PublicRegistry['translations'])=>f.app.inject({
+   method:'PUT',url:'/api/ai/translations',payload:{expectedRevision,sources,layout:initial.translationLayout}
+  });
+  const before=initial.translations.map((s,i)=>i?{...s,enabled:false}:s);
+  assert.equal((await save(initial.revision,before)).statusCode,200);
+  await f.add('bilibili-translate');await f.add('volcengine-translate');
+  const after=await f.read();assert.deepEqual(after.translations.slice(0,before.length),before);
+  for(const [id,value] of keys)assert.equal(f.keys.get(id),value);
+  assert.equal(f.calls.length,0);
+  const moved=moveTranslationSource(after.translations,after.translations.length-1,0);
+  const disabled=moved.map((s,i)=>i? s : {...s,enabled:false});
+  assert.equal((await save(after.revision,disabled)).statusCode,200);
+  assert.equal((await save(after.revision,moved)).statusCode,409);
+  assert.deepEqual((await f.read()).translations,disabled);
+  assert.equal((await f.translate('volcengine-translate')).statusCode,400);
+  assert.equal((await f.translate('niutrans')).statusCode,400);assert.equal(f.calls.length,0);
+  assert.equal((await save((await f.read()).revision,moved)).statusCode,200);
+  assert.deepEqual(configuredTranslationAdapters(await f.read()).map(a=>a.id),moved.filter(s=>s.enabled).map(s=>s.id));
+  f.setResponse({TranslationList:[{Translation:'证据。'}]});
+  assert.equal((await f.translate('volcengine-translate')).statusCode,200);
+  f.setResponse({choices:[{message:{content:'证据。'},finish_reason:'stop'}]});
+  const response=await f.app.inject({method:'POST',url:'/api/ai/translate',payload:{
+   sourceId:'t-bilibili-translate',projectId:'Paper',text:'Evidence.',target:'zh-CN',source:'pdf'
+  }});
+  assert.equal(response.statusCode,200,response.body);assert.match(response.body,/证据/);
+  assert.equal(new Headers(f.calls.at(-1)?.init.headers).has('authorization'),false);
+ }finally{await f.close();}
 });

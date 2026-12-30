@@ -64,12 +64,22 @@ export function reconcileAgentConversation<T extends PersistedConversation>(conv
   if (conversationState(conversation) === 'deleted') return conversation;
   let messages = conversation.messages;
   const relevant = runs.filter(run => run.conversationId ? run.conversationId === conversation.id : messages.some(message => message.taskId === run.id || message.role === 'user' && message.id === run.requestId)).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  // Merge once for a saved history. Updating a reply in its existing slot does
+  // not change run identity, attachment order, or chronological order.
+  let needsMerge = true;
   const replace = (index: number, next: PersistedMessage) => {
-    if (JSON.stringify(messages[index]) === JSON.stringify(next)) return;
+    const previous=messages[index];
+    if (JSON.stringify(previous) === JSON.stringify(next)) return;
+    if (previous.taskId!==next.taskId||previous.createdAt!==next.createdAt||previous.attachments!==next.attachments)needsMerge=true;
     if (messages === conversation.messages) messages = [...messages];
     messages[index] = next;
   };
-  const append = (message: PersistedMessage) => { if (messages === conversation.messages) messages = [...messages]; messages.push(message); };
+  const append = (message: PersistedMessage) => {
+    const tail=messages.at(-1);
+    if(message.attachments?.length||(tail&&message.createdAt.localeCompare(tail.createdAt)<0))needsMerge=true;
+    if(messages===conversation.messages)messages=[...messages];
+    messages.push(message);
+  };
   for (const run of relevant) {
     const optimistic = messages.findIndex(message => message.role === 'user' && message.id === run.requestId && (!message.taskId || message.taskId === run.id));
     if (optimistic >= 0) {
@@ -79,8 +89,11 @@ export function reconcileAgentConversation<T extends PersistedConversation>(conv
     }
     // Remote draft merging can retain a streamed prefix as a recovered copy.
     // A durable run has one user request and one authoritative assistant reply.
-    const unique=mergeTaskMessages(messages);
-    if(JSON.stringify(unique)!==JSON.stringify(messages))messages=unique;
+    if(needsMerge){
+      const unique=mergeTaskMessages(messages);
+      if(unique.length!==messages.length||unique.some((message,i)=>message!==messages[i]&&JSON.stringify(message)!==JSON.stringify(messages[i])))messages=unique;
+      needsMerge=false;
+    }
     if (!messages.some(message => message.taskId === run.id && message.role === 'user')) append({ id: `agent-user-${run.id}`, role: 'user', taskId: run.id, content: run.input, status: 'complete', createdAt: run.createdAt, ...(run.attachments?.length?{attachments:run.attachments}:{}) });
     const index = messages.findIndex(message => message.taskId === run.id && message.role === 'assistant');
     const status = run.continuedBy ? 'complete' : runIsActive(run) ? 'streaming' : run.status === 'completed' ? 'complete' : run.status === 'failed' || run.status === 'budget_exceeded' ? 'error' : 'stopped';

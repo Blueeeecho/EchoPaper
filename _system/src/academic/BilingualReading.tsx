@@ -1,21 +1,38 @@
-import {memo,useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState,type CSSProperties,type ReactElement} from 'react';
+import { workspaceLocal as localStorage } from '../workspaceScope';
+import {createContext,memo,useCallback,useContext,useEffect,useLayoutEffect,useMemo,useRef,useState,type CSSProperties,type ReactElement} from 'react';
 import {createPortal} from 'react-dom';
 import {AlertTriangle,BookOpenCheck,ChevronRight,Gauge,LoaderCircle,RefreshCw,SlidersHorizontal,Square} from 'lucide-react';
 import katex from 'katex';
+import 'katex/dist/katex.min.css';
 import type {PDFDocumentProxy,RenderTask} from 'pdfjs-dist';
 import {api,json} from '../api';
 import {OCR_CONFIG_EVENT,openModelSettings,readOcrCredentials,type OcrCredentialStatus} from '../modelSettings';
 import {isOcrEngineId} from '../serviceSetup';
-import type {TranslationAdapter} from '../translationAdapters';
+import {TranslationSetupError,type TranslationAdapter} from '../translationAdapters';
 import type {TranslationLanguage} from '../selectionTranslation';
 import {bilingualFigureRow,bilingualStats,buildBilingualDocument,type BilingualBlock,type BilingualDocument,type DocumentLayout} from '../../shared/bilingual';
 import {ProcessingBadge,useReadingProcessing} from './ReadingProcessing';
 import {pdfRegionBounds} from './pdfRegion';
+import {observePdfVisibility,pdfRasterScale} from './pdfRendering';
 import {readingSplitLimits} from './ReadingSplit';
 import {BilingualDivider,BilingualZoom,readBilingualLayout,type BilingualLayout,type BilingualSplitControls,bilingualZoom} from './BilingualLayout';
 import {textFingerprint as fingerprint,translationCacheKey as cacheKey,translationIndex} from '../../shared/bilingual-cache';
 import {wheelZoomSteps,zoomShortcutStep} from './readingZoom';
+import {buildTermHighlightRegex,findBilingualMatches,parseSearchTerms} from './inPaperSearch';
 import './bilingual.css';
+
+interface BilingualSearchState {
+ highlight?:RegExp;
+ matchedIds:ReadonlySet<string>;
+ activeId?:string;
+}
+const BilingualSearchContext=createContext<BilingualSearchState>({matchedIds:new Set()});
+
+function HighlightText({text,highlight}:{text:string;highlight?:RegExp}){
+ if(!highlight||!text)return <>{text}</>;
+ const parts=text.split(new RegExp(highlight.source,highlight.flags));
+ return <>{parts.map((part,index)=>index%2?<mark key={index} className="bi-search-mark">{part}</mark>:part)}</>;
+}
 
 /** 阅读方式：上下、左右、原版对照、仅译文、仅原文。由读者选，不替读者决定。 */
 export type ReadingView='stacked'|'columns'|'page'|'zh'|'en';
@@ -41,7 +58,8 @@ function lookup(translations:Record<string,string>,byText:Map<string,string>,ada
 /** 行内公式：把 $…$、\\(…\\) 渲染成真正的符号，读者不必直接面对 LaTeX 源码。 */
 const INLINE_MATH=/\$\$([\s\S]+?)\$\$|\\\[([\s\S]+?)\\\]|\\\(([\s\S]+?)\\\)|\$([^$\n]{1,300}?)\$/g;
 const MathText=memo(function MathText({text}:{text:string}){
- if(!text||!/[$\\]/.test(text))return <>{text}</>;
+ const {highlight}=useContext(BilingualSearchContext);
+ if(!text||!/[$\\]/.test(text))return <HighlightText text={text} highlight={highlight}/>;
  const parts:ReactElement[]=[];
  let last=0,key=0;
  INLINE_MATH.lastIndex=0;
@@ -51,12 +69,12 @@ const MathText=memo(function MathText({text}:{text:string}){
   let html='';
   // 渲染不了就原样保留，宁可显示源码也不能吞掉内容
   try{html=katex.renderToString(body,{displayMode:false,throwOnError:true,output:'html'});}catch{continue;}
-  if(match.index>last)parts.push(<span key={key++}>{text.slice(last,match.index)}</span>);
+  if(match.index>last)parts.push(<span key={key++}><HighlightText text={text.slice(last,match.index)} highlight={highlight}/></span>);
   parts.push(<span key={key++} className="bi-math" dangerouslySetInnerHTML={{__html:html}}/>);
   last=match.index+match[0].length;
  }
- if(!parts.length)return <>{text}</>;
- if(last<text.length)parts.push(<span key={key++}>{text.slice(last)}</span>);
+ if(!parts.length)return <HighlightText text={text} highlight={highlight}/>;
+ if(last<text.length)parts.push(<span key={key++}><HighlightText text={text.slice(last)} highlight={highlight}/></span>);
  return <>{parts}</>;
 });
 function equation(text:string):string{
@@ -72,22 +90,25 @@ function safeTable(html:string):string{
   .replace(/(href|src)\s*=\s*("\s*javascript:[^"]*"|'\s*javascript:[^']*')/gi,'');
 }
 
-export default function BilingualReading({resourceId,pdf,adapter,adapters,onSelectSource,target,translateAppendix,onToggleAppendix,onJumpToPage,toolbarTarget}:{
- toolbarTarget?:HTMLElement|null;resourceId:string;pdf?:PDFDocumentProxy;adapter?:TranslationAdapter;adapters:readonly TranslationAdapter[];onSelectSource:(id:string)=>void;
+const readingAnchors=new Map<string,{id:string;page:number;offset:number}>();
+export default function BilingualReading({resourceId,initialPage=1,onReadingPage,pdf,adapter,adapters,onSelectSource,target,translateAppendix,onToggleAppendix,onJumpToPage,toolbarTarget,searchQuery='',activeMatchIndex=0,onSearchMatches}:{
+ toolbarTarget?:HTMLElement|null;resourceId:string;initialPage?:number;onReadingPage?:(page:number)=>void;pdf?:PDFDocumentProxy;adapter?:TranslationAdapter;adapters:readonly TranslationAdapter[];onSelectSource:(id:string)=>void;
  target:TranslationLanguage;translateAppendix:boolean;
  onToggleAppendix:(value:boolean)=>void;onJumpToPage?:(page:number)=>void;
+ searchQuery?:string;activeMatchIndex?:number;onSearchMatches?:(info:{total:number;currentPage?:number})=>void;
 }){
  const processing=useReadingProcessing([resourceId]);
  const backgroundStatus=processing.snapshot?.statuses[resourceId];
  const backgroundBusy=!!processing.snapshot?.settings.enabled&&!!backgroundStatus&&['queued','ocr','translating'].includes(backgroundStatus.stage);
  const [loaded,setLoaded]=useState<Loaded>();
- const [error,setError]=useState(''),[notice,setNotice]=useState('');
+ const [problem,setError]=useState<string|TranslationSetupError>(''),[notice,setNotice]=useState('');
+ const error=problem instanceof TranslationSetupError?problem.message:problem;
  const [parsing,setParsing]=useState(false),[needKey,setNeedKey]=useState(false);
  const [credential,setCredential]=useState<OcrCredentialStatus>();
  const [usage,setUsage]=useState<Usage>(),[engine,setEngine]=useState('');
  const configuredEngine=[loaded?.layout?.engine,processing.snapshot?.settings.engineId,credential?.engine,...Object.keys(credential?.engines??{})]
   .find(id=>isOcrEngineId(id)&&credential?.engines[id]);
- const selectedEngine=engine||configuredEngine||credential?.engine;
+ const selectedEngine=engine||configuredEngine||loaded?.layout?.engine||credential?.engine||processing.snapshot?.settings.engineId;
  const missingKey=needKey||(isOcrEngineId(selectedEngine)&&credential?.engines[selectedEngine]===false);
  const [translations,setTranslations]=useState<Record<string,string>>({});
  const byText=useMemo(()=>translationIndex(translations),[translations]);
@@ -164,19 +185,22 @@ export default function BilingualReading({resourceId,pdf,adapter,adapters,onSele
  const alive=useRef(true),abort=useRef<AbortController|undefined>(undefined);
  useEffect(()=>{alive.current=true;return()=>{alive.current=false;abort.current?.abort();};},[]);
  useEffect(()=>{try{localStorage.setItem('echopaper-bilingual:view',view);}catch{/* Reading preferences are optional. */}},[view]);
+ const checkCredentials=!!loaded&&(!loaded.layout||needKey);
  useEffect(()=>{
+  if(!checkCredentials)return;
   let controller:AbortController|undefined;
   const refreshCredential=()=>{
    controller?.abort();
    const request=controller=new AbortController();
    void readOcrCredentials(request.signal).then(status=>{
-    if(!request.signal.aborted){setCredential(status);setNeedKey(false);}
+    if(!request.signal.aborted)setCredential(status);
    }).catch(()=>{});
   };
   refreshCredential();
-  window.addEventListener(OCR_CONFIG_EVENT,refreshCredential);
-  return()=>{controller?.abort();window.removeEventListener(OCR_CONFIG_EVENT,refreshCredential);};
- },[]);
+  const onChange=()=>{setNeedKey(false);setError('');refreshCredential();};
+  window.addEventListener(OCR_CONFIG_EVENT,onChange);
+  return()=>{controller?.abort();window.removeEventListener(OCR_CONFIG_EVENT,onChange);};
+ },[checkCredentials]);
 
  const backgroundVersion=backgroundStatus?`${backgroundStatus.stage}:${backgroundStatus.done}:${backgroundStatus.updatedAt??''}`:'';
  const backgroundVersionRef=useRef(backgroundVersion);backgroundVersionRef.current=backgroundVersion;
@@ -209,6 +233,48 @@ export default function BilingualReading({resourceId,pdf,adapter,adapters,onSele
  },[!!loaded,backgroundVersion,resourceId,running,parsing,saving]);
 
  const doc:BilingualDocument|undefined=useMemo(()=>loaded?.layout?buildBilingualDocument(loaded.layout,{translateAppendix}):undefined,[loaded?.layout,translateAppendix]);
+ // The original PDF and reflowed translation share page numbers, never pixel offsets.
+ const pageRef=useRef(initialPage),notifyPage=useRef(onReadingPage);
+ pageRef.current=initialPage;notifyPage.current=onReadingPage;
+ useLayoutEffect(()=>{
+  const root=host.current?.querySelector<HTMLElement>('.bi-doc');
+  if(!root||!doc||loaded?.stale)return;
+  const key=[resourceId,loaded?.layout?.sourceHash,displayView].join(':');
+  const saved=readingAnchors.get(key);
+  const nodes=Array.from(root.querySelectorAll<HTMLElement>('[data-pdf-page]'));
+  const start=pageRef.current;
+  const exact=saved?.page===start&&saved.id?nodes.find(n=>n.id===saved.id):undefined;
+  const anchor=exact??nodes.find(n=>Number(n.dataset.pdfPage)===start);
+  if(anchor&&(start>1||exact)){
+   const collapsed=anchor.closest('details');if(collapsed)collapsed.open=true;
+   root.scrollTop+=anchor.getBoundingClientRect().top-root.getBoundingClientRect().top-(exact?saved!.offset:52);
+  }
+  let frame=0;
+  const capture=()=>{
+   if(!root.clientHeight)return;
+   const rect=root.getBoundingClientRect();
+   const x=rect.left+Math.min(250,rect.width*.36),y=rect.top+Math.min(95,rect.height*.35);
+   let node=document.elementFromPoint(x,y)?.closest<HTMLElement>('[data-pdf-page]');
+   if(!node||!root.contains(node)){
+    let lo=0,hi=nodes.length;
+    while(lo<hi){
+     const mid=(lo+hi)>>1;
+     if(nodes[mid].getBoundingClientRect().bottom<y)lo=mid+1;else hi=mid;
+    }
+    node=nodes[lo];
+   }
+   if(!node||!node.offsetHeight)return;
+   const page=Number(node.dataset.pdfPage);
+   if(!Number.isInteger(page)||page<1)return;
+   readingAnchors.delete(key);
+   readingAnchors.set(key,{id:node.id,page,offset:node.getBoundingClientRect().top-rect.top});
+   if(readingAnchors.size>30)readingAnchors.delete(readingAnchors.keys().next().value!);
+   if(page!==pageRef.current){pageRef.current=page;notifyPage.current?.(page);}
+  };
+  const track=()=>{cancelAnimationFrame(frame);frame=requestAnimationFrame(capture);};
+  root.addEventListener('scroll',track,{passive:true});
+  return()=>{cancelAnimationFrame(frame);root.removeEventListener('scroll',track);};
+ },[!!doc,resourceId,loaded?.layout?.sourceHash,loaded?.stale,displayView]);
  const stats=useMemo(()=>doc?bilingualStats(doc):undefined,[doc]);
  /** 标题与摘要作为全篇背景，帮助模型统一术语和指代。 */
  const background=useMemo(()=>{
@@ -216,6 +282,27 @@ export default function BilingualReading({resourceId,pdf,adapter,adapters,onSele
   const abstract=doc.blocks.find(b=>b.section==='body'&&b.role==='paragraph'&&b.text.length>80);
   return [doc.title&&`论文标题：${doc.title}`,abstract&&`摘要片段：${abstract.text.slice(0,500)}`].filter(Boolean).join('\n');
  },[doc]);
+ const searchMatches=useMemo(()=>doc?findBilingualMatches(doc.blocks,block=>block.translate?lookup(translations,byText,adapter,target,block.text):undefined,searchQuery):[],[doc,translations,byText,adapter,target,searchQuery]);
+ const clampedSearchIndex=searchMatches.length?((activeMatchIndex%searchMatches.length)+searchMatches.length)%searchMatches.length:0;
+ const activeSearchMatch=searchMatches.length?searchMatches[clampedSearchIndex]:undefined;
+ const searchNotifyRef=useRef(onSearchMatches);
+ searchNotifyRef.current=onSearchMatches;
+ useEffect(()=>{
+  searchNotifyRef.current?.({total:searchMatches.length,currentPage:activeSearchMatch?.page});
+ },[searchMatches.length,activeSearchMatch?.page,clampedSearchIndex]);
+ const searchState=useMemo<BilingualSearchState>(()=>({
+  highlight:buildTermHighlightRegex(parseSearchTerms(searchQuery)),
+  matchedIds:new Set(searchMatches.map(item=>item.blockId)),
+  activeId:activeSearchMatch?.blockId,
+ }),[searchQuery,searchMatches,activeSearchMatch?.blockId]);
+ useEffect(()=>{
+  if(!loaded?.parsed||!activeSearchMatch?.blockId)return;
+  const targetNode=Array.from(host.current?.querySelectorAll<HTMLElement>('[id]')??[]).find(node=>node.id===activeSearchMatch.blockId);
+  if(!targetNode)return;
+  const details=targetNode.closest('details');
+  if(details&&!details.open)details.open=true;
+  requestAnimationFrame(()=>targetNode.scrollIntoView({block:'center',behavior:'smooth'}));
+ },[activeSearchMatch?.blockId,displayView,loaded?.parsed]);
 
  async function parse(force=false){
   setParsing(true);setError('');setNotice('');
@@ -228,7 +315,7 @@ export default function BilingualReading({resourceId,pdf,adapter,adapters,onSele
     :`${value.switched??''}解析完成，${value.engineLabel?value.engineLabel+' ':''}计费 ${value.layout.costPages} 页。`);
    const counts=await api<Usage>('/api/workspace/bilingual/usage').catch(()=>undefined);
    if(alive.current&&counts)setUsage(counts);
-  }catch(e:any){if(alive.current){setError(e.message);if(/密钥|访问令牌/.test(e.message||''))setNeedKey(true);}}
+  }catch(e:any){if(alive.current){setError(e.message);if(e.data?.code==='credential_locked'||/密钥|访问令牌/.test(e.message||''))setNeedKey(true);}}
   finally{if(alive.current)setParsing(false);}
  }
 
@@ -269,9 +356,10 @@ export default function BilingualReading({resourceId,pdf,adapter,adapters,onSele
    .then(()=>{saveError='';})
    .catch((error:Error)=>{saveError=error.message;})
    .finally(()=>{flushWork=undefined;});
+  let blocked:TranslationSetupError|undefined;
   const queue=[...pending];
   const worker=async()=>{
-   while(queue.length&&!controller.signal.aborted){
+   while(!blocked&&queue.length&&!controller.signal.aborted){
     const block=queue.shift()!;const key=cacheKey(adapter,target,block.text);
     try{
      if(block.text.length>MAX_BLOCK_CHARS){failed++;done++;if(alive.current)setProgress({done,total:pending.length});continue;}
@@ -279,7 +367,12 @@ export default function BilingualReading({resourceId,pdf,adapter,adapters,onSele
      const text=await adapter.translate({resourceId,text:block.text,target,source:'pdf',context},controller.signal,()=>{});
      if(controller.signal.aborted||!alive.current)return;
      if(text.trim()){buffer[key]=text.trim();setTranslations(current=>({...current,[key]:text.trim()}));}
-    }catch(e:any){if(!controller.signal.aborted)failed++;}
+    }catch(error){
+     if(controller.signal.aborted)return;
+     // Stop taking new blocks, but let successful in-flight blocks reach the save buffer.
+     if(error instanceof TranslationSetupError){blocked??=error;return;}
+     failed++;
+    }
     done++;if(alive.current)setProgress({done,total:pending.length});
     if(Object.keys(buffer).length>=SAVE_EVERY)await flush();
    }
@@ -289,7 +382,8 @@ export default function BilingualReading({resourceId,pdf,adapter,adapters,onSele
    await flush();
    if(alive.current){setRunning(false);abort.current=undefined;
     if(saveError)setError(`译文尚未保存成功，请点击重试保存。${saveError}`);
-    else if(controller.signal.aborted)setNotice('已停止；已完成的译文都已保存，继续翻译会从未完成处接着来。');
+    else if(blocked)setError(blocked);
+    else if(controller.signal.aborted)setNotice('已停止。已保存完成的译文，下次将从未完成处继续。');
     else if(failed)setError(`有 ${failed} 段未翻译成功，可再次点击“翻译正文”补齐。`);
     else setNotice('正文翻译完成。');}
   }
@@ -305,12 +399,12 @@ export default function BilingualReading({resourceId,pdf,adapter,adapters,onSele
   <p>先解析这篇 PDF 的版面，再只翻译正文。图片、公式、表格保持原样，参考文献和附录默认保留原文。</p>
   {usage&&<EngineSwitch usage={usage} engine={selectedEngine||''} onEngine={id=>{setEngine(id);setNeedKey(false);setError('');}} disabled={parsing}/>}
   {missingKey?<div className="bi-key">
-   <p className="bi-hint">请先配置所选 OCR 引擎的凭据。保存和测试不会提交 PDF，配置好后回到这里解析。</p>
+   {!error&&<p className="bi-hint">请先配置所选 OCR 引擎的凭据。保存和测试不会提交 PDF，配置好后回到这里解析。</p>}
    <button className="bi-primary" onClick={()=>openModelSettings('ocr',selectedEngine)}>配置 OCR API</button>
   </div>:<button className="bi-primary" disabled={parsing} onClick={()=>void parse()}>{parsing?<><LoaderCircle size={15} className="spin"/>正在解析（通常 10–60 秒）…</>:'解析全文版面'}</button>}
   {error&&<p className="bi-error" role="alert">{error}</p>}
   {!error&&backgroundStatus?.stage==='failed'&&backgroundStatus.error&&<p className="bi-error" role="alert">{backgroundStatus.error}</p>}
-  <p className="bi-hint">解析结果按这份文件的内容缓存，同一篇不会重复计费。</p>
+  <p className="bi-hint">同一份文件会优先使用已有解析结果。手动重新解析可能再次计费。</p>
  </div>;
 
  const untranslated=doc?doc.blocks.filter(b=>b.translate&&!lookup(translations,byText,adapter,target,b.text)).length:0;
@@ -352,8 +446,11 @@ export default function BilingualReading({resourceId,pdf,adapter,adapters,onSele
   {sourceHash&&!loaded.stale&&Object.keys(unsaved.current.get(sourceHash)??{}).length>0&&!running&&<button className="bi-primary small" disabled={saving||parsing} onClick={()=>{
    setSaving(true);void flushTranslations(sourceHash).then(()=>{setError('');setNotice('译文已保存。');}).catch(error=>setError(error.message)).finally(()=>setSaving(false));
   }}>{saving?'正在保存…':'重试保存'}</button>}
-  {error&&<p className="bi-error" role="alert">{error}<button onClick={()=>setError('')} aria-label="关闭">×</button></p>}
-  {doc&&<article className={`bi-doc view-${displayView}`} tabIndex={0} aria-label="论文阅读正文">
+  {error&&<p className="bi-error" role="alert">{error}
+   {problem instanceof TranslationSetupError&&<button className="bi-settings-link" onClick={()=>openModelSettings('translations')}>打开翻译设置</button>}
+   <button onClick={()=>setError('')} aria-label="关闭">×</button>
+  </p>}
+  {doc&&<BilingualSearchContext.Provider value={searchState}><article className={`bi-doc view-${displayView}`} tabIndex={0} aria-label="论文阅读正文">
    <div className="bi-pane-tools">
     {view!=='zh'&&<div className="bi-tools-source"><BilingualZoom label="原文" active={view==='en'||activeSide==='source'} value={layout.sourceZoom} onChange={sourceZoom=>updateLayout({sourceZoom})}/></div>}
     {view!=='en'&&<div className="bi-tools-target"><BilingualZoom label="译文" active={view==='zh'||activeSide==='translation'} value={layout.translationZoom} onChange={translationZoom=>updateLayout({translationZoom})}/></div>}
@@ -361,11 +458,12 @@ export default function BilingualReading({resourceId,pdf,adapter,adapters,onSele
    {displayView==='page'
     ?<PageByPage doc={doc} translations={translations} byText={byText} adapter={adapter} target={target} pdf={pdf} split={split} sourceZoom={layout.sourceZoom}/>
     :<Body doc={doc} translations={translations} byText={byText} adapter={adapter} target={target} pdf={loaded.stale?undefined:pdf} onJumpToPage={loaded.stale?undefined:onJumpToPage} split={displayView==='columns'?split:undefined}/>}
-  </article>}
+  </article></BilingualSearchContext.Provider>}
  </div>;
 }
 
 const Body=memo(function Body({doc,translations,byText,adapter,target,pdf,onJumpToPage,split}:{doc:BilingualDocument;translations:Record<string,string>;byText:Map<string,string>;adapter?:TranslationAdapter;target:TranslationLanguage;pdf?:PDFDocumentProxy;onJumpToPage?:(page:number)=>void;split?:BilingualSplitControls}){
+ const search=useContext(BilingualSearchContext);
  const nodes:ReactElement[]=[];
  const title=doc.blocks.find(b=>b.role==='doc_title');
  const metadata=doc.blocks.filter(b=>b.role==='meta'&&b.page===title?.page).sort((a,b)=>(a.rect?.[1]??0)-(b.rect?.[1]??0));
@@ -376,7 +474,8 @@ const Body=memo(function Body({doc,translations,byText,adapter,target,pdf,onJump
   const entries=group.filter(b=>b.role==='reference').length;
   const count=entries||group.filter(b=>b.role!=='figure'&&b.role!=='equation').length;
   const unit=entries?'条':'段';
-  nodes.push(<details key={`skip-${nodes.length}`} className="bi-skipped"><summary><ChevronRight size={14}/><span>{label}</span><em>保留原文 · {count} {unit}</em></summary>
+  const hasMatch=group.some(block=>search.matchedIds.has(block.id));
+  nodes.push(<details key={`skip-${nodes.length}`} className="bi-skipped" open={hasMatch||undefined}><summary><ChevronRight size={14}/><span>{label}</span><em>保留原文 · {count} {unit}</em></summary>
    <div>{group.map(block=><Block key={block.id} block={block} translations={translations} byText={byText} adapter={adapter} target={target} pdf={pdf} split={split}/>)}</div></details>);
   group=[];groupSection='';
  };
@@ -406,26 +505,28 @@ const Body=memo(function Body({doc,translations,byText,adapter,target,pdf,onJump
  }
  flush();
  return <>
-  {title&&<header className="bi-title" data-pdf-page={title.page+1}><h1 data-bi-side="source" lang={target==='zh-CN'?'en':'zh-CN'}><MathText text={title.text}/></h1>
-   {lookup(translations,byText,adapter,target,title.text)&&<p data-bi-side="translation" lang={target==='zh-CN'?'zh-CN':'en'}>{lookup(translations,byText,adapter,target,title.text)}</p>}
+  {title&&<header id={title.id} className={`bi-title ${search.matchedIds.has(title.id)?'is-search-hit':''} ${search.activeId===title.id?'is-search-current':''}`} data-pdf-page={title.page+1}><h1 data-bi-side="source" lang={target==='zh-CN'?'en':'zh-CN'}><MathText text={title.text}/></h1>
+   {lookup(translations,byText,adapter,target,title.text)&&<p data-bi-side="translation" lang={target==='zh-CN'?'zh-CN':'en'}><MathText text={lookup(translations,byText,adapter,target,title.text)!}/></p>}
    {metadata.map(block=><Block key={block.id} block={block} translations={translations} byText={byText} adapter={adapter} target={target} pdf={pdf} split={split}/>)}</header>}
   {nodes}
  </>;
 });
 const Block=memo(function Block({block,translations,byText,adapter,target,pdf,split}:{block:BilingualBlock;translations:Record<string,string>;byText:Map<string,string>;adapter?:TranslationAdapter;target:TranslationLanguage;pdf?:PDFDocumentProxy;split?:BilingualSplitControls}){
+ const search=useContext(BilingualSearchContext);
+ const hitClass=`${search.matchedIds.has(block.id)?'is-search-hit':''} ${search.activeId===block.id?'is-search-current':''}`;
  const zh=block.translate?lookup(translations,byText,adapter,target,block.text):undefined;
  if(block.role==='figure')return <figure className="bi-figure" data-bi-side="source" id={block.id} data-pdf-page={block.page+1}>
   <PdfRegion pdf={pdf} block={block} label={`原文第 ${block.page+1} 页插图`}/></figure>;
- if(block.role==='equation'){const html=equation(block.text);return <div className="bi-equation" data-bi-side="source" id={block.id} data-pdf-page={block.page+1}>{html?<span dangerouslySetInnerHTML={{__html:html}}/>:<code>{block.text}</code>}</div>;}
+ if(block.role==='equation'){const html=equation(block.text);return <div className={`bi-equation ${hitClass}`} data-bi-side="source" id={block.id} data-pdf-page={block.page+1}>{html?<span dangerouslySetInnerHTML={{__html:html}}/>:<code>{block.text}</code>}</div>;}
  // 表格直接用原版截图：重排后的 HTML 表格既失真又过高。
- if(block.role==='table')return <div className="bi-table" data-bi-side="source" id={block.id} data-pdf-page={block.page+1}>
+ if(block.role==='table')return <div className={`bi-table ${hitClass}`} data-bi-side="source" id={block.id} data-pdf-page={block.page+1}>
   <PdfRegion pdf={pdf} block={block} label={`原文第 ${block.page+1} 页表格`}
    fallback={block.tableHtml?<div className="bi-table-html" dangerouslySetInnerHTML={{__html:safeTable(block.tableHtml)}}/>:<pre>{block.text}</pre>}/></div>;
- if(block.role==='code')return <pre className="bi-code" data-bi-side="source" id={block.id} data-pdf-page={block.page+1}>{block.text}</pre>;
- if(block.role==='reference')return <p className="bi-ref" data-bi-side="source" id={block.id} data-pdf-page={block.page+1}>{block.text}</p>;
- if(block.role==='meta')return <p className="bi-meta" data-bi-side="source" id={block.id} data-pdf-page={block.page+1}><MathText text={block.text}/></p>;
+ if(block.role==='code')return <pre className={`bi-code ${hitClass}`} data-bi-side="source" id={block.id} data-pdf-page={block.page+1}><HighlightText text={block.text} highlight={search.highlight}/></pre>;
+ if(block.role==='reference')return <p className={`bi-ref ${hitClass}`} data-bi-side="source" id={block.id} data-pdf-page={block.page+1}><HighlightText text={block.text} highlight={search.highlight}/></p>;
+ if(block.role==='meta')return <p className={`bi-meta ${hitClass}`} data-bi-side="source" id={block.id} data-pdf-page={block.page+1}><MathText text={block.text}/></p>;
  const Tag=block.role==='heading'?(block.subType.endsWith('_3')||block.subType.endsWith('_4')?'h3':'h2'):'p';
- return <div className={`bi-pair ${block.role} ${block.translate?'is-translatable':''} ${zh?'has-zh':''}`} id={block.id} data-pdf-page={block.page+1}>
+ return <div className={`bi-pair ${block.role} ${block.translate?'is-translatable':''} ${zh?'has-zh':''} ${hitClass}`} id={block.id} data-pdf-page={block.page+1}>
   <Tag className="bi-orig" data-bi-side="source" lang={target==='zh-CN'?'en':'zh-CN'}><MathText text={block.text}/></Tag>
   {split&&block.translate&&<BilingualDivider controls={split} focusable={block.id===split.firstId}/>}
   {zh?<Tag className="bi-zh" data-bi-side="translation" lang={target==='zh-CN'?'zh-CN':'en'}><MathText text={zh}/></Tag>
@@ -434,68 +535,76 @@ const Block=memo(function Block({block,translations,byText,adapter,target,pdf,sp
  </div>;
 });
 
-function revokeBlob(url:string){if(url.startsWith('blob:'))URL.revokeObjectURL(url);}
-function canvasToBlobUrl(canvas:HTMLCanvasElement):Promise<string>{
- return new Promise<string>((resolve,reject)=>{
-  const release=()=>{canvas.width=0;canvas.height=0;};
-  if(typeof canvas.toBlob!=='function'){
-   try{const url=canvas.toDataURL('image/png');release();resolve(url);}catch(e){release();reject(e);}
-   return;
-  }
-  canvas.toBlob(blob=>{
-   release();
-   if(blob)resolve(URL.createObjectURL(blob));else reject(Error('无法编码图像'));
-  },'image/png');
- });
+function clearPdfBitmap(host:HTMLDivElement){
+ const canvas=host.firstElementChild;
+ if(canvas instanceof HTMLCanvasElement){canvas.width=0;canvas.height=0;canvas.remove();}
 }
 
-/**
- * 按版面坐标从原 PDF 裁出一块区域渲染成图片：表格与插图因此保持原版式。
- * 坐标来自解析结果的 position，按该页尺寸换算到 PDF 点坐标；进入视口才渲染。
- */
-function PdfRegion({pdf,block,label,fallback}:{pdf?:PDFDocumentProxy;block:BilingualBlock;label:string;fallback?:ReactElement}){
- const host=useRef<HTMLDivElement>(null);
- const [url,setUrl]=useState('');
- const [failed,setFailed]=useState(false);
- const [sourceFailed,setSourceFailed]=useState(false);
- const source=block.imageUrl&&!sourceFailed?block.imageUrl:undefined;
- const ready=!!pdf&&!!block.rect&&!!block.pageWidth&&!!block.pageHeight;
- const geometry=JSON.stringify([block.page,block.rect,block.cropRect,block.pageWidth,block.pageHeight]);
- useEffect(()=>setSourceFailed(false),[block.imageUrl]);
+function PdfBitmap({pdf,page,label,ratio,region,fallback}:{pdf?:PDFDocumentProxy;page:number;label:string;ratio:number;region?:BilingualBlock;fallback?:ReactElement}){
+ const host=useRef<HTMLDivElement>(null),image=useRef<HTMLDivElement>(null);
+ const [visible,setVisible]=useState(false),[width,setWidth]=useState(0);
+ const [status,setStatus]=useState<'pending'|'ready'|'failed'>('pending');
+ const geometry=region&&JSON.stringify([region.rect,region.cropRect,region.pageWidth,region.pageHeight]);
  useEffect(()=>{
-  setUrl(old=>{revokeBlob(old);return '';});setFailed(false);
-  if(source||!ready)return;
-  const node=host.current;if(!node)return;
-  let cancelled=false,currentBlob='';
-  let renderTask:RenderTask|undefined;
-  const observer=new IntersectionObserver(async entries=>{
-   if(!entries[0].isIntersecting||cancelled)return;
-   observer.disconnect();
+  const node=host.current;if(!node||!pdf)return;
+  return observePdfVisibility(node,node.closest('.bi-doc'),600,setVisible);
+ },[pdf]);
+ useLayoutEffect(()=>{
+  const node=host.current;if(!node||!visible)return;
+  let timer:ReturnType<typeof setTimeout>|undefined;
+  const measure=()=>setWidth(node.clientWidth);
+  const observer=new ResizeObserver(()=>{clearTimeout(timer);timer=setTimeout(measure,100);});
+  measure();observer.observe(node);
+  return()=>{clearTimeout(timer);observer.disconnect();};
+ },[visible]);
+ useEffect(()=>{
+  const target=image.current;if(!target)return;
+  setStatus('pending');
+  return()=>clearPdfBitmap(target);
+ },[pdf,page,visible,geometry]);
+ useEffect(()=>{
+  const target=image.current;
+  if(!pdf||!visible||!width||!target)return;
+  let cancelled=false,task:RenderTask|undefined;
+  const draw=async()=>{
+   const source=await pdf.getPage(page+1);
+   if(cancelled)return;
+   const viewport=source.getViewport({scale:1});
+   const bounds=region?pdfRegionBounds(region,viewport):{x:0,y:0,width:viewport.width,height:viewport.height};
+   if(!bounds)throw Error('PDF 区域无效');
+   const scale=pdfRasterScale(bounds.width,bounds.height,width*(window.devicePixelRatio||1)/bounds.width);
+   const canvas=document.createElement('canvas');
+   canvas.width=Math.max(1,Math.floor(bounds.width*scale));
+   canvas.height=Math.max(1,Math.floor(bounds.height*scale));
+   canvas.setAttribute('role','img');canvas.setAttribute('aria-label',label);
    try{
-    const page=await pdf!.getPage(block.page+1);
+    const context=canvas.getContext('2d');if(!context)throw Error('无法绘制 PDF 区域');
+    const sx=canvas.width/bounds.width,sy=canvas.height/bounds.height;
+    task=source.render({canvas,canvasContext:context,viewport,transform:[sx,0,0,sy,-bounds.x*sx,-bounds.y*sy]});
+    await task.promise;
     if(cancelled)return;
-    const base=page.getViewport({scale:1});
-    const bounds=pdfRegionBounds(block,base);
-    if(!bounds)throw Error('区域无效');
-    const {x,y,width:w,height:h}=bounds;
-    const scale=Math.min(4,Math.max(2,(node.clientWidth||700)/w*(window.devicePixelRatio||1)));
-    const canvas=document.createElement('canvas');
-    canvas.width=Math.round(w*scale);canvas.height=Math.round(h*scale);
-    const context=canvas.getContext('2d');if(!context)throw Error('无法绘制');
-    context.fillStyle='#fff';context.fillRect(0,0,canvas.width,canvas.height);
-    renderTask=page.render({canvas,canvasContext:context,viewport:page.getViewport({scale}),transform:[1,0,0,1,-x*scale,-y*scale]});
-    await renderTask.promise;
-    const blobUrl=await canvasToBlobUrl(canvas);
-    if(cancelled){revokeBlob(blobUrl);return;}
-    currentBlob=blobUrl;setUrl(blobUrl);
-   }catch{if(!cancelled)setFailed(true);}
-  },{rootMargin:'600px'});
-  observer.observe(node);
-  return()=>{cancelled=true;observer.disconnect();renderTask?.cancel();revokeBlob(currentBlob);};
- },[ready,pdf,block.id,geometry,source]);
- if(source)return <div ref={host} className="bi-region"><img src={source} alt={label} loading="lazy" onError={()=>setSourceFailed(true)}/></div>;
- if(!ready||failed)return <div ref={host} className="bi-region">{fallback??<div className="bi-placeholder">{label}</div>}</div>;
- return <div ref={host} className="bi-region">{url?<img src={url} alt={label} loading="lazy"/>:<div className="bi-region-wait">{label} · 正在取原版…</div>}</div>;
+    clearPdfBitmap(target);target.append(canvas);setStatus('ready');
+   }finally{if(canvas.parentNode!==target){canvas.width=0;canvas.height=0;}}
+  };
+  void draw().catch(()=>{if(!cancelled&&!target.firstElementChild)setStatus('failed');});
+  return()=>{cancelled=true;task?.cancel();};
+ },[pdf,page,visible,width,geometry,label]);
+ return <div ref={host} className="bi-pdf-bitmap" style={{aspectRatio:ratio}}>
+  <div className="bi-pdf-image" ref={image}/>
+  {status!=='ready'&&<div className="bi-pdf-message">{status==='failed'?(fallback??<div className="bi-region-wait">无法读取{label}</div>):<div className="bi-region-wait">正在渲染{label}…</div>}</div>}
+ </div>;
+}
+
+/** 解析器提供的裁图优先。缺图或加载失败时，同样保留原文位置和比例。 */
+function PdfRegion({pdf,block,label,fallback}:{pdf?:PDFDocumentProxy;block:BilingualBlock;label:string;fallback?:ReactElement}){
+ const [failedSource,setFailedSource]=useState<string>();
+ const source=block.imageUrl!==failedSource?block.imageUrl:undefined;
+ const rect=source?block.rect:block.cropRect??block.rect;
+ const ratio=rect&&rect[2]>0&&rect[3]>0?rect[2]/rect[3]:undefined;
+ const alternative=fallback??<div className="bi-placeholder">{label}</div>;
+ return <div className="bi-region">{source?
+  <div className={ratio?'bi-pdf-bitmap':''} style={{aspectRatio:ratio}}><img src={source} alt={label} loading="lazy" decoding="async" onError={()=>setFailedSource(source)}/></div>
+  :pdf&&ratio&&block.pageWidth&&block.pageHeight?<PdfBitmap pdf={pdf} page={block.page} region={block} label={label} ratio={ratio} fallback={alternative}/>:alternative}</div>;
 }
 
 /**
@@ -503,6 +612,7 @@ function PdfRegion({pdf,block,label,fallback}:{pdf?:PDFDocumentProxy;block:Bilin
  * 图、表、公式都留在左边的原版里，右边因此是一列干净的中文正文。
  */
 function PageByPage({doc,translations,byText,adapter,target,pdf,split,sourceZoom}:{doc:BilingualDocument;translations:Record<string,string>;byText:Map<string,string>;adapter?:TranslationAdapter;target:TranslationLanguage;pdf?:PDFDocumentProxy;split:BilingualSplitControls;sourceZoom:number}){
+ const search=useContext(BilingualSearchContext);
  const pages=new Map<number,BilingualBlock[]>();
  for(const block of doc.blocks){
   const list=pages.get(block.page);
@@ -511,72 +621,26 @@ function PageByPage({doc,translations,byText,adapter,target,pdf,split,sourceZoom
  return <>{[...pages.entries()].sort((a,b)=>a[0]-b[0]).map(([page,blocks],index)=>{
   const prose=blocks.filter(b=>['doc_title','heading','paragraph','caption','footnote'].includes(b.role));
   const back=blocks.length>0&&blocks.every(b=>(b.section==='references'||b.section==='appendix')&&!b.translate);
+  const dimensions=blocks.find(block=>block.pageWidth&&block.pageHeight);
+  const ratio=dimensions?dimensions.pageWidth!/dimensions.pageHeight!:612/792;
   return <section key={page} className="bi-spread" data-pdf-page={page+1}>
-   <div className="bi-spread-left" data-bi-side="source"><PdfPageImage pdf={pdf} page={page} zoom={sourceZoom}/><span className="bi-spread-no">第 {page+1} 页</span></div>
+   <div className="bi-spread-left" data-bi-side="source"><div className="bi-pageshot" style={{width:`${sourceZoom}%`}}><PdfBitmap pdf={pdf} page={page} label={`原文第 ${page+1} 页`} ratio={ratio}/></div><span className="bi-spread-no">第 {page+1} 页</span></div>
    <BilingualDivider controls={split} focusable={index===0} label={`调整原文与译文比例 · 第 ${page+1} 页`}/>
    <div className="bi-spread-right" data-bi-side="translation">
     {back?<p className="bi-spread-note">本页属于参考文献或附录，按设置保留原文。</p>
      :prose.length?prose.map(block=>{
       const zh=block.translate?lookup(translations,byText,adapter,target,block.text):undefined;
       const heading=block.role==='heading'||block.role==='doc_title';
-      if(!zh)return <p key={block.id} className={`bi-spread-raw ${heading?'heading':''}`} lang={target==='zh-CN'?'en':'zh-CN'}><MathText text={block.text}/></p>;
+      const hitClass=`${search.matchedIds.has(block.id)?'is-search-hit':''} ${search.activeId===block.id?'is-search-current':''}`;
+      if(!zh)return <p key={block.id} id={block.id} className={`bi-spread-raw ${heading?'heading':''} ${hitClass}`} lang={target==='zh-CN'?'en':'zh-CN'}><MathText text={block.text}/></p>;
       return heading
-       ?<h2 key={block.id} className="bi-spread-h" lang="zh-CN"><MathText text={zh}/></h2>
-       :<p key={block.id} className={`bi-spread-p ${block.role==='caption'||block.role==='footnote'?'small':''}`} lang="zh-CN"><MathText text={zh}/></p>;
+       ?<h2 key={block.id} id={block.id} className={`bi-spread-h ${hitClass}`} lang="zh-CN"><MathText text={zh}/></h2>
+       :<p key={block.id} id={block.id} className={`bi-spread-p ${block.role==='caption'||block.role==='footnote'?'small':''} ${hitClass}`} lang="zh-CN"><MathText text={zh}/></p>;
      })
      :<p className="bi-spread-note">本页没有需要翻译的正文。</p>}
    </div>
   </section>;
  })}</>;
-}
-
-/** 整页原版渲染，进入视口才画，避免一次性渲染几十页。 */
-function PdfPageImage({pdf,page,zoom}:{pdf?:PDFDocumentProxy;page:number;zoom:number}){
- const host=useRef<HTMLDivElement>(null),renderedFor=useRef<{pdf?:PDFDocumentProxy;page:number;width:number;url:string}>(undefined);
- const [url,setUrl]=useState(''),[failed,setFailed]=useState(false),[visible,setVisible]=useState(false),[width,setWidth]=useState(0);
- useEffect(()=>{
-  const node=host.current;if(!node)return;
-  const observer=new IntersectionObserver(entries=>setVisible(entries[0]?.isIntersecting??false),{rootMargin:'900px'});
-  observer.observe(node);return()=>observer.disconnect();
- },[]);
- useLayoutEffect(()=>{
-  const node=host.current;if(!node)return;
-  let timer:ReturnType<typeof setTimeout>|undefined;
-  const measure=()=>{clearTimeout(timer);timer=setTimeout(()=>setWidth(Math.round(node.clientWidth)),120);};
-  setWidth(Math.round(node.clientWidth));const observer=new ResizeObserver(measure);observer.observe(node);
-  return()=>{clearTimeout(timer);observer.disconnect();};
- },[]);
- useEffect(()=>()=>{if(renderedFor.current){revokeBlob(renderedFor.current.url);renderedFor.current=undefined;}},[]);
- useEffect(()=>{
-  if(!pdf||!width)return;
-  if(!visible){
-   if(renderedFor.current){revokeBlob(renderedFor.current.url);renderedFor.current=undefined;setUrl('');}
-   return;
-  }
-  if(renderedFor.current?.pdf===pdf&&renderedFor.current.page===page&&renderedFor.current.width===width&&renderedFor.current.url)return;
-  let cancelled=false,task:RenderTask|undefined;
-  setFailed(false);
-  void (async()=>{
-   try{
-    const target=await pdf.getPage(page+1);if(cancelled)return;
-    const base=target.getViewport({scale:1});
-    const scale=Math.min(4,Math.max(1,width*(window.devicePixelRatio||1)/base.width));
-    const viewport=target.getViewport({scale}),canvas=document.createElement('canvas');
-    canvas.width=Math.ceil(viewport.width);canvas.height=Math.ceil(viewport.height);
-    const context=canvas.getContext('2d');if(!context)throw Error('无法绘制');
-    context.fillStyle='#fff';context.fillRect(0,0,canvas.width,canvas.height);
-    task=target.render({canvas,canvasContext:context,viewport});await task.promise;
-    const blobUrl=await canvasToBlobUrl(canvas);
-    if(cancelled){revokeBlob(blobUrl);return;}
-    if(renderedFor.current)revokeBlob(renderedFor.current.url);
-    renderedFor.current={pdf,page,width,url:blobUrl};setUrl(blobUrl);
-   }catch{if(!cancelled)setFailed(true);}
-  })();
-  return()=>{cancelled=true;task?.cancel();};
- },[pdf,page,width,visible]);
- return <div ref={host} className="bi-pageshot" style={{width:`${zoom}%`}}>
-  {url?<img src={url} alt={`原文第 ${page+1} 页`} loading="lazy"/>:<div className="bi-region-wait">{failed?'无法读取原版页面':'正在渲染原版页面…'}</div>}
- </div>;
 }
 
 /**
@@ -594,10 +658,10 @@ function EngineSwitch({usage,engine,onEngine,disabled}:{usage:Usage;engine:strin
    const span=item.period==='day'?'今日':'本月';
    return <button key={item.id} aria-pressed={active===item.id} disabled={disabled}
     className={low?'low':''}
-    title={`${item.label}｜${item.note}｜${span}已用 ${item.used} 页${item.remaining!==null?`，剩 ${item.remaining} 页`:'（未设额度）'}`}
+    title={`${item.label}｜${item.note}｜${span}已用 ${item.used} 页${item.remaining!==null?`，本地估计剩余 ${item.remaining} 页`:'（未设额度）'}`}
     onClick={()=>onEngine(item.id)}>
     <span className="bi-engine-name">{short}</span>
-    <small>{item.remaining!==null?`${span}剩 ${item.remaining}`:`${span}已用 ${item.used}`}</small>
+    <small>{item.remaining!==null?`${span}约剩 ${item.remaining}`:`${span}已用 ${item.used}`}</small>
    </button>;
   })}
  </span>;
@@ -608,7 +672,7 @@ function UsageChip({usage,onSaved}:{usage:Usage;onSaved:(value:Usage)=>void}){
  const [quota,setQuota]=useState<Record<string,string>>(()=>Object.fromEntries(usage.engines.map(e=>[e.id,e.quota?String(e.quota):''])));
  const [threshold,setThreshold]=useState(String(usage.settings.threshold));
  const [auto,setAuto]=useState(usage.settings.autoSwitch);
- const used=usage.engines.reduce((n,e)=>n+e.used,0);
+ const usageSummary=usage.engines.map(item=>`${item.label} ${item.period==='day'?'今日':'本月'}已用 ${item.used} 页`).join(' · ');
  const low=usage.engines.find(e=>e.remaining!==null&&e.remaining<=usage.settings.threshold);
  async function save(){
   setSaving(true);setError('');
@@ -620,20 +684,19 @@ function UsageChip({usage,onSaved}:{usage:Usage;onSaved:(value:Usage)=>void}){
   finally{setSaving(false);}
  }
  return <span className="bi-usage">
-  <button className={`bi-usage-chip ${low?'low':''}`} onClick={()=>setOpen(v=>!v)} title={`当前周期内共解析 ${used} 页 · 设置额度与自动切换`}>
+  <button className={`bi-usage-chip ${low?'low':''}`} onClick={()=>setOpen(v=>!v)} title={`${usageSummary} · 设置本地额度与自动切换`}>
    <Gauge size={13}/>额度
   </button>
   {open&&<div className="bi-usage-panel" role="dialog" aria-label="解析额度设置">
-   <p className="bi-hint">统计的是 EchoPaper 自己解析掉的页数：智能云按月（{usage.month}），星河社区按天（{usage.day}）。
-    接口都不返回账户余额，这里按你填的额度倒推剩余，真实余额以控制台为准：
-    <a href="https://console.bce.baidu.com/ai-engine/ocr/overview/index?type=6" target="_blank" rel="noreferrer">文字识别控制台</a>。
-    本地估算不代表免费额度，请按对应服务控制台的实际限制调整。</p>
+   <p className="bi-hint">按本机已解析页数估算，额度提醒不会阻止超额计费。
+    <a href="https://console.bce.baidu.com/ai-engine/ocr/overview/index?type=6" target="_blank" rel="noopener noreferrer">百度智能云</a>按月（{usage.month}），
+    <a href="https://ai.baidu.com/ai-doc/AISTUDIO/Xmjclapam" target="_blank" rel="noopener noreferrer">飞桨 AI Studio</a>按日（{usage.day}）。请按账号实际额度填写。</p>
    {usage.engines.map(item=><label key={item.id} className="bi-usage-row">
     <span className="bi-usage-name">{item.label}<small>{item.note}</small></span>
     <span className="bi-usage-used">{item.period==='day'?'今日':'本月'}已用 {item.used}</span>
     <input className="bi-usage-quota" inputMode="numeric" placeholder={item.period==='day'?'每天额度':'每月额度'} value={quota[item.id]??''}
      onChange={e=>setQuota(v=>({...v,[item.id]:e.target.value.replace(/\D/g,'')}))}/>
-    {item.remaining!==null&&<span className="bi-usage-left">剩 {item.remaining}</span>}
+    {item.remaining!==null&&<span className="bi-usage-left">约剩 {item.remaining}</span>}
    </label>)}
    <label className="bi-usage-foot">剩余不足
     <input className="bi-usage-quota" inputMode="numeric" value={threshold} onChange={e=>setThreshold(e.target.value.replace(/\D/g,''))}/>

@@ -4,7 +4,6 @@ import fs from 'node:fs/promises';
 import {constants} from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import {createRequire} from 'node:module';
 import Fastify from 'fastify';
 import {workspaceMaintenance} from '../server/agents/maintenance.ts';
 import {openCatalog} from '../server/workspace/catalog.ts';

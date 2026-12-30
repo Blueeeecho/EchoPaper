@@ -17,7 +17,11 @@ export async function saveOcrCredential(engine:OcrEngineId,key:string){
  await api('/api/workspace/bilingual/credential',json('PUT',{engine,key}));
  window.dispatchEvent(new CustomEvent(OCR_CONFIG_EVENT,{detail:{engine}}));
 }
-export const testOcrCredential=(engine:OcrEngineId)=>api<{ok:boolean;message:string}>('/api/workspace/bilingual/credential/test',json('POST',{engine}));
+export async function testOcrCredential(engine:OcrEngineId){
+ const result=await api<{ok:boolean;message:string}>('/api/workspace/bilingual/credential/test',json('POST',{engine}));
+ if(result.ok)window.dispatchEvent(new CustomEvent(OCR_CONFIG_EVENT,{detail:{engine}}));
+ return result;
+}
 export const readModelRegistry=(signal?:AbortSignal)=>api<PublicRegistry>('/api/ai/providers',{signal});
 export function modelSettingsChanged(purpose:ModelConfigPurpose='connections'){window.dispatchEvent(new CustomEvent(MODEL_CONFIG_EVENT,{detail:{purpose}}));}
 export async function saveTranslationSources(config:PublicRegistry,sources:TranslationSource[],layout=config.translationLayout){const result=await api<PublicRegistry>('/api/ai/translations',json('PUT',{expectedRevision:config.revision,sources,layout}));modelSettingsChanged('translation');return result;}

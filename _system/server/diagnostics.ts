@@ -321,6 +321,11 @@ export function parseDiagnostics(log: string, prefix: string, main: string, opti
   };
   const add = (severity: Diagnostic['severity'], rawMessage: string, filename?: string, line?: number): Diagnostic | undefined => {
     let message = rawMessage.replace(/\s+/g, ' ').trim();
+    // Tectonic prints a missing file to stdout with the internal TeX macro and
+    // again to stderr. Keep distinct source locations and the full raw log.
+    if (severity === 'error') {
+      message = message.replace(/^!?\s*(LaTeX Error: File [`'"][^'"`]+['"`] not found\.)\.?(?:\s+\\@missingfileerror\b.*)?$/i, '$1');
+    }
     if (!message) return;
     if (severity !== 'error' && /^(?:Requested font\b|->\s)/.test(message) && !/not found|failed|not loadable|missing/i.test(message)) { fontTraces++; return; }
     if (/^warnings were issued by (?:the TeX engine|BibTeX)/i.test(message)) return;

@@ -38,6 +38,12 @@ Reading, notes, local search and LaTeX editing don't need an API key. To compile
 
 For AI chat, document translation, or OCR parsing, add your own endpoint and key in **Settings**. Credentials stay in macOS Keychain or Windows Credential Manager, not in the repository.
 
+## Working with this source version
+
+The source tree includes the research workspace, a standalone [CLI and MCP plugin](_system/plugin/README.md) and the browser app. The prebuilt v1.0.0 installer predates these changes. Use the source build above for the updated reader, keyboard navigation, writing tools and background processing.
+
+On macOS, a locked credential pauses automatic OCR and translation and keeps completed work. In Settings, test the selected OCR or translation service, then enable automatic processing again in the library. A deliberate credential test or save can open a system prompt. See the [service guide](_system/docs/TRANSLATION_SERVICES.md) for details.
+
 ## More
 
 - Sample project lives in `papers/DEMO/`; LaTeX edits sync on disk and only compile when you save a build target or click Compile.

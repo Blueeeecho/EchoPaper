@@ -385,9 +385,9 @@ test('HTTP 200 JSON quota errors retain the actionable provider cause and redact
 test('key helper unknown commands exit with usage before loading any Security framework', async () => {
   const {spawnSync}=await import('node:child_process');
   const {fileURLToPath}=await import('node:url');
-  const script=fileURLToPath(new URL('../scripts/minimax-keychain.py',import.meta.url));
+  const script=fileURLToPath(new URL('../scripts/provider-keychain.py',import.meta.url));
   const guard="import ctypes,runpy,sys\nctypes.CDLL=lambda *args,**kwargs: (_ for _ in ()).throw(RuntimeError('SECURITY_FRAMEWORK_MUST_NOT_LOAD'))\nfilename=sys.argv[1];sys.argv=[filename]+sys.argv[2:];runpy.run_path(filename,run_name='__main__')";
-  for(const args of [[],['--help'],['typo']]) {
+  for(const args of [[],['--help'],['typo','test','https://example.invalid'],['read','../bad','https://example.invalid']]) {
     const result=spawnSync('/usr/bin/python3',['-c',guard,script,...args],{encoding:'utf8'});
     assert.notEqual(result.status,0);assert.equal(result.stdout,'');assert.match(result.stderr,/Usage:/);
     assert.ok(!result.stderr.includes('SECURITY_FRAMEWORK_MUST_NOT_LOAD'));
@@ -406,7 +406,34 @@ test('provider context overflow automatically compacts and retries once before a
 test('failed compaction preserves old state and never sends a false success or final answer',async()=>{
  const f=await fixture({handler:()=>responseFor([{choices:[{delta:{content:'截断的摘要'},finish_reason:'length'}]},'[DONE]'])});try{const r=await f.app.inject({method:'POST',url:'/api/ai/chat',payload:f.payload({forceCompact:true,messages:[{id:'u',role:'user',content:'材料'.repeat(500)},{id:'a',role:'assistant',content:'回复'.repeat(300)},{id:'next',role:'user',content:'继续'}]})});assert.ok(events(r).some(e=>e.type==='error'&&/未完整/.test(e.error!)));assert.ok(!events(r).some(e=>e.type==='compacted'||e.type==='done'||e.type==='delta'));assert.equal(f.captured.length,1);}finally{await f.cleanup();}
 });
-test('idle timeout resets on ongoing output rather than cutting off a long running answer',async()=>{let timer:ReturnType<typeof setInterval>|undefined;const f=await fixture({timeoutMs:80,handler:r=>{const stream=controlledStream(r.signal);let count=0;timer=setInterval(()=>{stream.send({choices:[{delta:{content:'持续输出'}}]});if(++count===8){clearInterval(timer);stream.finish();}},20);return stream.response;}});try{const r=await f.app.inject({method:'POST',url:'/api/ai/chat',payload:f.payload()});assert.ok(events(r).some(e=>e.type==='done'),r.body);assert.ok(!events(r).some(e=>e.type==='error'));}finally{clearInterval(timer);await f.cleanup();}});
+test('idle timeout resets on ongoing output rather than cutting off a long running answer',async t=>{
+  const started=deferred<ReturnType<typeof controlledStream>>();
+  const f=await fixture({timeoutMs:80,handler:request=>{
+    const stream=controlledStream(request.signal);
+    started.resolve(stream);
+    return stream.response;
+  }});
+  try{
+    // Simulate 160 ms of traffic. Let the stream consume each chunk before
+    // advancing the idle clock so unrelated CPU load cannot manufacture a gap.
+    t.mock.timers.enable({apis:['setTimeout']});
+    const response=f.app.inject({method:'POST',url:'/api/ai/chat',payload:f.payload()});
+    const stream=await started.promise;
+    for(let i=0;i<8;i++){
+      await new Promise<void>(resolve=>setImmediate(resolve));
+      t.mock.timers.tick(20);
+      stream.send({choices:[{delta:{content:'持续输出'}}]});
+    }
+    stream.finish();
+    const output=events(await response);
+    assert.equal(output.filter(e=>e.type==='delta'&&e.text==='持续输出').length,8);
+    assert.ok(output.some(e=>e.type==='done'));
+    assert.ok(!output.some(e=>e.type==='error'));
+  }finally{
+    t.mock.timers.reset();
+    await f.cleanup();
+  }
+});
 test('cancellation during compaction aborts summary work and releases the project slot without a false checkpoint',async()=>{let signal:AbortSignal|undefined;const f=await fixture({handler:r=>{signal=r.signal;return controlledStream(r.signal).response;}}),controller=new AbortController();let reader:ReadableStreamDefaultReader<Uint8Array>|undefined;try{const base=await f.app.listen({host:'127.0.0.1',port:0});const response=await fetch(base+'/api/ai/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(f.payload({forceCompact:true,messages:[{id:'u',role:'user',content:'材料'.repeat(300)},{id:'a',role:'assistant',content:'建议'.repeat(300)},{id:'v',role:'user',content:'继续'}]})),signal:controller.signal});reader=response.body!.getReader();const first=new TextDecoder().decode((await reader.read()).value);assert.match(first,/compacting/);assert.ok(!first.includes('compacted'));await until(()=>!!signal);controller.abort();await until(()=>signal?.aborted===true);f.setHandler(()=>answer('取消后可继续'));await until(async()=>{const r=await f.app.inject({method:'POST',url:'/api/ai/chat',payload:f.payload()});return r.statusCode===200;});}finally{controller.abort();await reader?.cancel().catch(()=>{});await f.cleanup();}});
 test('actual usage baseline triggers compaction, while a changed prefix invalidates the baseline',async()=>{const f=await fixture({handler:r=>answer(r.body.messages[0].content.includes('接续摘要')?'保留论文的证据边界。':'正常回答')});try{const messages=[{id:'u',role:'user' as const,content:'论文材料'.repeat(300)},{id:'a',role:'assistant' as const,content:'已保留要求'.repeat(300)},{id:'v',role:'user' as const,content:'继续'}],contextUsage={throughMessageId:'a',fingerprint:contextFingerprint(messages.slice(0,2)),model:FLASH,checkpointId:'',tokens:850000};const first=await f.app.inject({method:'POST',url:'/api/ai/chat',payload:f.payload({messages,contextUsage})});assert.ok(events(first).some(e=>e.type==='compacted'),first.body);const calls=f.captured.length;messages[0].content+='改变';const second=await f.app.inject({method:'POST',url:'/api/ai/chat',payload:f.payload({messages,contextUsage})});assert.ok(events(second).some(e=>e.type==='done'));assert.ok(!events(second).some(e=>e.type==='compacted'));assert.equal(f.captured.length,calls+1);}finally{await f.cleanup();}});
 

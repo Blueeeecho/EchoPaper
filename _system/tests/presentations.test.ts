@@ -12,6 +12,7 @@ import { PDFDocument, StandardFonts } from 'pdf-lib';
 import { DOMParser } from '@xmldom/xmldom';
 import { createProviderRegistry } from '../server/model-providers';
 import { hash } from '../server/storage';
+import type { ResourceFile } from '../server/presentations/sources';
 import { registerPresentationRoutes } from '../server/presentations/routes';
 import type { PresentationFile, PresentationJob, PresentationSlide } from '../shared/presentation-types';
 import { ensureFonts, layoutSlide, layoutSvg, LayoutOverflowError, MissingPresentationFontsError, wrapText, type SlideLayout } from '../server/presentations/layout';
@@ -21,10 +22,10 @@ import { inlinePreviewImages, selectedAssets } from '../server/presentations/sou
 
 const styleRoot=fileURLToPath(new URL('../../shared/presentation-styles',import.meta.url));
 const slide=(id='s1'):PresentationSlide=>({id,section:'研究内容',layout:'explanation',title:'证据约束的研究方法',titleEn:'Evidence-constrained method',keyMessage:'当前材料支持方法设计，实验结果留空。',blocks:[{id:'b1',type:'text',text:'分析原始材料，记录尚缺的实验。',textEn:'Analyze supplied materials and record missing experiments.',sourceIds:[]}],notes:{purpose:'解释设计。',speech:'本页只介绍方法，不推断实验效果。',transition:'接下来介绍验证计划。',questions:'实验是否完成？尚无结果材料。'},sourceIds:[]});
-async function fixture(ai?:any){
+async function fixture(ai?:any,resourceFile?:ResourceFile){
  const root=await fs.mkdtemp(path.join(os.tmpdir(),'echopaper-ppt-'));await fs.mkdir(path.join(root,'shared'),{recursive:true});await fs.cp(styleRoot,path.join(root,'shared/presentation-styles'),{recursive:true});await fs.mkdir(path.join(root,'_system/runtime'),{recursive:true});
  const app=Fastify();app.setErrorHandler((e:any,_q,r)=>r.code(e.statusCode||500).send({error:e.message,...e.extra}));await app.register(multipart,{limits:{fileSize:50*1024*1024,files:1}});
- const registry=createProviderRegistry(root,{getKey:async()=>'',credentials:{read:async()=>'',write:async()=>{}}});const service=await registerPresentationRoutes(app,root,{registry,ai});
+ const registry=createProviderRegistry(root,{getKey:async()=>'',credentials:{read:async()=>'',write:async()=>{}}});const service=await registerPresentationRoutes(app,root,{registry,ai,resourceFile});
  const request=async(method:string,url:string,payload?:Record<string,unknown>)=>{const r=await app.inject({method:method as any,url,...(payload===undefined?{}:{payload})});assert.ok(r.statusCode<300,`${r.statusCode} ${r.body}`);return r.json();};
  const create=():Promise<PresentationFile>=>request('POST','/api/presentations',{title:'可追溯方法汇报',language:'zh-en',notesLanguage:'zh',preserveExamples:true,styleId:'hzau-clean',styleVersion:'1.0.0'});
  const wait=async(id:string,job:PresentationJob)=>{for(let n=0;n<300;n++){const j:PresentationJob=await request('GET',`/api/presentations/${id}/jobs/${job.id}`);if(!['queued','running'].includes(j.status))return j;await new Promise(r=>setTimeout(r,10));}throw Error('job timed out');};
@@ -164,6 +165,86 @@ test('paper selection expands explicit chapter evidence, rejects cycles and prot
 });
 
 test('legacy paper entry-only snapshots fail before any paid request and preserve the outline',async()=>{let calls=0;const f=await fixture({fetch:async()=>{calls++;throw Error('must not call');}});try{let p=await f.create();p=await f.request('POST',`/api/presentations/${p.document.id}/sources`,{text:'\\input{tex/results}',expectedHash:p.hash});await modelConfig(f);const doc={...p.document,sources:p.document.sources.map(s=>({...s,kind:'paper'}))};p=await presentationStore(f.root).save(p.document.id,doc as any,p.hash,{allowSources:true});const done=await f.wait(p.document.id,await f.request('POST',`/api/presentations/${p.document.id}/outline`,{expectedHash:p.hash}));assert.equal(done.status,'failed');assert.match(done.error!,/章节尚未展开/);assert.equal(calls,0);assert.equal((await f.request('GET',`/api/presentations/${p.document.id}`)).hash,p.hash);}finally{await f.close();}});
+
+test('presentation jobs use the chosen provider and model for this request only',async()=>{
+ const calls:{url:string;model:string}[]=[];
+ let answer=slide();
+ const f=await fixture({fetch:async(url:string,init:RequestInit)=>{
+  calls.push({url:String(url),model:JSON.parse(String(init.body)).model});
+  return completion([wire(answer)]);
+ }});
+ try{
+  await modelConfig(f);
+  const config=await f.registry.read();
+  const savedConfig=await f.registry.save(config.revision,data=>({
+   ...data,
+   providers:[...data.providers,{...data.providers[0],id:'other',label:'Other',baseUrl:'http://localhost:12223/v1'}],
+   models:[...data.models,{...data.models[0],providerId:'other',id:'alternate',label:'Alternate',model:'provider-model-b'},
+    {...data.models[0],id:'unlisted'},{...data.models[0],id:'small',contextWindow:1000}],
+   assistant:{...data.assistant,defaultModelId:null,modelIds:['mock-model','alternate','small'],
+    roles:data.assistant.roles.map(role=>role.id==='coordinator'?{...role,modelId:'mock-model'}:role)}
+  }));
+  let file=await f.create();
+  const id=file.document.id,endpoint='/api/presentations/'+id;
+  file=await f.request('POST',endpoint+'/sources',{text:'Synthetic source.',expectedHash:file.hash});
+  answer.sourceIds=[file.document.sources[0].id];
+  const outline=await f.wait(id,await f.request('POST',endpoint+'/outline',{expectedHash:file.hash,modelId:'alternate'}));
+  assert.equal(outline.status,'succeeded',outline.error);
+  assert.deepEqual(outline.model,{id:'alternate',providerId:'other',label:'Alternate',name:'provider-model-b'});
+  file=await f.request('GET',endpoint);
+  const rewrite=await f.wait(id,await f.request('POST',endpoint+'/slides/'+answer.id+'/regenerate',{expectedHash:file.hash,instruction:'Clarify the claim.'}));
+  assert.equal(rewrite.status,'succeeded',rewrite.error);
+  assert.equal(rewrite.model?.id,'mock-model');
+  file=await f.request('GET',endpoint);
+  const alternateRewrite=await f.wait(id,await f.request('POST',endpoint+'/slides/'+answer.id+'/regenerate',{expectedHash:file.hash,instruction:'Shorten the title.',modelId:'alternate'}));
+  assert.equal(alternateRewrite.status,'succeeded',alternateRewrite.error);
+  file=await f.request('GET',endpoint);
+  const rejected=await f.app.inject({method:'POST',url:endpoint+'/outline',payload:{expectedHash:file.hash,modelId:'unlisted'}});
+  assert.equal(rejected.statusCode,400);
+  file=await f.request('POST',endpoint+'/sources',{text:'Evidence. '.repeat(3000),expectedHash:file.hash});
+  const oversize=await f.wait(id,await f.request('POST',endpoint+'/outline',{expectedHash:file.hash,modelId:'small'}));
+  assert.equal(oversize.status,'failed');assert.match(oversize.error!,/更大窗口/);
+  assert.equal((await f.request('GET',endpoint)).hash,file.hash);
+  assert.deepEqual(calls,[
+   {url:'http://localhost:12223/v1/chat/completions',model:'provider-model-b'},
+   {url:'http://localhost:12222/v1/chat/completions',model:'test-model'},
+   {url:'http://localhost:12223/v1/chat/completions',model:'provider-model-b'}
+  ]);
+  assert.equal((await f.registry.read()).revision,savedConfig.revision);
+ }finally{await f.close();}
+});
+
+test('creating a presentation freezes only selected library resources, in order, or publishes nothing',async t=>{
+ const base=await fs.mkdtemp(path.join(os.tmpdir(),'presentation-library-'));
+ t.after(()=>fs.rm(base,{recursive:true,force:true}));
+ const lookup:ResourceFile=async id=>{
+  if(!['ref-a','ref-b'].includes(id))throw new Error('missing resource');
+  const filename=path.join(base,id,'same.pdf');
+  return {filename,hash:hash(await fs.readFile(filename)),resource:{id,rootId:id,path:'same.pdf',name:'same.pdf',kind:'file',size:0,modifiedAt:'',tags:[],missing:false,revision:1}};
+ };
+ for(const id of ['ref-a','ref-b']){
+  const pdf=await PDFDocument.create();
+  pdf.addPage().drawText('Evidence for '+id+'.');
+  await fs.mkdir(path.join(base,id));
+  await fs.writeFile(path.join(base,id,'same.pdf'),await pdf.save());
+ }
+ const f=await fixture(undefined,lookup);
+ t.after(()=>f.close());
+ const request=(ids:string[])=>f.app.inject({method:'POST',url:'/api/presentations',payload:{title:'Literature review',sourceResourceIds:ids}});
+ const first=await request(['ref-b','ref-a','ref-b']);
+ assert.equal(first.statusCode,201,first.body);
+ const doc=(first.json() as PresentationFile).document;
+ assert.deepEqual(doc.sources.map(source=>source.resourceId),['ref-b','ref-a']);
+ assert.match(doc.sources[0].text,/Evidence for ref-b/);
+ assert.match(doc.sources[1].text,/Evidence for ref-a/);
+ const failed=await request(['ref-a','missing']);
+ assert.ok(failed.statusCode>=400);
+ const before=await f.request('GET','/api/presentations');
+ assert.deepEqual(before.presentations.map((item:{id:string})=>item.id),[doc.id]);
+ assert.deepEqual(await fs.readdir(path.join(f.root,'workspace/presentations')),[doc.id]);
+ assert.equal((await request(['ref-a'])).statusCode,201);
+ assert.equal((await request(['ref-a','../outside'])).statusCode,400);
+});
 
 
 test('interactive slide SVG reads referenced image once and ignores unrelated sources without relaxing export verification',async()=>{
