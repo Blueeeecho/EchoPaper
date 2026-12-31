@@ -45,6 +45,12 @@ export function reviewChanges(before: string, after: string): ReviewChange[] {
     return Object.assign(new Change(first.fromA - left, last.toA + right, first.fromB - left, last.toB + right), { edits: group.edits });
   });
 }
+export interface AcceptedEdit { from: number; to: number; insert: string }
+export function acceptedEdits(after: string, changes: readonly Change[], accepted: ReadonlySet<number>): AcceptedEdit[] {
+  return changes.flatMap((change, index) => accepted.has(index) ? (change as Partial<ReviewChange>).edits || [change] : [])
+    .map(c => ({from:c.fromA,to:c.toA,insert:after.slice(c.fromB,c.toB)}));
+}
+
 export function applyAcceptedChanges(before: string, after: string, changes: readonly Change[], accepted: ReadonlySet<number>): string {
   let result = before, right = before.length;
   const edits = changes.flatMap((change, index) => accepted.has(index) ? (change as Partial<ReviewChange>).edits || [change] : []);

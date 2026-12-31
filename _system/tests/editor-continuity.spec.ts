@@ -57,7 +57,7 @@ const test = baseTest.extend<{standalone: boolean; workspace: Workspace}>({
       await page.route('**/*', route => {
         const {origin, pathname} = new URL(route.request().url());
         if (origin !== base || /^\/api\/(?:ai|host|conferences|translation|ocr)\b/.test(pathname)) return route.abort();
-        if (route.request().method() !== 'GET' && !/\/(?:file|editor-sessions)(?:\/|$)/.test(pathname)) return route.abort();
+        if (route.request().method() !== 'GET' && !/\/(?:file|files\/rename|editor-sessions)(?:\/|$)/.test(pathname)) return route.abort();
         return route.continue();
       });
       await use({
@@ -219,8 +219,120 @@ test('a real external file event shortly after autosave updates the editor witho
   await expect(page.locator('.source-save-state')).toContainText('已保存');
 });
 
+test('source inspection follows a renamed file and never transfers marks to other files', async ({page,workspace}) => {
+  await openEditor(page,workspace);
+  await expect(button(page,'我的修改')).toHaveAttribute('aria-pressed','true');
+  await expect(page.getByText(/手动改过的段落会标绿/)).toBeVisible();
+  const line = editor(page).locator('.cm-line').filter({hasText:'Continuity baseline'});
+  await line.click();
+  await page.keyboard.press('End');
+  await page.keyboard.type(' typed');
+  await expect(editor(page).locator('.cm-edited-paragraph')).toHaveText('Continuity baseline typed');
+  await button(page,'下一处修改').click();
+  await expect(editor(page).locator('.cm-origin-located')).toHaveText('Continuity baseline typed');
+  await row(page,main).press('F2');
+  const name=page.getByLabel('新文件名称');
+  await name.fill('second.tex');
+  await name.press('Enter');
+  await expect(page.getByRole('alert').filter({hasText:'同名文件'})).toBeVisible();
+  await name.fill('paper.tex');
+  await name.press('Enter');
+  await expect(page).toHaveURL(/paper\.tex/);
+  await page.reload();
+  await expect(editor(page).locator('.cm-edited-paragraph')).toHaveText('Continuity baseline typed');
+  await button(page,'下一处修改').click();
+  await row(page,second).click();
+  await expect(page.getByText(/手动改过的段落会标绿/)).toBeVisible();
+  await row(page,'manuscript/paper.tex').click();
+  await expect(editor(page).locator('.cm-origin-located')).toHaveCount(0);
+  await expect(editor(page).locator('.cm-edited-paragraph')).toHaveText('Continuity baseline typed');
+  const visible = await workspace.read('manuscript/paper.tex');
+  await workspace.externalEdit(visible,'Unverified external replacement\n');
+  await expect(editor(page)).toContainText('Unverified external replacement');
+  await expect(editor(page).locator('.cm-edited-paragraph')).toHaveCount(0);
+  await expect(page.getByText(/手动改过的段落会标绿/)).toBeVisible();
+  await button(page,'隐藏段落标记').click();
+  await expect(button(page,'我的修改')).toHaveAttribute('aria-pressed','false');
+});
+
+test('source inspection groups sentences, supports deletion and navigates without editing', async ({page,workspace}) => {
+  const file = await workspace.read(main);
+  await workspace.externalEdit(file, '第一句。第二句也在这里。\n这一行还是同一段。\n\n这一段保留原色。\n\n第三段两句话。末尾。');
+  await page.goto(workspace.base+writing+'?file='+encodeURIComponent(main));
+  const content = editor(page);
+  const first = content.locator('.cm-line').filter({hasText:'第一句'});
+  await first.click();
+  await page.keyboard.press('Home');
+  await page.keyboard.press('Delete');
+  const marked = content.locator('.cm-edited-paragraph');
+  await expect(marked).toHaveText(['一句。第二句也在这里。','这一行还是同一段。']);
+  await expect(page.locator('.edits-summary')).toHaveText('我改过的段落 · 1');
+  await button(page,'撤销').click();
+  await expect(marked).toHaveCount(0);
+  await button(page,'重做').click();
+  await expect(marked).toHaveCount(2);
+  await content.getByText('第三段两句话。末尾。').click();
+  await page.keyboard.press('End');
+  await page.keyboard.insertText('改');
+  await expect(page.locator('.edits-summary')).toHaveText('我改过的段落 · 2');
+  await expect.poll(async()=> (await workspace.read(main)).content).toContain('末尾。改');
+  const before = await workspace.read(main);
+  await button(page,'下一处修改').click();
+  await expect(page.locator('.edits-summary')).toContainText('1 / 2');
+  await button(page,'上一处修改').click();
+  await expect(page.locator('.cm-origin-located')).toHaveText('第三段两句话。末尾。改');
+  await button(page,'隐藏段落标记').click();
+  await expect(marked).toHaveCount(0);
+  await page.reload();
+  await expect(button(page,'我的修改')).toHaveAttribute('aria-pressed','false');
+  await button(page,'我的修改').click();
+  await expect(marked).toHaveText(['一句。第二句也在这里。','这一行还是同一段。','第三段两句话。末尾。改']);
+  expect(await workspace.read(main)).toEqual(before);
+});
+
 test.describe('standalone workbench', () => {
   test.use({standalone: true});
+  test('writing provenance leaves AI-only changes plain and colours an entire paragraph after a manual edit', async ({page,workspace}) => {
+    await openEditor(page, workspace);
+    await expect(page.getByLabel('段落修改标记')).toBeVisible();
+    await expect(editor(page).locator('.cm-edited-paragraph')).toHaveCount(0);
+    const line=editor(page).locator('.cm-line').filter({hasText:'Continuity baseline'});
+    await page.route('**/api/ai/config',route=>route.fulfill({json:{configured:true,defaultModel:'fixture',models:[{id:'fixture',label:'Fixture',configured:true,efforts:['medium']}]}}));
+    await page.route('**/api/ai/chat',route=>route.fulfill({contentType:'application/x-ndjson',body:[
+      JSON.stringify({type:'delta',text:'Continuity baseline improved'}),
+      JSON.stringify({type:'done',model:'fixture',finishReason:'stop'})
+    ].join('\n')+'\n'}));
+    await page.route('**/api/projects/Continuity/checkpoints',route=>route.continue());
+    await line.click();
+    await page.keyboard.press('Home');
+    await page.keyboard.press('Shift+End');
+    await button(page,'AI 选区润色').click();
+    await page.getByRole('button',{name:'表达润色'}).click();
+    await page.getByRole('button',{name:'生成建议'}).click();
+    await page.getByRole('button',{name:'接受所选修改'}).click();
+    await expect(page.getByRole('dialog',{name:'AI 修改差异审阅'})).toHaveCount(0);
+    await expect(line).toHaveText('Continuity baseline improved');
+    await expect(editor(page).locator('.cm-edited-paragraph')).toHaveCount(0);
+    await line.click();
+    await page.keyboard.press('End');
+    for(let i=0;i<8;i++)await page.keyboard.press('Shift+ArrowLeft');
+    await page.keyboard.insertText('reworked');
+    await expect(editor(page).locator('.cm-edited-paragraph')).toHaveText('Continuity baseline reworked');
+    await button(page,'撤销').click();
+    await expect(line).toHaveText('Continuity baseline improved');
+    await expect(editor(page).locator('.cm-edited-paragraph')).toHaveCount(0);
+    await button(page,'重做').click();
+    await expect(editor(page).locator('.cm-edited-paragraph')).toHaveText('Continuity baseline reworked');
+    await expect.poll(async()=> (await workspace.read(main)).content).toContain('Continuity baseline reworked');
+    await page.reload();
+    await expect(editor(page).locator('.cm-edited-paragraph')).toHaveText('Continuity baseline reworked');
+    await expect(page.locator('.edits-summary')).toHaveText('我改过的段落 · 1');
+    await page.getByRole('button',{name:'视图菜单'}).click();
+    await page.getByRole('menuitemcheckbox',{name:'我的修改'}).click();
+    await expect(editor(page).locator('.cm-edited-paragraph')).toHaveCount(0);
+    expect((await workspace.read(main)).content).toContain('Continuity baseline reworked');
+  });
+
   test('the directory never opens a hidden editor or saves a recovered draft', async ({page, workspace}) => {
     const baseline = await workspace.read(main);
     const requests: string[] = [];

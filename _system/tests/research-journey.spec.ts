@@ -501,9 +501,10 @@ test('all papers keeps its filters and the original topic across detail, reload 
  await papers.click();
  const list=page.locator('.library-project-info');
  const scope=page.locator('.paper-topic-caption strong');
- await expect(scope).toHaveText('位置对照');
- await expect(list).toHaveCount(1);
- await button(page,'查看全部论文').click();
+ await expect(scope).toHaveText('全部论文');
+ await expect(list.locator('.library-project-title',{hasText:/^First$/})).toHaveCount(1);
+ await expect(list.locator('.library-project-title',{hasText:/^Other$/})).toHaveCount(1);
+ await expect(list.locator('.library-project-title',{hasText:/^Another$/})).toHaveCount(1);
  await page.getByLabel('搜索论文').fill('Other');
  await page.getByLabel('论文排序').selectOption('name');
  const stage=page.getByLabel('筛选写作阶段');
@@ -538,8 +539,8 @@ test('all papers keeps its filters and the original topic across detail, reload 
  await list.click();
  await expect(page.locator('.cm-content').first()).toBeVisible();
  await page.locator('.academic-hdr-home').click();
- await expect(scope).toHaveText('位置对照');
- await expect(list).toHaveCount(1);
+ await expect(scope).toHaveText('全部论文');
+ await expect(list.locator('.library-project-title',{hasText:/^Other$/})).toHaveCount(1);
  await page.getByRole('link',{name:'研究总览',exact:true}).click();
  await button(page,'全部论文').click();
  await expect(scope).toHaveText('全部论文');

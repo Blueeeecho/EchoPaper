@@ -1,0 +1,16 @@
+/* A translucent fill preserves syntax colours and the editor's selection. */
+.source-editor .cm-edited-paragraph {
+  background:rgba(52, 183, 118, .16);
+  box-shadow:inset 0 -1px rgba(26, 130, 83, .32);
+}
+.source-editor .cm-origin-located { outline:1.5px solid #319067; outline-offset:1px; border-radius:2px; }
+.editor-title .origin-toggle[aria-pressed=true] { background:var(--accent-tint); color:var(--accent-text); }
+.writing-edits {
+  display:flex; align-items:center; gap:3px; flex:none; padding:3px 8px;
+  font-size:12px; line-height:1.5; font-variant-numeric:tabular-nums;
+  color:var(--text-secondary); background:var(--bg-canvas); border-bottom:1px solid var(--border-subtle);
+}
+.edits-summary { display:flex; align-items:center; margin-right:auto; gap:6px; }
+.edits-summary::before { content:''; flex:none; width:9px; height:9px; border-radius:3px; background:#d7f3e4; border:1px solid #40835c; }
+.writing-edits button { display:grid; place-items:center; min-height:26px; min-width:26px; border-radius:5px; }
+.writing-edits button:hover { background:var(--bg-subtle); color:var(--text-primary); }

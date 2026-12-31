@@ -1,3 +1,4 @@
+import type {ProvenanceRange} from './writing-provenance';
 export const STAGES = ['writing', 'rebuttal', 'accepted', 'published'] as const;
 export type Stage = typeof STAGES[number];
 export const STAGE_LABELS: Record<Stage, string> = { writing: '写作中', rebuttal: 'Rebuttal', accepted: '已录用', published: '已发表' };
@@ -14,7 +15,7 @@ export function projectDisplayTitle(project: Pick<Project,'title'|'titleMode'|'m
 // manuscriptTitle is derived from the saved source. Only title and titleMode are persisted.
 export interface Project { schemaVersion: 1; id: string; title: string; titleMode?: TitleMode; manuscriptTitle?: string; stage: Stage; venue: string; deadline: string; deadlineAt?: string; deadlineTimezone?: string; deadlineSource?: DeadlineSource; targets: CompileTarget[]; createdAt: string; updatedAt: string; autoCompile: boolean; archived?:boolean; trashed?:boolean; lastEditedAt?:string }
 export interface FileEntry { path: string; name: string; type: 'file' | 'directory'; size?: number }
-export interface FileDocument { path: string; content: string; hash: string }
+export interface FileDocument { path: string; content: string; hash: string; provenance?: ProvenanceRange[]; provenanceHash?: string }
 export interface Diagnostic { severity: 'error' | 'warning' | 'info'; category: 'compile' | 'reference' | 'placeholder'; message: string; file?: string; line?: number; page?: number }
 export type BuildStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled';
 export interface Build { offline?: boolean; id: string; projectId: string; targetId: string; status: BuildStatus; createdAt: string; startedAt?: string; finishedAt?: string; sourceHash?: string; log: string; diagnostics: Diagnostic[]; pdf?: string; exitCode?: number | null; reason?: string; stale?: boolean; runId?:string; idempotencyKey?:string; expectedSourceHash?:string; expectedTargetMain?:string }

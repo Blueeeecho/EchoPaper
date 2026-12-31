@@ -42,3 +42,15 @@ test('an invalid recovery record cannot replace the editor content', () => {
   assert.throws(open);
   assert.ok(writes.has(key));
 });
+
+test('a source-only draft preserves its provenance baseline and is cleared after save', () => {
+  const {open} = fixture();
+  const tab = open();
+  const base = {...file, provenanceHash:'old', provenance:[{from:0,to:4,origin:'ai' as const}]};
+  const ranges = [{from:0,to:4,origin:'human' as const}];
+  assert.equal(tab.sync(base, file.content, ranges), true);
+  assert.equal(open().initial?.baseProvenanceHash, 'old');
+  assert.deepEqual(open().initial?.provenance, ranges);
+  assert.equal(tab.sync({...base,provenance:ranges,provenanceHash:'new'}, file.content, ranges),true);
+  assert.equal(open().initial,null);
+});

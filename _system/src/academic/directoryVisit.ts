@@ -7,7 +7,7 @@ import type {PaperListScope} from './paperDirectory';
 // Keep only list controls and scroll positions in the tab's history. Selections,
 // document contents, pending edits and permissions stay with their own session.
 type Lists = {
-  papers: {topicId?:string; all:boolean; scope:PaperListScope; stage:string; query:string; sort:string};
+  papers: {topicId?:string; scope:PaperListScope; stage:string; query:string; sort:string};
   topics: {archived:boolean; query:string};
   library: {
     topicId?:string; search?:string; query:string; group:ResourceGroup|'';

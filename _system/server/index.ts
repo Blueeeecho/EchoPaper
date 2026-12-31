@@ -26,7 +26,8 @@ import type { BuildService, Project, WorkspaceEvent } from '../shared/types.ts';
 import { createBuildService } from './builds.ts';
 import { HttpError, assertNoSymlinks, relativePath, registeredRoot } from './security.ts';
 import { createProject, getProject, listProjects, patchProject, type NewPaper } from './projects.ts';
-import { createDirectory, document, listFiles, renameDocument, saveDocument, search, upload } from './files.ts';
+import { createDirectory, document, listFiles, saveDocument, search, upload } from './files.ts';
+import { entryVersion, renameEntry, type RenameInput } from './rename-entry.ts';
 import { checkpoint, diff, history, restore } from './history.ts';
 import { createReview, listReviews, updateReview } from './reviews.ts';
 import { registerAiRoutes, type AiOptions } from './ai.ts';
@@ -166,8 +167,18 @@ async function assembleApp(options:AppOptions, workspaceRoot:string, owner?:Awai
   app.get<{Params:{id:string}}>('/api/projects/:id/files', async request => ({ files: await listFiles(await registeredRoot(workspaceRoot,request.params.id)) }));
   app.post<{Params:{id:string};Body:{path:string;expectedHash:null}}>('/api/projects/:id/directories',async request=>{const body=request.body??{};const result=await createDirectory(await registeredRoot(workspaceRoot,request.params.id),body.path,body.expectedHash);fileChanged(request.params.id,result.path);return result;});
   app.get<{Params:{id:string};Querystring:{path:string}}>('/api/projects/:id/file', async request => document(await registeredRoot(workspaceRoot,request.params.id),request.query.path));
-  app.put<{Params:{id:string};Body:{path:string;content:string;expectedHash:string|null}}>('/api/projects/:id/file', async request => { const body = request.body ?? {}; const result = await saveDocument(await registeredRoot(workspaceRoot,request.params.id),body.path,body.content,body.expectedHash); fileChanged(request.params.id,result.path); return result; });
-  app.post<{Params:{id:string};Body:{from:string;to:string;expectedHash:string}}>('/api/projects/:id/files/rename', async request => { const body=request.body ?? {}; const result=await renameDocument(await registeredRoot(workspaceRoot,request.params.id),body.from,body.to,body.expectedHash); fileChanged(request.params.id,body.from); fileChanged(request.params.id,result.path); return result; });
+  app.put<{Params:{id:string};Body:{path:string;content:string;expectedHash:string|null;provenance?:unknown;expectedProvenanceHash?:unknown}}>('/api/projects/:id/file', async request => { const body = request.body ?? {}; const result = await saveDocument(await registeredRoot(workspaceRoot,request.params.id),body.path,body.content,body.expectedHash,undefined,body.provenance,body.expectedProvenanceHash); fileChanged(request.params.id,result.path); return result; });
+  app.get<{Params:{id:string};Querystring:{path:string}}>('/api/projects/:id/files/rename', async request =>
+    entryVersion(await registeredRoot(workspaceRoot, request.params.id), request.query.path));
+  app.post<{Params:{id:string};Body:RenameInput}>('/api/projects/:id/files/rename', async request => {
+    const {id} = request.params;
+    const body = request.body ?? {};
+    const result = await renameEntry(workspaceRoot, id, body);
+    fileChanged(id, body.from);
+    fileChanged(id, result.path);
+    if (result.project) emit({type:'project.changed',projectId:id});
+    return result;
+  });
   app.get<{Params:{id:string};Querystring:{path:string}}>('/api/projects/:id/raw', async (request,reply) => {
     const relative=relativePath(request.query.path); if (relative.split('/').some(part=>part.startsWith('.')) || relative==='project.json' || ['build','submissions'].includes(relative.split('/')[0])) throw new HttpError(403,'此文件不在预览区内。');
     const file = await assertNoSymlinks(await registeredRoot(workspaceRoot,request.params.id),relative); if (!(await fs.stat(file)).isFile()) throw new HttpError(400,'请选择文件。');

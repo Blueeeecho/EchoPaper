@@ -4,7 +4,7 @@ import {nextLists} from '../src/academic/directoryVisit';
 import {academicRoute as route} from '../src/academic/navigation';
 import {withResearchScope} from '../src/academic/researchContext';
 
-const papers = {all:true,topicId:'a',scope:'archived',sort:'name',stage:'writing',query:'sample',top:301} as const;
+const papers = {topicId:'a',scope:'archived',sort:'name',stage:'writing',query:'sample',top:301} as const;
 const library = {topicId:'a',search:'test',group:'paper',query:'example',rootId:'',folder:'',offset:60,view:'files',top:235} as const;
 
 test('opening an unrelated paper, changing files and returning from slides preserves the original list',()=>{
