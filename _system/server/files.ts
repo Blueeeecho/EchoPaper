@@ -22,7 +22,7 @@ export async function listFiles(root: string): Promise<FileEntry[]> {
   }
   await walk(root); return entries;
 }
-async function documentWithRevision(root: string, value: string): Promise<{document: FileDocument; stat: BigIntStats}> {
+export async function documentWithRevision(root: string, value: string): Promise<{document: FileDocument; stat: BigIntStats}> {
   const file = relativePath(value);
   if (file === 'project.json' || file.split('/').some(p => p.startsWith('.')) || ['build','submissions'].includes(file.split('/')[0])) throw new HttpError(403, '此文件不在编辑区内。');
   const filename = await assertNoSymlinks(root, file);
@@ -83,24 +83,6 @@ export async function saveDocument(root: string, value: string, content: unknown
     const savedProvenance = await writeWritingProvenance(root, file, contentHash, provenance, staged);
     return { path: file, content, hash: contentHash, ...(savedProvenance ? { provenance: savedProvenance } : {}), ...(savedProvenance?.length ? { provenanceHash: provenanceHash(savedProvenance) } : {}) };
   }));
-}
-export async function renameDocument(root: string, fromValue: string, toValue: string, expectedHash: unknown): Promise<FileDocument> {
-  const from = editablePath(fromValue), to = editablePath(toValue);
-  if (from === to) return document(root, from);
-  return withProjectMutation(root, () => withLock(`rename:${root}`, () => withLock(`file:${root}:${from}`, () => withLock(`file:${root}:${to}`, async () => {
-    const source = await document(root, from);
-    if (source.hash !== expectedHash) throw new HttpError(409, '文件已变化，请重新载入后再重命名。', { current: source });
-    const destination = await assertNoSymlinks(root, to, true);
-    if (await fs.lstat(destination).then(() => true).catch(error => { if (error.code === 'ENOENT') return false; throw error; })) throw new HttpError(409, '目标文件已存在。');
-    await fs.mkdir(path.dirname(destination), { recursive: true });
-    await assertNoSymlinks(root, to, true);
-    const latest = await documentWithRevision(root, from);
-    if (latest.document.hash !== expectedHash) throw new HttpError(409, '文件在重命名期间发生变化，请重新载入。', { current: latest.document });
-    await fs.rename(path.join(root, from), destination);
-    const provenance = await writeWritingProvenance(root, to, latest.document.hash, latest.document.provenance, latest.stat);
-    await clearWritingProvenance(root, from);
-    return { path: to, content: latest.document.content, hash: latest.document.hash, ...(provenance ? { provenance } : {}), ...(provenance?.length ? { provenanceHash: provenanceHash(provenance) } : {}) };
-  }))));
 }
 export async function upload(root: string, directory: string, name: string, buffer: Buffer): Promise<string> {
   if (!name || name.includes('/') || name.includes('\\') || name.startsWith('.')) throw new HttpError(400, '上传文件名无效。');

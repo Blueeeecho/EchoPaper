@@ -8,6 +8,16 @@ EchoPaper 网页、Codex 与命令行使用同一份 `papers/<项目ID>/` 稿件
 
 ## 写作台文件与目录
 
+正文和文字来源分开保存。文件读取结果的可选字段 `provenance` 是按位置排序、不重叠的 `{from,to,origin}` 数组，区间为原始文本的 UTF-16 左闭右开偏移。新记录只写入 `edited`（在写作区由用户编辑过的自然段），未修改的底稿和仅接受 AI 建议的段落保持原色。旧记录的 `human`、`mixed` 按所在段落显示，`ai` 保持原色。来源记录单独保存在本机的 `.workbench`，与正文版本绑定，不写入 LaTeX、PDF 或投稿包。
+
+写入带来源的文件时，连同正文的 `expectedHash` 一起提交读取到的 `provenanceHash` 作为 `expectedProvenanceHash`，没有标记时传 `null`。如果只改了来源记录，版本不符仍会返回 409。未提供来源信息的外部写入不会沿用旧标记。改名会将可验证的记录迁移到新路径，`unrecorded` 是未能迁移的记录数。
+
+写作页的文件树支持右键、行内铅笔和 F2 重命名。编译入口随路径更新，正文里的 LaTeX 引用需要自行核对。重命名不会自动触发编译。
+
+- `GET /api/projects/:id/files/rename?path=<相对路径>` 返回 `{path,type,hash}`。文件使用原始字节哈希，目录按整棵树的相对路径和文件元数据计算版本。只在发起改名时读取。
+- `POST /api/projects/:id/files/rename` 传入 `{from,to,expectedHash,expectedUpdatedAt}`。在原目录内改名，`expectedHash` 使用上述读取值。当路径涉及编译目标时，必须提供项目的 `updatedAt`，成功后返回值附带更新后的 `project`。
+- 目标已存在或版本发生变化时返回 409，先读回并比较。受管理的固定目录、审稿记录、隐藏项、符号链接和系统文件不能改名。
+
 `POST /api/projects/:id/directories {path,expectedHash:null}` 在项目编辑区新建目录；`path` 相对项目根目录，可包含新的子目录。同名文件或目录返回 409，不合并或覆盖。隐藏目录、`build/`、`submissions/` 和项目配置受保护，符号链接不可穿越。新建文本仍使用 `PUT /api/projects/:id/file {path,content,expectedHash:null}`。
 
 写作文件树支持将外部图片、文件拖入具体目录；拖到文件时使用该文件的父目录。选择目录后，新建文件、目录及上传按钮都使用该目标位置。上传沿用 `POST /api/projects/:id/upload?directory=...` multipart；同名文件不覆盖，多文件分别报告成功与失败，成功文件会立即进入文件树。上述操作不触发编译。

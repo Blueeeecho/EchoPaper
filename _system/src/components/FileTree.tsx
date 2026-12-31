@@ -1,19 +1,20 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ChevronDown, ChevronRight, FileCode2, FileImage, FileText, FilePlus2, Folder, FolderOpen, FolderPlus, LoaderCircle, PanelLeftClose, Search, Sparkles, Upload } from 'lucide-react';
+import { ChevronDown, ChevronRight, FileCode2, FileImage, FileText, FilePlus2, Folder, FolderOpen, FolderPlus, LoaderCircle, Pencil, PanelLeftClose, Search, Sparkles, Upload } from 'lucide-react';
 import type { FileEntry } from '../../shared/types';
 import {dropDirectory,hasDroppedFiles} from '../fileTreeTargets';
+import {managedEntry} from '../../shared/project-entry';
 import {menuPosition} from '../selectionContext';
 import FilePanel from './FilePanel';
 import '../file-tree-actions.css';
-interface Props { hidden?:boolean;onCollapse?:()=>void;files:FileEntry[];selected:string;directory:string;uploading?:boolean;onSelect:(path:string)=>void;onFolderSelect:(path:string)=>void;onNew:(kind:'file'|'directory',directory:string)=>void;onUpload:(directory:string)=>void;onDrop:(files:File[],directory:string)=>void;onSearch:()=>void;onOrganize?:()=>void;onAddToChat?:(path:string)=>void }
-export default function FileTree({hidden=false,onCollapse,files,selected,directory,uploading=false,onSelect,onFolderSelect,onNew,onUpload,onDrop,onSearch,onOrganize,onAddToChat}:Props){
+interface Props { hidden?:boolean;onCollapse?:()=>void;files:FileEntry[];selected:string;directory:string;uploading?:boolean;onSelect:(path:string)=>void;onFolderSelect:(path:string)=>void;onRename:(file:FileEntry)=>void;onNew:(kind:'file'|'directory',directory:string)=>void;onUpload:(directory:string)=>void;onDrop:(files:File[],directory:string)=>void;onSearch:()=>void;onOrganize?:()=>void;onAddToChat?:(path:string)=>void }
+export default function FileTree({hidden=false,onCollapse,files,selected,directory,uploading=false,onSelect,onFolderSelect,onRename,onNew,onUpload,onDrop,onSearch,onOrganize,onAddToChat}:Props){
  const [closed,setClosed]=useState<Set<string>>(new Set(['literature','notes','reviews','submissions'])),[dragging,setDragging]=useState(false),[dropTarget,setDropTarget]=useState<string>();
- const [menu,setMenu]=useState<{path:string;left:number;top:number;before:HTMLElement}>(),menuRef=useRef<HTMLDivElement>(null);
- useEffect(()=>{if(menu)menuRef.current?.querySelector('button')?.focus();},[menu]);
+ const [menu,setMenu]=useState<{file:FileEntry;left:number;top:number;before:HTMLElement}>(),menuRef=useRef<HTMLDivElement>(null);
+ useEffect(()=>{if(menu)menuRef.current?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus();},[menu]);
  useEffect(()=>{const dismiss=()=>setMenu(undefined),outside=(event:PointerEvent)=>{if(!menuRef.current?.contains(event.target as Node))dismiss();};document.addEventListener('pointerdown',outside);window.addEventListener('resize',dismiss);window.addEventListener('scroll',dismiss,true);window.addEventListener('echopaper:selection-menu-open',dismiss);return()=>{document.removeEventListener('pointerdown',outside);window.removeEventListener('resize',dismiss);window.removeEventListener('scroll',dismiss,true);window.removeEventListener('echopaper:selection-menu-open',dismiss);};},[]);
- useEffect(()=>{if(menu&&!files.some(file=>file.path===menu.path&&file.type==='file'))setMenu(undefined);},[files,menu]);
- function openMenu(event:React.MouseEvent|React.KeyboardEvent,file:FileEntry){if(file.type!=='file'||!onAddToChat)return;event.preventDefault();event.stopPropagation();window.dispatchEvent(new Event('echopaper:selection-menu-open'));const rect=event.currentTarget.getBoundingClientRect();setMenu({path:file.path,...menuPosition('clientX'in event?event.clientX:rect.left,'clientY'in event?event.clientY:rect.bottom,window.innerWidth,window.innerHeight),before:event.currentTarget as HTMLElement});}
+ useEffect(()=>{if(menu&&!files.some(file=>file.path===menu.file.path&&file.type===menu.file.type))setMenu(undefined);},[files,menu]);
+ function openMenu(event:React.MouseEvent|React.KeyboardEvent,file:FileEntry){event.preventDefault();event.stopPropagation();window.dispatchEvent(new Event('echopaper:selection-menu-open'));const rect=event.currentTarget.getBoundingClientRect();setMenu({file,...menuPosition('clientX'in event?event.clientX:rect.left,'clientY'in event?event.clientY:rect.bottom,window.innerWidth,window.innerHeight),before:event.currentTarget as HTMLElement});}
  const selectedRow=useRef<HTMLButtonElement>(null);
  useEffect(()=>{
   if(hidden||!selected)return;
@@ -32,10 +33,36 @@ export default function FileTree({hidden=false,onCollapse,files,selected,directo
  <div className={`file-tree ${dragging?'drop-active':''}`} onDragOver={event=>acceptDrag(event,directory)} onDrop={event=>dropped(event,directory)} onDragLeave={event=>{if(!(event.relatedTarget instanceof Node)||!event.currentTarget.contains(event.relatedTarget)){setDragging(false);setDropTarget(undefined);}}}>{ordered.map(file=>{
  const pieces=file.path.split('/');if(pieces.slice(0,-1).some((_,i)=>closed.has(pieces.slice(0,i+1).join('/'))))return null;
  const isDirectory=file.type==='directory',isClosed=closed.has(file.path),target=dropDirectory(file),Icon=isDirectory?isClosed?Folder:FolderOpen:/\.(png|jpg|jpeg|svg|webp)$/i.test(file.path)?FileImage:/\.(tex|bib|sty|cls|bst)$/i.test(file.path)?FileCode2:FileText;
- return <button type="button" className={`tree-item ${selected===file.path?'selected':''} ${isDirectory?'directory':''} ${isDirectory&&directory===file.path?'directory-target':''} ${dropTarget===target&&dragging?'drop-target':''}`} key={file.path} data-file-path={file.path} ref={selected===file.path?selectedRow:undefined}
+ const managed=managedEntry(file.path);
+ return <div className="tree-row" key={file.path}>
+  <button type="button" className={`tree-item ${selected===file.path?'selected':''} ${isDirectory?'directory':''} ${isDirectory&&directory===file.path?'directory-target':''} ${dropTarget===target&&dragging?'drop-target':''}`} data-file-path={file.path} ref={selected===file.path?selectedRow:undefined}
    aria-current={selected===file.path?'true':undefined} aria-expanded={isDirectory?!isClosed:undefined}
-   style={{paddingLeft:8+(pieces.length-1)*11}} title={file.path} aria-haspopup={!isDirectory&&onAddToChat?'menu':undefined} onContextMenu={event=>openMenu(event,file)} onKeyDown={event=>{if(event.key==='ContextMenu'||event.shiftKey&&event.key==='F10')openMenu(event,file);}} onDragOver={event=>acceptDrag(event,target)} onDrop={event=>dropped(event,target)} onClick={()=>{onFolderSelect(target);if(isDirectory)setClosed(old=>{const next=new Set(old);next.has(file.path)?next.delete(file.path):next.add(file.path);return next;});else onSelect(file.path);}}>{isDirectory?isClosed?<ChevronRight size={12}/>:<ChevronDown size={12}/>:<span className="tree-spacer"/>}<Icon size={14}/><span>{file.name}</span></button>;
+   style={{paddingLeft:8+(pieces.length-1)*11}} title={file.path} aria-haspopup="menu" aria-keyshortcuts={managed?undefined:'F2'} onContextMenu={event=>openMenu(event,file)} onKeyDown={event=>{
+     if(event.key==='F2'&&!managed){event.preventDefault();onRename(file);return;}
+     if(event.key==='ContextMenu'||event.shiftKey&&event.key==='F10')openMenu(event,file);}} onDragOver={event=>acceptDrag(event,target)} onDrop={event=>dropped(event,target)} onClick={()=>{onFolderSelect(target);if(isDirectory)setClosed(old=>{const next=new Set(old);next.has(file.path)?next.delete(file.path):next.add(file.path);return next;});else onSelect(file.path);}}>{isDirectory?isClosed?<ChevronRight size={12}/>:<ChevronDown size={12}/>:<span className="tree-spacer"/>}<Icon size={14}/><span>{file.name}</span></button>
+  {!managed&&<button type="button" className="tree-rename" aria-label={'重命名 '+file.name} title="重命名 (F2)"
+    onClick={()=>onRename(file)}><Pencil size={13}/></button>}
+ </div>;
  })}{!files.length&&<p className="muted-pad">没有可显示的文件</p>}</div>
  <div className="file-tree-drop-hint">{uploading?<span className="file-tree-uploading"><LoaderCircle size={11} className="spin"/>正在上传文件…</span>:'拖入图片或文件到目录，即可上传'}</div>
- {onOrganize&&<button className="file-assistant-action" onClick={onOrganize}><Sparkles size={12}/>交给助手整理项目文件</button>}{menu&&createPortal(<div ref={menuRef} className="writing-selection-menu" role="menu" aria-label="项目文件操作" style={{left:menu.left,top:menu.top}} onKeyDown={event=>{if(event.key==='Escape'){event.preventDefault();event.stopPropagation();setMenu(undefined);menu.before.focus();}if(event.key==='Tab')setMenu(undefined);}}><button role="menuitem" onClick={()=>{const path=menu.path;setMenu(undefined);onAddToChat?.(path);}}>添加到 AI 对话</button></div>,document.body)}</FilePanel>;
+ {onOrganize&&<button className="file-assistant-action" onClick={onOrganize}><Sparkles size={12}/>交给助手整理项目文件</button>}{menu&&createPortal(<div ref={menuRef} className="writing-selection-menu tree-actions" role="menu"
+   aria-label="项目文件操作" style={{left:menu.left,top:menu.top}}
+   onKeyDown={event=>{
+     if(event.key==='Escape'){event.preventDefault();event.stopPropagation();setMenu(undefined);menu.before.focus();}
+     if(event.key==='Tab')setMenu(undefined);
+     if(event.key==='ArrowUp'||event.key==='ArrowDown'){
+       event.preventDefault();
+       const items=Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'));
+       if(items.length)items[(items.indexOf(document.activeElement as HTMLButtonElement)+(event.key==='ArrowDown'?1:-1)+items.length)%items.length].focus();
+     }
+   }}>
+    {managedEntry(menu.file.path)
+      ? <button role="menuitem" aria-disabled="true">工作台管理的名称，无法修改</button>
+      : <button role="menuitem" aria-label="重命名" onClick={()=>{setMenu(undefined);menu.before.focus({preventScroll:true});onRename(menu.file);}}>
+          <Pencil size={14}/>重命名<kbd>F2</kbd>
+        </button>}
+    {menu.file.type==='file'&&onAddToChat&&<button role="menuitem" onClick={()=>{setMenu(undefined);onAddToChat(menu.file.path);}}>
+      <Sparkles size={14}/>添加到 AI 对话
+    </button>}
+  </div>,document.body)}</FilePanel>;
 }

@@ -6,6 +6,14 @@ import { atomicWrite, hash } from './storage.ts';
 
 const directory = '.workbench/writing-provenance';
 const sidecarPath = (file: string) => directory + '/' + hash(file) + '.json';
+// Index filenames once per rename. Unmarked papers and binary assets need no content scan.
+export async function writingProvenanceIndex(root: string) {
+  try {
+    const names = new Set(await fs.readdir(await assertNoSymlinks(root, directory)));
+    return (file: string) => names.has(hash(file) + '.json');
+  } catch { return () => false; }
+}
+
 const maxBytes = 2 * 1024 * 1024;
 const maxSourceBytes = 3 * 1024 * 1024;
 

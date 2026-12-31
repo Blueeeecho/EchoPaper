@@ -14,9 +14,10 @@ import { privateOutline, requestHostTask } from './hostHandoff';
 import {useToasts} from './useToasts';
 import { EditorView, type ViewUpdate } from '@codemirror/view';
 import {isolateHistory} from '@codemirror/commands';
-import {writingProvenance,provenanceInput,mapProvenance} from './writingProvenance';
+import {writingProvenance,mapProvenance,editorRanges} from './writingProvenance';
 import {validateProvenance,type ProvenanceRange} from '../shared/writing-provenance';
 import type {AcceptedEdit} from './editReview';
+import WritingSources from './components/WritingSources';
 import './writing-provenance.css';
 import { editorCommands, compilesOnSave } from './editorCommands';
 import { beginPaneResize } from './paneResize';
@@ -48,7 +49,7 @@ import KeyboardHelp from './components/KeyboardHelp';
 import ToolbarMenu from './components/ToolbarMenu';
 import ConferenceDropdown from './components/ConferenceDropdown';
 import DeadlineCountdown from './components/DeadlineCountdown';
-import { AlertCircle, AlertTriangle, Archive, BookOpen, Check, CheckCircle2, ChevronDown, Circle, CircleHelp, Columns2, Crosshair, Download, FileCode2, Files, FileText, FolderPlus, History, LoaderCircle, MessageSquareText, Pencil, Play, RefreshCw, Save, Search, Settings2, Sparkles, Square, Terminal, X, Languages, Undo2, Redo2, Home } from 'lucide-react';
+import { AlertCircle, AlertTriangle, Archive, BookOpen, Check, CheckCircle2, ChevronDown, Circle, CircleHelp, Columns2, Crosshair, Download, FileCode2, Files, FileText, FolderPlus, History, LoaderCircle, MessageSquareText, Pencil, Play, RefreshCw, Save, Search, Settings2, Sparkles, Square, Terminal, X, Languages, Undo2, Redo2, Home, Highlighter } from 'lucide-react';
 import { projectDisplayTitle, STAGES, STAGE_LABELS, type Build, type FileDocument, type FileEntry, type Project, type Stage } from '../shared/types';
 import { api, ApiError, downloadText, json, prettyDate, queryPath } from './api';
 import { subscribeWorkspaceEvents } from './workspaceEvents';
@@ -57,7 +58,9 @@ import type { AssistantSend, TaskStartInput } from './components/AiPanel';
 import { useProjectTasks } from './useProjectTasks';
 import { bindEditorSessionPageLifecycle, createEditorSession } from './editorSessions';
 import FileTree from './components/FileTree';
-import FileCreateDialog from './components/FileCreateDialog';
+import FileNameDialog, {type FileAction} from './components/FileNameDialog';
+import {fileParent} from './fileTreeTargets';
+import {managedEntry, renamedPath} from '../shared/project-entry';
 import { ProjectSettings, Reviews, Submissions, Versions } from './components/Lifecycle';
 import { academicPath } from './academic/navigation';
 
@@ -123,14 +126,15 @@ export default function App({hub}:{hub:PaperHubNavigation}) {
   const [content, setContent] = useState('');
   const [provenance,setProvenance]=useState<readonly ProvenanceRange[]>([]);
   const provenanceRef=useRef<readonly ProvenanceRange[]>([]);
+  const displayedRanges=useMemo(()=>editorRanges(content,provenance),[content,provenance]);
   const updateProvenance=useCallback((ranges:readonly ProvenanceRange[])=>{
     if(!sameProvenance(provenanceRef.current,ranges)){provenanceRef.current=ranges;setProvenance(ranges);}
   },[]);
   const [sourceGeneration,resetSource]=useState(0);
-  const [showProvenance,setShowProvenance]=useState(()=>{try{return localStorage.getItem('echopaper:writing-provenance')==='true';}catch{return false;}});
+  const [showProvenance,setShowProvenance]=useState(()=>{try{return localStorage.getItem('echopaper:writing-provenance')!=='false';}catch{return true;}});
   const toggleProvenance=()=>{const next=!showProvenance;setShowProvenance(next);try{localStorage.setItem('echopaper:writing-provenance',String(next));}catch{/* display preference is optional */}};
   const resetProvenance=useCallback((file:FileDocument,ranges:readonly ProvenanceRange[]=file.provenance??[])=>{
-    updateProvenance(file.content.includes('\r')?[]:validateProvenance(ranges,file.content.length)??[]);
+    updateProvenance(validateProvenance(ranges,file.content.length)??[]);
     resetSource(old=>old+1);
   },[updateProvenance]);
   const [conflict, setConflict] = useState<FileDocument | null>(null);
@@ -184,8 +188,8 @@ export default function App({hub}:{hub:PaperHubNavigation}) {
   const pendingAssistantInputs = useRef<{ projectId: string; targetId: string; input: TaskStartInput }[]>([]);
   const upload = useRef<HTMLInputElement>(null);
   const uploadDirectory=useRef('manuscript');
-  const [fileDirectory,setFileDirectory]=useState('manuscript'),[fileUploading,setFileUploading]=useState(false),[fileCreation,setFileCreation]=useState<{kind:'file'|'directory';directory:string}>();
-  useEffect(()=>{setFileDirectory('manuscript');setFileCreation(undefined);},[projectId]);
+  const [fileDirectory,setFileDirectory]=useState('manuscript'),[fileUploading,setFileUploading]=useState(false),[fileAction,setFileAction]=useState<FileAction>();
+  useEffect(()=>{setFileDirectory('manuscript');setFileAction(undefined);},[projectId]);
   const contentRef = useRef(content); const docRef = useRef(doc); const projectRef = useRef(projectId); const pathRef = useRef(selectedPath); const savingRef = useRef<Promise<boolean> | null>(null); const pendingExternal = useRef(false); const editorRef = useRef<EditorView | null>(null);
   const [editorHistory,setEditorHistory]=useState<EditorHistoryAvailability>({canUndo:false,canRedo:false});
   const captureHistory=useCallback((next:EditorHistoryAvailability)=>setEditorHistory(old=>old.canUndo===next.canUndo&&old.canRedo===next.canRedo?old:next),[]);
@@ -376,7 +380,7 @@ export default function App({hub}:{hub:PaperHubNavigation}) {
       if (projectRef.current === id && pathRef.current === path) {
         setDoc(result); docRef.current = result; conflictRef.current = null; setConflict(null); setSaveFailed(false); setSavedAt('已保存 ' + new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }));
         if(contentRef.current===text&&sameProvenance(provenanceRef.current,ranges)&&!sameProvenance(result.provenance,ranges)){
-          resetProvenance(result);notify('源码已保存，但文字来源记录未能保存。未确认的标记将不显示。',true);
+          resetProvenance(result);notify('源码已保存，但段落修改记录未能保存。未确认的标记将不显示。',true);
         }
         flushLocalDraft();
       }
@@ -749,10 +753,11 @@ export default function App({hub}:{hub:PaperHubNavigation}) {
     assertIdentity();if(docRef.current?.hash!==baselineHash)throw new Error('文件版本已变化，请重新审阅建议。');
     const editor=editorRef.current;
     if(!editor||!editor.dom.isConnected||editor.state.doc.toString()!==contentRef.current)throw new Error('编辑器已变化，请重新审阅建议。');
-    // Review groups display whole sentences, but only accepted exact edits are attributed.
+    // Preserve marks on unchanged material without counting AI suggestions as manual edits.
     const changes=editor.state.changes(edits.map(edit=>({...edit,from:selection.from+edit.from,to:selection.from+edit.to})));
-    if(changes.apply(editor.state.doc).toString()!==next)throw new Error('建议的精确修改与预览不一致，请重新生成。');
-    const ranges=mapProvenance(provenanceRef.current,changes,'ai');
+    const updatedDoc=changes.apply(editor.state.doc);
+    if(updatedDoc.toString()!==next)throw new Error('建议的精确修改与预览不一致，请重新生成。');
+    const ranges=mapProvenance(editor.state.field(writingProvenance),changes,updatedDoc);
     const operation=api<FileDocument>(`${pathUrl(selection.projectId)}/file`,json('PUT',{path:selection.path,content:next,expectedHash:baselineHash,expectedProvenanceHash:docRef.current?.provenanceHash??null,provenance:ranges}));
     savingRef.current=operation.then(()=>true,()=>false);
     let result:FileDocument;
@@ -761,10 +766,10 @@ export default function App({hub}:{hub:PaperHubNavigation}) {
       if(projectRef.current===selection.projectId&&pathRef.current===selection.path){
         if(editorRef.current===editor&&editor.dom.isConnected&&contentRef.current===selection.documentText){
           setDoc(result);docRef.current=result;
-          editor.dispatch({changes,annotations:[provenanceInput.of('ai'),isolateHistory.of('full')]});
+          editor.dispatch({changes,annotations:isolateHistory.of('full')});
           updateProvenance(editor.state.field(writingProvenance));
           // The server may preserve the source even when optional metadata could not be written.
-          if(!sameProvenance(result.provenance,ranges)){resetProvenance(result);notify('修改已保存，但文字来源记录未能保存。',true);}
+          if(!sameProvenance(result.provenance,ranges)){resetProvenance(result);notify('修改已保存，但段落修改记录未能保存。',true);}
           setContent(result.content);contentRef.current=result.content;flushLocalDraft();
         }else{pendingExternal.current=true;}
       }
@@ -940,14 +945,63 @@ export default function App({hub}:{hub:PaperHubNavigation}) {
       } else notify(error instanceof Error?error.message:'论文设置保存失败。',true);
     } finally{setProjectConfigSaving(false);}
   }
-  async function createFileEntry(path:string) {
-    if(!project||!fileCreation)return;const id=project.id,kind=fileCreation.kind;
+  async function beginRename(file: Pick<FileEntry, 'path'|'type'|'name'>) {
+    if (!project || detached || managedEntry(file.path)) return;
+    const id = project.id, selected = pathRef.current;
+    const affected = selected === file.path || selected.startsWith(file.path + '/');
+    if (editorBarrierLockedRef.current) return notify('正在同步编辑内容，请稍后重命名。', true);
+    if (affected && !await save()) return notify('请先处理当前文件的保存问题。', true);
+    if (id !== projectRef.current || selected !== pathRef.current) return;
+    try {
+      const active = selected === file.path ? docRef.current : null;
+      const version = active ?? await api<{hash:string}>(pathUrl(id)+'/files/rename?path='+queryPath(file.path));
+      if (id !== projectRef.current || selected !== pathRef.current) return;
+      setFileAction({kind:file.type, directory:fileParent(file.path),
+        original:{name:file.name, path:file.path, hash:version.hash, updatedAt:project.updatedAt}});
+    } catch (error) {
+      if (id === projectRef.current) notify(error instanceof Error ? error.message : '无法读取文件版本。', true);
+    }
+  }
+
+  async function submitEntry(path:string) {
+    if(!project||!fileAction||detached) throw new Error('当前论文不可用，请重新打开。');
+    const id=project.id, {kind,original}=fileAction;
+    if (original) {
+      const from = original.path;
+      const selected = pathRef.current;
+      const next = renamedPath(selected, from, path);
+      const pending = savingRef.current || conflictRef.current || bufferDirty(docRef.current,contentRef.current,provenanceRef.current);
+      if (editorBarrierLockedRef.current || (selected !== next && pending)) {
+        throw new Error('当前文件尚未同步，请先保存或处理冲突。');
+      }
+      const result = await api<{project?:Project;unrecorded?:number}>(pathUrl(id)+'/files/rename', json('POST', {
+        from, to:path, expectedHash:original.hash, expectedUpdatedAt:original.updatedAt
+      })).catch(error => {
+        if (error instanceof ApiError && error.status===409 && projectRef.current===id) {
+          void refreshFiles(id);
+          void refreshProjects();
+          void inspectExternal();
+        }
+        throw error;
+      });
+      if (projectRef.current !== id) return;
+      const updated = result.project;
+      if (updated) setProjects(old=>old.map(p=>p.id===id?updated:p));
+      setFileDirectory(current=>renamedPath(current, from, path));
+      if (next !== selected && pathRef.current === selected) {
+        hub.navigate(academicPath({section:'papers',paperId:id,paperView:'writing',paperFile:next}),true);
+        await loadFile(next, undefined, id);
+      }
+      await refreshFiles(id);
+      if(result.unrecorded) notify(`已重命名，${result.unrecorded} 个文件的段落标记未能保留。`,true);
+      else notify((kind==='directory'?'目录':'文件')+'已重命名'+(updated?'，编译入口已同步':''));
+      return;
+    }
     if(kind==='directory'){await api(`${pathUrl(id)}/directories`,json('POST',{path,expectedHash:null}));}
     else await api(`${pathUrl(id)}/file`,json('PUT',{path,content:'',expectedHash:null}));
     await refreshFiles(id);if(projectRef.current===id){if(kind==='directory')setFileDirectory(path);else if(textual(path))await openFile(path);notify(kind==='directory'?'目录已创建':'文件已创建');}
   }
   function selectUpload(directory:string){uploadDirectory.current=directory;upload.current?.click();}
-  async function renameFile() { if (!project || !doc || !await save()) return; const to = window.prompt('新的文件路径', selectedPath); if (!to || to === selectedPath) return; try { const renamed = await api<FileDocument>(`${pathUrl(project.id)}/files/rename`, json('POST', { from: selectedPath, to, expectedHash: docRef.current?.hash })); await refreshFiles(project.id); if(projectRef.current===project.id&&pathRef.current===selectedPath){hub.navigate(academicPath({section:'papers',paperId:project.id,paperView:'writing',paperFile:renamed.path}),true);await loadFile(renamed.path);} notify('文件已重命名，请检查引用路径'); } catch (e: any) { notify(e.message, true); } }
   async function uploadFiles(list:FileList|File[]|null,directory=uploadDirectory.current) {
     if(!project||!list)return;const files=Array.from(list),id=project.id;
     if(!files.length){notify('请拖入文件；整目录请先新建目录，再上传其中的文件。',true);return;}
@@ -1031,7 +1085,7 @@ export default function App({hub}:{hub:PaperHubNavigation}) {
             <div className="writing-toolbar-tools" role="group" aria-label="研究与写作工具">
               <ToolbarMenu label="研究" groups={[{title:'研究依据与文献',items:[...(pluginMode && selectedPath.startsWith('manuscript/') ? [{label:'交给宿主审阅',icon:<BookOpen size={15}/>,disabled:!doc||doc.path!==selectedPath||fileLoading||isDirty||saving||!!conflict||privateOutline(doc.path,doc.content),action:handOffManuscript},{label:'交给宿主写作',icon:<Pencil size={15}/>,disabled:!canHandOffWriting,action:handOffWriting}] : []),{label:'阅读摘录（插入正文）',icon:<BookOpen size={15}/>,disabled:!selectedPath||fileLoading,action:()=>setExcerptsOpen(true)},{label:'当前文件证据',icon:<Files size={15}/>,disabled:!selectedPath||fileLoading,action:()=>setEvidenceOpen(true)},{label:'研究依据',icon:<BookOpen size={15}/>,action:()=>void openResearchBasis()},{label:'研究对照',icon:<Files size={15}/>,action:()=>setResearchMapOpen(true)},{label:'文献与引用',icon:<BookOpen size={15}/>,action:()=>setReferenceOpen(true)}]}]}/>
               <ToolbarMenu label="投稿" groups={[{title:project.venue||'论文工作区',items:[{label:'投稿计划与截止',icon:<BookOpen size={15}/>,action:()=>setConferenceOpen(true)},{label:'审稿与回复',icon:<MessageSquareText size={15}/>,action:()=>void switchView('reviews')},{label:'投稿快照',icon:<Archive size={15}/>,action:()=>void switchView('submissions')},{label:'版本记录',icon:<History size={15}/>,action:()=>void switchView('history')},{label:'版本对照',icon:<Columns2 size={15}/>,action:()=>setCompareOpen(true)}]},{title:'论文管理',items:[{label:'论文设置',icon:<Settings2 size={15}/>,action:()=>void switchView('settings')},{label:'返回论文列表',icon:<Home size={15}/>,action:()=>void goLibrary()},{label:'新建或导入论文',icon:<FolderPlus size={15}/>,action:()=>void newPaper()},{label:'备份与恢复',icon:<Archive size={15}/>,action:()=>void switchView('backups')}]}]}/>
-              <ToolbarMenu label="视图" groups={[{title:'显示面板',items:[{label:'论文列表',icon:<BookOpen size={15}/>,checked:showProjects,action:()=>setShowProjects(!showProjects)},{label:'项目文件',icon:<Files size={15}/>,checked:showFiles,action:()=>setShowFiles(!showFiles)},{label:'编译提示与日志',icon:<Terminal size={15}/>,checked:consoleOpen,action:()=>setConsoleOpen(!consoleOpen)},{label:'文字来源',icon:<Pencil size={15}/>,checked:showProvenance,action:toggleProvenance}]},{title:'布局',items:[{label:'均分源码与预览',icon:<Columns2 size={15}/>,action:()=>setEditorPercent(50)},{label:'专注写作',icon:<FileCode2 size={15}/>,action:()=>{setShowProjects(false);setShowFiles(false);setConsoleOpen(false);setAiOpen(false);}}]},{title:'帮助',items:[{label:'快捷键与补全',icon:<CircleHelp size={15}/>,action:()=>setKeyboardOpen(true)},{label:'使用说明',icon:<CircleHelp size={15}/>,action:()=>setHelpOpen(true)}]}]}/>
+              <ToolbarMenu label="视图" groups={[{title:'显示面板',items:[{label:'论文列表',icon:<BookOpen size={15}/>,checked:showProjects,action:()=>setShowProjects(!showProjects)},{label:'项目文件',icon:<Files size={15}/>,checked:showFiles,action:()=>setShowFiles(!showFiles)},{label:'编译提示与日志',icon:<Terminal size={15}/>,checked:consoleOpen,action:()=>setConsoleOpen(!consoleOpen)},{label:'我的修改',icon:<Highlighter size={15}/>,checked:showProvenance,action:toggleProvenance}]},{title:'布局',items:[{label:'均分源码与预览',icon:<Columns2 size={15}/>,action:()=>setEditorPercent(50)},{label:'专注写作',icon:<FileCode2 size={15}/>,action:()=>{setShowProjects(false);setShowFiles(false);setConsoleOpen(false);setAiOpen(false);}}]},{title:'帮助',items:[{label:'快捷键与补全',icon:<CircleHelp size={15}/>,action:()=>setKeyboardOpen(true)},{label:'使用说明',icon:<CircleHelp size={15}/>,action:()=>setHelpOpen(true)}]}]}/>
               <button className="button writing-translate-button" aria-label="翻译选中文字" title="翻译选中文字" onPointerDown={event=>event.preventDefault()} onMouseDown={event=>event.preventDefault()} onClick={translateSelection}><Languages size={15}/><span>翻译</span></button>
               {!pluginMode && <button className={`focus-tool ai-toolbar-button ${aiOpen?'active':''}`} aria-label="AI 助手" aria-expanded={aiOpen} title="打开或收起 AI 助手" onClick={()=>setAiOpen(!aiOpen)}><Sparkles size={16}/><span>AI 助手</span></button>}
             </div>
@@ -1039,7 +1093,7 @@ export default function App({hub}:{hub:PaperHubNavigation}) {
           {conferenceOpen&&<div className="conference-deadline-anchor publication-plan"><ConferenceDropdown project={project} onClose={()=>setConferenceOpen(false)} onError={message=>notify(message,true)} onSaved={p=>{setProjects(old=>old.map(x=>x.id===p.id?p:x));notify('会议与截止时间已保存');}}/></div>}
         </div>}
         {view === 'writing' ? <div className="writing-area" data-writing-pane={writingPane}>
-          <div className="panels"><FileTree key={projectId} hidden={!showFiles} onCollapse={()=>{setShowFiles(false);requestAnimationFrame(()=>document.getElementById('writing-files-expand')?.focus());}} files={files} selected={selectedPath} directory={fileDirectory} uploading={fileUploading} onFolderSelect={setFileDirectory} onSelect={path => void openFile(path)} onNew={(kind,directory)=>setFileCreation({kind,directory})} onUpload={selectUpload} onDrop={(files,directory)=>void uploadFiles(files,directory)} onSearch={() => setSearchOpen(true)} onOrganize={pluginMode ? undefined : organizeWithAgent} onAddToChat={pluginMode ? undefined : path=>addQuoteToChat({id:Date.now(),projectId,source:'file',path,...(loadedProject.current===projectId&&docRef.current?.path===path?{content:contentRef.current}:{})})}/><div className="writing-desk">
+          <div className="panels"><FileTree key={projectId} hidden={!showFiles} onCollapse={()=>{setShowFiles(false);requestAnimationFrame(()=>document.getElementById('writing-files-expand')?.focus());}} files={files} selected={selectedPath} directory={fileDirectory} uploading={fileUploading} onFolderSelect={setFileDirectory} onSelect={path => void openFile(path)} onRename={file=>void beginRename(file)} onNew={(kind,directory)=>setFileAction({kind,directory})} onUpload={selectUpload} onDrop={(files,directory)=>void uploadFiles(files,directory)} onSearch={() => setSearchOpen(true)} onOrganize={pluginMode ? undefined : organizeWithAgent} onAddToChat={pluginMode ? undefined : path=>addQuoteToChat({id:Date.now(),projectId,source:'file',path,...(loadedProject.current===projectId&&docRef.current?.path===path?{content:contentRef.current}:{})})}/><div className="writing-desk">
           <div className="writing-pane-switch" role="group" aria-label="窄窗口写作视图">
             <button type="button" aria-pressed={writingPane==='source'} onClick={()=>setWritingPane('source')}><FileCode2 size={15}/>源码</button>
             <button type="button" aria-pressed={writingPane==='pdf'} onClick={()=>{setWritingPane('pdf');}}><FileText size={15}/>PDF 预览</button>
@@ -1048,12 +1102,12 @@ export default function App({hub}:{hub:PaperHubNavigation}) {
             {doc&&!fileLoading&&<span className={`source-save-state ${conflict||saveFailed?'error':isDirty?'pending':''}`}
               title={isDirty?'正在编辑，自动保存只同步源码':savedAt||'文件与本地磁盘一致'}>
               {conflict?'保存冲突':detached?'保存已暂停':editorBarrierLocked?'同步中':saving?'保存中':saveFailed?'保存失败':isDirty?'待保存':'已保存'}
-            </span>}</div><div>{doc && <><button className="icon-button" aria-label="定位到 PDF" title="把光标所在源行定位到 PDF" disabled={!previewBuild} onClick={()=>void locatePdf()}><Crosshair size={14}/></button>{!pluginMode && <button className="icon-button" aria-label="AI 选区润色" title="修改所选文字或恢复上次建议（⌘⌥E）" onMouseDown={event=>event.preventDefault()} onClick={()=>void beginAiEdit()}><Sparkles size={14}/><span>修改所选</span></button>}<button className="icon-button" title="重命名文件" aria-label="重命名文件" onClick={renameFile}><Pencil size={13}/></button></>}<button className="icon-button" title="重新载入文件" aria-label="重新载入文件" disabled={!selectedPath || isDirty} onClick={() => void loadFile(selectedPath)}><RefreshCw size={13}/></button></div></div>
-          {conflict && <div className="conflict-warning" role="alert"><AlertTriangle size={17}/><div><strong>检测到同时修改</strong><span>{conflict.content===content?'正文相同，但文字来源记录不同，已暂停自动保存。':'磁盘版本与当前编辑不同，已暂停自动保存。'}</span></div><button className="button small" onClick={() => { const el = document.getElementById('conflict-review'); el?.showPopover(); }}>比较并处理</button></div>}
+            </span>}</div><div>{doc && <><button type="button" className="icon-button origin-toggle" aria-pressed={showProvenance} aria-label="我的修改" title={showProvenance?'隐藏我改过的段落':'标出我改过的段落'} onClick={toggleProvenance}><Highlighter size={14}/><span>我的修改</span></button><button className="icon-button" aria-label="定位到 PDF" title="把光标所在源行定位到 PDF" disabled={!previewBuild} onClick={()=>void locatePdf()}><Crosshair size={14}/></button>{!pluginMode && <button className="icon-button" aria-label="AI 选区润色" title="修改所选文字或恢复上次建议（⌘⌥E）" onMouseDown={event=>event.preventDefault()} onClick={()=>void beginAiEdit()}><Sparkles size={14}/><span>修改所选</span></button>}</>}{selectedPath&&!managedEntry(selectedPath)&&<button className="icon-button" title="重命名文件" aria-label="重命名文件" disabled={fileLoading||detached} onClick={()=>void beginRename({path:selectedPath,type:'file',name:selectedPath.split('/').pop()!})}><Pencil size={13}/></button>}<button className="icon-button" title="重新载入文件" aria-label="重新载入文件" disabled={!selectedPath || isDirty} onClick={() => void loadFile(selectedPath)}><RefreshCw size={13}/></button></div></div>
+          {conflict && <div className="conflict-warning" role="alert"><AlertTriangle size={17}/><div><strong>检测到同时修改</strong><span>{conflict.content===content?'正文相同，但段落修改记录不同，已暂停自动保存。':'磁盘版本与当前编辑不同，已暂停自动保存。'}</span></div><button className="button small" onClick={() => { const el = document.getElementById('conflict-review'); el?.showPopover(); }}>比较并处理</button></div>}
           {editorBarrierLocked && <div className="editor-barrier-banner" role="status"><LoaderCircle size={12} className="spin"/>{pluginMode ? '正在同步文件 · 暂停编辑' : '助手正在同步文件 · 暂停编辑'}</div>}
           {isDirty && saveFailed && !saving && !detached && !conflict && !editorBarrierLocked && <div className="editor-barrier-banner" role="status"><AlertCircle size={12}/>保存未确认，当前编辑仍在此页<button className="button small" onClick={()=>void save()}>重试保存</button></div>}
-          {showProvenance&&doc&&!fileLoading&&<div className="writing-provenance-legend" aria-label="文字来源图例" title="只显示工作台内记录的修改，不是 AI 检测；旧稿、粘贴及外部修改不推测来源。"><span><i className="human"/>手写</span><span><i className="ai"/>AI 写入</span><span><i className="mixed"/>人机共改</span><span><i className="unknown"/>未记录</span></div>}
-          <div className="editor-body">{fileLoading ? <div className="empty-state"><LoaderCircle size={24} className="spin"/><p>正在读取文件</p></div> : fileError ? <div className="empty-state" role="alert"><AlertCircle size={26}/><h3>文件读取失败</h3><p>{fileError}</p><button className="button small" onClick={()=>void loadFile(selectedPath)}><RefreshCw size={13}/>重试读取</button></div> : selectedPath && !textual(selectedPath) ? <div className="binary-preview">{/\.(png|jpe?g|gif|webp|svg)$/i.test(selectedPath) ? <img src={`${pathUrl(projectId)}/raw?path=${queryPath(selectedPath)}`} alt={selectedPath}/> : <div className="empty-state compact"><FileText size={40}/><h3>{selectedPath.split('/').pop()}</h3><p>此文件可下载后使用对应应用打开。</p></div>}<a className="button small" href={`${pathUrl(projectId)}/raw?path=${queryPath(selectedPath)}`} download><Download size={14}/>下载文件</a></div> : doc ? <SourceEditor workspaceId={projectId} restorePosition={!lineTarget} key={`${projectId}:${selectedPath}:${sourceGeneration}`} path={selectedPath} value={content} initialProvenance={provenance} showProvenance={showProvenance} readOnly={editorBarrierLocked || /^reviews\/[^/]+\/response\/responses\.tex$/.test(selectedPath)} completion={sourceCompletion} keyboard={keyboardExtension} onReady={captureEditor} onHistoryChange={captureHistory} onChange={changeEditorContent} diagnostics={sourceDiagnostics} diagnosticsStale={diagnosticsStale} diagnosticBuildId={latest?.id}/> : <div className="empty-state"><FileCode2 size={32}/><h3>选择一份文件</h3><p>在左侧文件树中打开当前主稿或写作笔记。</p></div>}</div>
+          {showProvenance&&doc&&!fileLoading&&<WritingSources key={sourceGeneration} editor={editorRef} ranges={displayedRanges} onClose={()=>{toggleProvenance();document.querySelector<HTMLButtonElement>('.origin-toggle')?.focus();}}/>}
+          <div className="editor-body">{fileLoading ? <div className="empty-state"><LoaderCircle size={24} className="spin"/><p>正在读取文件</p></div> : fileError ? <div className="empty-state" role="alert"><AlertCircle size={26}/><h3>文件读取失败</h3><p>{fileError}</p><button className="button small" onClick={()=>void loadFile(selectedPath)}><RefreshCw size={13}/>重试读取</button></div> : selectedPath && !textual(selectedPath) ? <div className="binary-preview">{/\.(png|jpe?g|gif|webp|svg)$/i.test(selectedPath) ? <img src={`${pathUrl(projectId)}/raw?path=${queryPath(selectedPath)}`} alt={selectedPath}/> : <div className="empty-state compact"><FileText size={40}/><h3>{selectedPath.split('/').pop()}</h3><p>此文件可下载后使用对应应用打开。</p></div>}<a className="button small" href={`${pathUrl(projectId)}/raw?path=${queryPath(selectedPath)}`} download><Download size={14}/>下载文件</a></div> : doc ? <SourceEditor workspaceId={projectId} restorePosition={!lineTarget} key={`${projectId}:${selectedPath}:${sourceGeneration}`} path={selectedPath} value={content} initialProvenance={displayedRanges} showProvenance={showProvenance} readOnly={editorBarrierLocked || /^reviews\/[^/]+\/response\/responses\.tex$/.test(selectedPath)} completion={sourceCompletion} keyboard={keyboardExtension} onReady={captureEditor} onHistoryChange={captureHistory} onChange={changeEditorContent} diagnostics={sourceDiagnostics} diagnosticsStale={diagnosticsStale} diagnosticBuildId={latest?.id}/> : <div className="empty-state"><FileCode2 size={32}/><h3>选择一份文件</h3><p>在左侧文件树中打开当前主稿或写作笔记。</p></div>}</div>
           <div className="editor-footer"><span>{editorBarrierLocked ? <span className="editor-barrier-status"><LoaderCircle size={11} className="spin"/>{pluginMode ? '文件同步中' : '助手同步中'}</span> : conflict ? <><AlertTriangle size={11}/>保存冲突</> : saving ? <><LoaderCircle size={11} className="spin"/>正在保存</> : isDirty ? <><Circle size={10}/>编辑中 · 即将自动保存</> : <><Check size={12}/>{savedAt || '已与磁盘同步'}</>}{diagnosticsStale&&sourceDiagnostics.some(d=>d.file===selectedPath)&&<span className="editor-issues-stale" title="提示来自上次编译；编辑后的标记仅供参考，请保存或编译后核对"> · 编译提示待更新</span>}</span><span>{doc ? `${editorRef.current?.state.doc.lines ?? content.split('\n').length} 行 · UTF-8` : '本地文件'}</span></div></div><div className="pane-resizer" role="separator" aria-label="调整编辑和预览宽度" aria-orientation="vertical"
             tabIndex={0} aria-valuemin={28} aria-valuemax={72} aria-valuenow={Math.round(editorPercent)}
             title="拖动或用左右方向键调整宽度，双击平分"
@@ -1072,7 +1126,7 @@ export default function App({hub}:{hub:PaperHubNavigation}) {
     {!pluginMode&&view==='writing'&&project&&<WritingSelectionMenu projectId={projectId} buildId={previewBuild?.id} readSource={readSourceSelection} onAdd={addQuoteToChat} onEdit={selection=>{if(selection.projectId!==projectId || selection.path!==selectedPath || selection.documentText!==content || conflict || editorBarrierLocked || editorRef.current?.state.readOnly || /^reviews\/[^/]+\/response\/responses\.tex$/.test(selectedPath)){notify('选区基线已变化，请重新选择源码。',true);return;}setAiEditSelection(selection);}}/> }
     {view==='writing'&&project&&<SelectionTranslation key={`${project.id}:${targetId}`} projectId={project.id}/>}
     <input ref={upload} type="file" multiple hidden onChange={e => void uploadFiles(e.target.files)}/>
-    {fileCreation&&<FileCreateDialog key={fileCreation.kind+fileCreation.directory} kind={fileCreation.kind} directory={fileCreation.directory} onCreate={createFileEntry} onClose={()=>setFileCreation(undefined)}/>}
+    {fileAction&&<FileNameDialog key={fileAction.original?.path??fileAction.kind+fileAction.directory} action={fileAction} onSubmit={submitEntry} onClose={()=>setFileAction(undefined)}/>}
     <div className="toast-stack" aria-live="polite">{toasts.map(t => <div className={`toast ${t.error ? 'error' : ''}`} key={t.id}>{t.error ? <AlertCircle size={16}/> : <CheckCircle2 size={16}/>}<span>{t.message}</span><button className="icon-button" onClick={() => dismissToast(t.id)} aria-label="关闭通知"><X size={13}/></button></div>)}</div>
     {!pluginMode && aiEditSelection && <Suspense fallback={null}><AiEditDialog key={`${aiEditSelection.projectId}:${aiEditSelection.path}:${aiEditSelection.from}:${aiEditSelection.to}`} selection={aiEditSelection} baselineValid={aiEditSelection.projectId === projectId && aiEditSelection.path === selectedPath && aiEditSelection.documentText === content && !conflict && !editorBarrierLocked} onClose={()=>setAiEditSelection(undefined)} onApply={applyAiEdit}/></Suspense>}
     {excerptsOpen&&<ExcerptPicker path={selectedPath} onInsert={insertExcerpt} onClose={()=>setExcerptsOpen(false)}/>}

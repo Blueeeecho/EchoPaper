@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
-import { document, listFiles, renameDocument, saveDocument, upload } from '../server/files.ts';
+import { document, listFiles, saveDocument, upload } from '../server/files.ts';
+import { renameEntry } from '../server/rename-entry.ts';
 import { hash } from '../server/storage.ts';
 import { sourceFiles, fingerprint } from '../server/compile-utils.ts';
 import type { ProvenanceRange } from '../shared/writing-provenance.ts';
@@ -107,12 +108,16 @@ test('managed rename preserves marks only for the moved source; recreated path h
   const f = await fixture();
   try {
     const saved = await saveDocument(f.root, file, text, null, undefined, ranges);
-    const moved = await renameDocument(f.root, file, 'manuscript/renamed.tex', saved.hash);
-    assert.deepEqual(moved.provenance, ranges);
-    assert.deepEqual(await document(f.root, moved.path), moved);
-    assert.equal(await fs.stat(f.metadata).catch(() => null), null);
-    await upload(f.root, 'manuscript', 'main.tex', Buffer.from(text));
-    assert.equal((await document(f.root, file)).provenance, undefined);
+    const root = path.join(f.root,'papers/Demo');
+    await fs.mkdir(root,{recursive:true});
+    for(const name of ['manuscript','.workbench']) await fs.rename(path.join(f.root,name),path.join(root,name));
+    await fs.writeFile(path.join(root,'project.json'),JSON.stringify({targets:[]}));
+    const moved = await renameEntry(f.root,'Demo',{from:file,to:'manuscript/renamed.tex',expectedHash:saved.hash});
+    assert.equal(moved.unrecorded,0);
+    assert.deepEqual((await document(root,moved.path)).provenance,ranges);
+    assert.equal(await fs.stat(path.join(root,path.relative(f.root,f.metadata))).catch(()=>null),null);
+    await upload(root, 'manuscript', 'main.tex', Buffer.from(text));
+    assert.equal((await document(root, file)).provenance, undefined);
   } finally { await f.close(); }
 });
 
@@ -189,10 +194,10 @@ test('real file API round-trips metadata, validates CAS, and hides private sidec
     assert.equal(inaccessible.statusCode, 403);
     const raw = await app.inject(project + '/raw?path=' + encodeURIComponent(protectedPath));
     assert.equal(raw.statusCode, 403);
-    const rename = await app.inject({method:'POST',url:project+'/files/rename',payload:{from:file,to:'manuscript/renamed.tex',expectedHash:saved.json().hash}});
+    const rename = await app.inject({method:'POST',url:project+'/files/rename',payload:{from:file,to:'manuscript/renamed.tex',expectedHash:saved.json().hash,expectedUpdatedAt:created.json().updatedAt}});
     assert.equal(rename.statusCode, 200, rename.body);
-    assert.deepEqual(rename.json().provenance, ranges);
-    assert.deepEqual((await app.inject(fileUrl+'?path=manuscript/renamed.tex')).json(), rename.json());
+    assert.equal(rename.json().project.targets[0].main,'manuscript/renamed.tex');
+    assert.deepEqual((await app.inject(fileUrl+'?path=manuscript/renamed.tex')).json(), {...saved.json(), path:'manuscript/renamed.tex'});
   } finally { await app?.close(); await fs.rm(root,{recursive:true,force:true}); }
 });
 

@@ -12,7 +12,7 @@ For example, while reading a paper, you can translate a passage, save it in your
 - Organize papers by research topic, keep experiment records and daily progress, and view a map of relationships between papers. Link evidence from an experiment to the part of a manuscript that uses it.
 - Edit LaTeX and compile with Tectonic. Jump between the source and PDF, annotate pages, compare versions, organize reviewer responses and check submission packages before exporting them.
 - Configure your own AI model for paper discussion or draft revision. The writing tool shows suggested changes so you can choose which ones to apply. You can also generate editable `.pptx` presentations from papers or notes.
-- In the source editor, turn on **View → Writing provenance** (文字来源) to see manually typed text, accepted AI edits and text edited by both, in three colors. Existing text, pasted text and external changes with no recorded origin stay unmarked. The colors do not change the manuscript or PDF.
+- **My edits** (我的修改) highlights paragraphs you edit in light green. Typing, pasting or deleting even one character counts. The initial draft and AI-only changes keep their original colour. Use the arrows to review edited paragraphs or hide the marks from the View menu. Marks stay out of the manuscript and PDF.
 - Use the CLI or MCP plugin to work on the same project from an external assistant.
 
 ## Install and run

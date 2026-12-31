@@ -56,5 +56,5 @@ export default memo(function SourceEditor({workspaceId='',restorePosition=true,p
  },[onReady,reportHistory,positionKey,restorePosition,remember,flushPosition]);
  useEffect(()=>{if(view.current)updateEditorDiagnostics(view.current,input.current);},[path,diagnostics,diagnosticsStale,diagnosticBuildId]);
  useEffect(()=>()=>{clearTimeout(saveTimer.current);positionCleanup.current?.();cancelAnimationFrame(frame.current);view.current=null;onHistoryChange?.({canUndo:false,canRedo:false});},[onHistoryChange]);
- return <CodeMirror className={showProvenance?"source-editor show-writing-provenance":"source-editor"} readOnly={readOnly} value={value} height="100%" theme="light" extensions={extensions} onCreateEditor={ready} onChange={onChange} basicSetup={setup}/>;
+ return <CodeMirror className="source-editor" readOnly={readOnly} value={value} height="100%" theme="light" extensions={extensions} onCreateEditor={ready} onChange={onChange} basicSetup={setup}/>;
 });

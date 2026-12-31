@@ -1,5 +1,5 @@
-/** UTF-16 offsets in the exact saved document. Unmarked text has unknown origin. */
-export type WritingOrigin = 'human' | 'ai' | 'mixed';
+/** New records mark manually edited paragraphs. Read old span labels without rewriting the saved file. */
+export type WritingOrigin = 'edited' | 'human' | 'ai' | 'mixed';
 export interface ProvenanceRange {
   from: number;
   to: number;
@@ -9,7 +9,7 @@ export interface ProvenanceRange {
 export const MAX_PROVENANCE_RANGES = 10_000;
 
 export function isWritingOrigin(value: unknown): value is WritingOrigin {
-  return value === 'human' || value === 'ai' || value === 'mixed';
+  return value === 'edited' || value === 'human' || value === 'ai' || value === 'mixed';
 }
 
 /** Validate untrusted metadata as one unit. Never salvage ambiguous offsets. */

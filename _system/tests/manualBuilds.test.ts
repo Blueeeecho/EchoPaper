@@ -22,7 +22,7 @@ test('legacy autoCompile never compiles filesystem edits or save/rename/upload/r
   await fs.writeFile(path.join(root,'shared/templates/english/main.tex'),'\\documentclass{article}\n\\begin{document}Original\\end{document}\n');
   await fs.mkdir(path.join(root,'papers'));
   await createProject(root,{id:'Manual',title:'Explicit compilation',template:'english'});
-  await patchProject(root,'Manual',{autoCompile:true});
+  const initial = await patchProject(root,'Manual',{autoCompile:true});
   app=await createApp({workspaceRoot:root,buildService:builds,watch:true});
   const address=await app.listen({host:'127.0.0.1',port:0});
   const stream=await fetch(address+'/api/events',{signal:controller.signal});reader=stream.body!.getReader();await reader.read();
@@ -31,8 +31,9 @@ test('legacy autoCompile never compiles filesystem edits or save/rename/upload/r
   assert.ok(event.includes('file.changed'),'External changes still synchronize over SSE');
   const file=(await app.inject('/api/projects/Manual/file?path=manuscript/main.tex')).json();
   const save=await app.inject({method:'PUT',url:'/api/projects/Manual/file',payload:{path:file.path,content:'Browser autosave',expectedHash:file.hash}});assert.equal(save.statusCode,200,save.body);
-  const rename=await app.inject({method:'POST',url:'/api/projects/Manual/files/rename',payload:{from:file.path,to:'manuscript/renamed.tex',expectedHash:save.json().hash}});assert.equal(rename.statusCode,200,rename.body);
-  const settings=await app.inject({method:'PATCH',url:'/api/projects/Manual',payload:{autoCompile:true,targets:[{id:'main',label:'Main',main:'manuscript/renamed.tex'}]}});assert.equal(settings.statusCode,200,settings.body);
+  const rename=await app.inject({method:'POST',url:'/api/projects/Manual/files/rename',payload:{from:file.path,to:'manuscript/renamed.tex',expectedHash:save.json().hash,expectedUpdatedAt:initial.updatedAt}});assert.equal(rename.statusCode,200,rename.body);
+  assert.equal((await app.inject('/api/projects/Manual')).json().targets[0].main,'manuscript/renamed.tex');
+  const settings=await app.inject({method:'PATCH',url:'/api/projects/Manual',payload:{expectedUpdatedAt:rename.json().project.updatedAt,autoCompile:true,targets:[{id:'main',label:'Main',main:'manuscript/renamed.tex'}]}});assert.equal(settings.statusCode,200,settings.body);
   const upload=await app.inject({method:'POST',url:'/api/projects/Manual/upload?directory=manuscript',headers:{'content-type':'multipart/form-data; boundary=manual-boundary'},payload:Buffer.from('--manual-boundary\r\nContent-Disposition: form-data; name="file"; filename="included.tex"\r\nContent-Type: text/plain\r\n\r\nIncluded text\r\n--manual-boundary--\r\n')});assert.equal(upload.statusCode,200,upload.body);
   const notes=await app.inject({method:'PUT',url:'/api/projects/Manual/file',payload:{path:'notes/edit.md',content:'A note',expectedHash:null}});assert.equal(notes.statusCode,200,notes.body);
   const round=await app.inject({method:'POST',url:'/api/projects/Manual/reviews',payload:{label:'Revision'}});assert.equal(round.statusCode,200,round.body);

@@ -30,13 +30,14 @@ const dateFormat = new Intl.DateTimeFormat('zh-CN', {year:'numeric', month:'2-di
 export default function ProjectLibrary({projects, paperTopics, activeTopicId, onOpen, onCreate, onUpload, onPatched, onRefresh, notify}: Props) {
   const [previous] = useState(() => readList('papers'));
   const [scope, setScope] = useState<PaperListScope>(previous?.scope ?? 'current');
-  const [all, setAll] = useState(previous?.all ?? !activeTopicId);
+  // Topic context helps with creation and labels. Only an explicit click narrows this visit.
+  const [onlyTopic, setOnlyTopic] = useState<string>();
   const [stage, setStage] = useState(previous?.stage ?? 'all');
   const [query, setQuery] = useState(previous?.query ?? '');
   const [sort, setSort] = useState(previous?.sort ?? 'updated');
   const list = useRef<HTMLElement>(null);
   const [retainedTop, setRetainedTop] = useState(0);
-  useListMemory('papers', {topicId:activeTopicId, all, scope, stage, query, sort}, true, list);
+  useListMemory('papers', {topicId:activeTopicId, scope, stage, query, sort}, !onlyTopic, list);
   const [newOpen, setNewOpen] = useState(false);
   const [menu, setMenu] = useState('');
   const [pending, setPending] = useState('');
@@ -68,7 +69,7 @@ export default function ProjectLibrary({projects, paperTopics, activeTopicId, on
     };
   }, [menu, newOpen]);
 
-  const topicId = all ? undefined : activeTopicId;
+  const topicId = onlyTopic === activeTopicId ? onlyTopic : undefined;
   const {groups, byPaper, topic} = useMemo(() => paperDirectory(projects, paperTopics, topicId), [projects, paperTopics, topicId]);
   const inScope = groups[scope];
   const rows = useMemo(() => paperRows(inScope, byPaper, stage, query, sort), [inScope, byPaper, stage, query, sort]);
@@ -126,7 +127,7 @@ export default function ProjectLibrary({projects, paperTopics, activeTopicId, on
           <strong title={scopeName}>{scopeName}</strong>
         </span>
         {activeTopicId && <button type="button" className="paper-topic-switch" onClick={() => {
-          setAll(!all);
+          setOnlyTopic(topicId ? undefined : activeTopicId);
           setMenu('');
         }}>{topicId ? '查看全部论文' : '只看当前' + topicNoun}</button>}
       </div> : null}

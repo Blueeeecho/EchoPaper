@@ -20,3 +20,22 @@
 @container project-files (max-width: 169px) {
   .file-panel-collapse span { display: none; }
 }
+
+.file-panel .tree-row { position:relative; }
+.file-panel .tree-rename {
+  position:absolute; inset:2px 3px auto auto; display:grid; place-items:center;
+  width:25px; height:25px; border-radius:5px; color:var(--text-secondary);
+  opacity:0; pointer-events:none;
+}
+.file-panel .tree-row:is(:hover,:focus-within) .tree-item { padding-right:30px; }
+.file-panel .tree-row:is(:hover,:focus-within) .tree-rename { opacity:1; pointer-events:auto; }
+.file-panel .tree-rename:is(:hover,:focus-visible) { background:var(--accent-tint-strong); color:var(--accent-text); }
+@media (hover:none) {
+  .file-panel .tree-row .tree-item { padding-right:30px; }
+  .file-panel .tree-rename { opacity:1; pointer-events:auto; }
+}
+.writing-selection-menu.tree-actions { width:min(210px,calc(100vw - 16px)); }
+.writing-selection-menu.tree-actions button { display:flex; align-items:center; gap:8px; font-size:13px; }
+.tree-actions kbd { margin-left:auto; font:inherit; font-size:11px; color:var(--muted); }
+.tree-actions [aria-disabled=true] { cursor:default; color:var(--muted); }
+.file-name-dialog .modal-form small { overflow-wrap:anywhere; color:var(--muted); line-height:1.6; font-size:12px; }
